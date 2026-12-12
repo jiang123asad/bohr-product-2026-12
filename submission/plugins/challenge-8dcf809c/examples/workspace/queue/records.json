@@ -1,0 +1,63 @@
+{
+  "version": "v3",
+  "updated_at": "2026-12-04T18:00:00Z",
+  "records": [
+    {
+      "id": "R001",
+      "title": "Urban green space and mental health: a cohort study",
+      "abstract": "A prospective cohort of 4,200 adults in one city; residential green space was measured at baseline and mental-health visits were followed for five years.",
+      "year": "2021",
+      "doi": "10.0000/synthetic.r001",
+      "source": "Synthetic Journal of Urban Health"
+    },
+    {
+      "id": "R002",
+      "title": "Park visitation during COVID-19: a mobility analysis",
+      "abstract": "Mobile-phone mobility data were used to estimate park visitation before and during pandemic restrictions in 12 cities.",
+      "year": "2022",
+      "doi": "10.0000/synthetic.r002",
+      "source": "Synthetic Mobility Reports"
+    },
+    {
+      "id": "R003",
+      "title": "Greenspace exposure and birth outcomes",
+      "abstract": "A birth cohort examined associations between residential greenspace and preterm birth in a single metropolitan area.",
+      "year": "2019",
+      "doi": "10.0000/synthetic.r003",
+      "source": "Synthetic Environmental Epidemiology"
+    },
+    {
+      "id": "R004",
+      "title": "Community gardens and social cohesion",
+      "abstract": "A qualitative study of community-garden participants describing social ties and civic engagement; no clinical health outcome was measured.",
+      "year": "2020",
+      "doi": "10.0000/synthetic.r004",
+      "source": "Synthetic Qualitative Health Research"
+    },
+    {
+      "id": "R005",
+      "title": "Remote sensing of urban vegetation and stress",
+      "abstract": "NDVI-derived vegetation cover was linked to self-reported stress in a cross-sectional survey of 1,100 residents.",
+      "year": "2023",
+      "doi": "10.0000/synthetic.r005",
+      "source": "Synthetic Remote Sensing and Health"
+    },
+    {
+      "id": "R006",
+      "title": "Green space accessibility and physical activity",
+      "abstract": "A cross-sectional telephone survey measured perceived access to green space and self-reported walking in adults.",
+      "year": "2018",
+      "doi": "10.0000/synthetic.r006",
+      "source": "Synthetic Preventive Medicine"
+    },
+    {
+      "id": "R007",
+      "title": "Nature prescriptions in primary care",
+      "abstract": "A pilot program referred primary-care patients to nature-based activities and reported feasibility and participant satisfaction.",
+      "year": "2021",
+      "doi": "10.0000/synthetic.r007",
+      "source": "Synthetic Primary Care"
+    }
+  ],
+  "note": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER. DOI-like strings are fake."
+}

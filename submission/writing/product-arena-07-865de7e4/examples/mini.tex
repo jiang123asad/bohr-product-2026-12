@@ -1,0 +1,62 @@
+% SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER
+% This file intentionally contains three structural defects that the Skill repairs:
+%   1. an itemize environment without \end{itemize}
+%   2. an unescaped & in text mode
+%   3. a duplicate \label
+\documentclass[11pt]{article}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\title{A synthetic LaTeX repair example}
+\author{Synthetic Author}
+\date{}
+\begin{document}
+\maketitle
+
+\section{Introduction}
+\label{sec:intro}
+This synthetic manuscript exercises structural repair only. The reported values
+are placeholders and must not be read as scientific results \cite{lee2019}. The design and
+discussion sections are separate.
+
+\section{Methods}
+\label{sec:intro}
+We processed 12 synthetic samples at $25\,^{\circ}\mathrm{C}$. The protocol was
+recorded before analysis.
+
+\section{Results}
+\label{sec:results}
+The synthetic signal changed by 4.2\% between the two runs (Table~\ref{tab:demo}).
+Sampling and storage conditions are summarised below.
+
+\begin{itemize}
+\item Samples were stored at $4\,^{\circ}\mathrm{C}$.
+\item Each sample was measured twice.
+
+\section{Discussion}
+The synthetic values illustrate formatting, not a scientific effect. Results &
+interpretation are kept separate.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lr}
+\toprule
+Step & Value \\
+\midrule
+A & 1.0 \\
+B & 2.0 \\
+\bottomrule
+\end{tabular}
+\caption{Synthetic values.}
+\label{tab:demo}
+\end{table}
+
+\section{Conclusion}
+The example is complete when the source compiles and the body text is preserved.
+
+\begin{thebibliography}{1}
+\bibitem{lee2019}
+Lee, A. and Park, B. A synthetic reference used only by the LaTeX self-test.
+\emph{Synthetic Journal of Examples}, 1:1--2, 2019.
+\end{thebibliography}
+
+\end{document}

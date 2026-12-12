@@ -1,0 +1,23 @@
+{
+  "case_id": "SYNTH-STATS-001",
+  "challenge_id": "challenge-c0e1e220",
+  "title": "Synthetic three-group measurement table (engineering fixture, not a formal case)",
+  "data_files": ["mini_stats.csv"],
+  "analysis_plan": {
+    "outcome": "y",
+    "outcomes": ["y", "y2"],
+    "group": "group",
+    "design": "independent",
+    "alpha": 0.05,
+    "multiplicity": "holm",
+    "mode": "exploratory"
+  },
+  "output_contract": {
+    "analyses": "array",
+    "tests": "array",
+    "descriptives": "array",
+    "assumptions": "array",
+    "counts": "object",
+    "analysis_plan": "object"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "documents": [
+    {"source_id": "paper-1", "paragraphs": [
+      {"paragraph_id": "p-001", "text": "Activated carbon (AC) was used to remove methylene blue by adsorption."},
+      {"paragraph_id": "p-002", "text": "Activated carbon removal efficiency increased from 60% to 85% at pH 7."}
+    ]},
+    {"source_id": "paper-2", "paragraphs": [
+      {"paragraph_id": "p-001", "text": "Aerogel carbon (AC) was used to degrade rhodamine b by photocatalysis."},
+      {"paragraph_id": "p-002", "text": "TiO2 removal efficiency decreased from 85% to 60% at pH 7."}
+    ]}
+  ]
+}

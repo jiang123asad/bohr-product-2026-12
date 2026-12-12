@@ -1,0 +1,87 @@
+{
+  "_note": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER. Papers, annotations and queries are invented.",
+  "case_id": "SYN-ANNOT-001",
+  "task": "Normalise the annotation export, merge duplicate highlights from duplicate downloads, build a tag/text/concept index, and answer retrieval queries while preserving page anchors.",
+  "documents": [
+    {"document_id": "paper1", "path": "papers/paper1.md", "title": "Temperature sensitivity of soil respiration", "version": 1},
+    {"document_id": "paper1_copy", "path": "papers/paper1.md", "title": "Temperature sensitivity of soil respiration (duplicate download)", "version": 1},
+    {"document_id": "paper1_v2", "path": "papers/paper1_v2.md", "title": "Temperature sensitivity of soil respiration (revised)", "version": 2}
+  ],
+  "annotations": [
+    {
+      "id": "A001", "document_id": "paper1", "page": 2,
+      "quote": "Soil respiration increased with temperature in a short incubation.",
+      "note": "Core claim; effect size not stated.",
+      "tags": ["Soil Carbon", "ML"], "type": "highlight", "color": "yellow"
+    },
+    {
+      "id": "A002", "document_id": "paper1_copy", "page": 2,
+      "quote": "Soil respiration increased with temperature in a short incubation.",
+      "note": "Duplicate export of the same highlight.",
+      "tags": ["soil-carbon", "machine learning"], "type": "highlight", "color": "yellow"
+    },
+    {
+      "id": "A003", "document_id": "paper1", "page": 3,
+      "quote": "We used a random forest model to relate respiration to temperature and moisture.",
+      "note": "Method: RF, no hyperparameters reported.",
+      "tags": ["ML", "methods"], "type": "highlight"
+    },
+    {
+      "id": "A004", "document_id": "paper1", "page": 3,
+      "quote": "We used a random forest model to relate respiration to temperature and moisture.",
+      "note": "Check whether the model was validated.",
+      "tags": ["methods", "todo"], "type": "margin_note"
+    },
+    {
+      "id": "A005", "document_id": "paper1", "page": 4,
+      "quote": "The sample size was small and the incubation used one soil type.",
+      "note": "Limitation.",
+      "tags": ["limitations"], "type": "underline"
+    },
+    {
+      "id": "A006", "document_id": "paper1", "page": 4,
+      "quote": "",
+      "note": "Sample size unclear; check power.",
+      "tags": ["methods", "todo", "统计"], "type": "margin_note"
+    },
+    {
+      "id": "A007", "document_id": "paper1", "page": 4,
+      "quote": "",
+      "note": "Sample size unclear; check power.",
+      "tags": ["methods", "todo"], "type": "margin_note"
+    },
+    {
+      "id": "A008", "document_id": "paper1", "page": null,
+      "quote": "Unanchored highlight text.",
+      "note": "",
+      "tags": ["todo"], "type": "highlight"
+    },
+    {
+      "id": "A009", "document_id": "paper1_v2", "page": 2,
+      "quote": "Soil respiration increased by 32% at 25 C relative to 15 C in a short incubation.",
+      "note": "Revised claim adds effect size.",
+      "tags": ["soil-carbon", "results"], "type": "highlight"
+    },
+    {
+      "id": "A010", "document_id": "paper1", "page": 3,
+      "quote": "check n",
+      "note": "handwritten margin note",
+      "tags": ["todo"], "type": "handwritten"
+    }
+  ],
+  "queries": [
+    {"id": "Q1", "query": "ML", "mode": "tag"},
+    {"id": "Q2", "query": "random forest", "mode": "text"},
+    {"id": "Q3", "query": "machine learning", "mode": "concept"},
+    {"id": "Q4", "query": "nonexistent-tag", "mode": "tag"},
+    {"id": "Q5", "query": "sample size", "mode": "text", "filters": {"document_id": "paper1", "page": 4}}
+  ],
+  "output_contract": {
+    "annotations": "normalised annotation rows with page anchors",
+    "tag_map": "raw to normalised tag mapping",
+    "duplicate_groups": "merged duplicate annotations",
+    "retrieval": "query hits with locators",
+    "index": "queryable index summary",
+    "reviewer_notes": "unknown key kept verbatim"
+  }
+}

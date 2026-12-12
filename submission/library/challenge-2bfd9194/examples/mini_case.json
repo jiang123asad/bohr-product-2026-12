@@ -1,0 +1,69 @@
+{
+  "_note": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER. All files, people, projects and values are invented for pipeline testing.",
+  "case_id": "SYN-INGEST-001",
+  "task": "Ingest the pilot project folder, rebuild the notes version chain, find duplicates and archive verified copies without changing originals.",
+  "archive": {
+    "retention_years": 10,
+    "access_scope": "project team"
+  },
+  "files": [
+    {
+      "path": "drafts/notes_v1.md",
+      "title": "Research notes — draft 1",
+      "authors": ["L. Chen"],
+      "year": 2024,
+      "project": "soil-carbon pilot",
+      "version": "1",
+      "modified_at": "2024-01-10T09:00:00Z"
+    },
+    {
+      "path": "drafts/notes_v2.md",
+      "title": "Research notes — draft 2",
+      "authors": ["L. Chen"],
+      "year": 2024,
+      "project": "soil-carbon pilot",
+      "version": "2",
+      "modified_at": "2024-02-02T16:30:00Z"
+    },
+    {
+      "path": "drafts/notes_v2_copy.md"
+    },
+    {
+      "path": "papers/chen2023.md",
+      "title": "Temperature sensitivity of soil respiration",
+      "authors": ["L. Chen", "M. Ortiz"],
+      "year": 2023,
+      "doi": "10.5555/synthetic.2023.001",
+      "project": "soil-carbon pilot"
+    },
+    {
+      "path": "data/measurements.csv",
+      "title": "Incubation respiration measurements",
+      "year": 2024,
+      "project": "soil-carbon pilot"
+    },
+    {
+      "path": "inbox/实验记录-初稿.txt",
+      "title": "实验记录 初稿",
+      "year": 2022,
+      "project": "soil-carbon pilot"
+    },
+    {
+      "path": "inbox/raw_signal.txt",
+      "title": "Raw instrument export",
+      "year": 2024,
+      "unreadable": true,
+      "unreadable_reason": "Synthetic fixture marked unreadable to exercise the hash-and-archive fallback.",
+      "sha256": "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+    }
+  ],
+  "output_contract": {
+    "inventory": "one row per input file",
+    "version_chains": "ordered file ids with latest",
+    "duplicates": "groups with canonical id",
+    "archive_manifest": "archive path + sha256",
+    "restore_plan": "restore and rollback steps",
+    "conflict_log": "open and resolved conflicts",
+    "reviewer_notes": "unknown key kept verbatim and reported as unmapped"
+  }
+}

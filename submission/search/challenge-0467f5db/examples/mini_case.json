@@ -1,0 +1,267 @@
+{
+  "case_id": "synthetic-coverage-001",
+  "challenge_id": "challenge-0467f5db",
+  "note": "SYNTHETIC EXAMPLE - NOT A FORMAL CASE ANSWER. All references, DOIs, PMIDs and venues are invented to exercise the coverage pipeline.",
+  "research_question": "How complete is a multi-database search for federated search and perovskite stability evidence?",
+  "reference_set": {
+    "source": "Synthetic review of federated search and perovskite stability",
+    "frozen_at": "2026-02-01",
+    "references": [
+      {
+        "ref_id": "r1",
+        "title": "Federated search coverage measurement",
+        "abstract": "A method for measuring coverage of federated search results against a known set.",
+        "authors": ["Mina Park"],
+        "year": 2019,
+        "doi": "10.1000/cov.001",
+        "venue": "Synthetic Information Retrieval",
+        "source_db": "crossref"
+      },
+      {
+        "ref_id": "r2",
+        "title": "Record linkage for bibliographic databases",
+        "abstract": "Identifier and title matching for bibliographic record linkage.",
+        "authors": ["Ravi Menon"],
+        "year": 2020,
+        "pmid": "88880002",
+        "doi": "10.1000/cov.002",
+        "venue": "Synthetic Library Quarterly",
+        "source_db": "pubmed"
+      },
+      {
+        "ref_id": "r3",
+        "title": "Coverage evaluation in systematic search",
+        "authors": ["Lena Fischer"],
+        "year": 2018,
+        "venue": "Synthetic Library Quarterly",
+        "source_db": "crossref"
+      },
+      {
+        "ref_id": "r4",
+        "title": "Moisture ingress and encapsulation in photovoltaic modules",
+        "abstract": "Moisture ingress causes delamination in photovoltaic modules.",
+        "authors": ["Nora Haddad"],
+        "year": 2021,
+        "venue": "Synthetic Solar Materials",
+        "source_db": "crossref"
+      },
+      {
+        "ref_id": "r5",
+        "title": "Perovskite stability at low temperature",
+        "authors": ["Sofia Marino"],
+        "year": 2010,
+        "venue": "Synthetic Solar Materials",
+        "source_db": "crossref"
+      },
+      {
+        "ref_id": "r6",
+        "title": "Perovskite stability in encapsulated modules",
+        "authors": ["Yuki Tanaka"],
+        "year": 2021,
+        "venue": "Synthetic Solar Materials",
+        "source_db": "embase"
+      },
+      {
+        "ref_id": "r7",
+        "title": "Humidity-induced degradation of perovskite films",
+        "abstract": "We study encapsulation and humidity-induced degradation of perovskite films.",
+        "authors": ["Ahmed Rahman"],
+        "year": 2020,
+        "venue": "Synthetic Solar Materials",
+        "source_db": "crossref"
+      },
+      {
+        "ref_id": "r8",
+        "title": "Retracted: perovskite stability claims",
+        "authors": ["Elena Rossi"],
+        "year": 2022,
+        "doi": "10.1000/cov.008",
+        "status": "retracted",
+        "included": false,
+        "exclusion_reason": "retracted record; excluded from the eligible denominator"
+      },
+      {
+        "ref_id": "r1dup",
+        "title": "Federated search coverage measurement.",
+        "authors": ["Mina Park"],
+        "year": 2019,
+        "doi": "10.1000/cov.001",
+        "venue": "Synthetic Information Retrieval",
+        "source_db": "crossref"
+      }
+    ]
+  },
+  "retrieval": {
+    "sources": [
+      {
+        "name": "crossref",
+        "status": "ok",
+        "queries": [
+          {
+            "query_id": "q1",
+            "query": "federated search coverage measurement",
+            "field": "title,abstract",
+            "date_range": {"start": 2015, "end": 2026},
+            "records": [
+              {
+                "id": "cr-1",
+                "title": "Federated search coverage measurement",
+                "authors": ["Mina Park"],
+                "year": 2019,
+                "doi": "10.1000/cov.001",
+                "venue": "Synthetic Information Retrieval"
+              },
+              {
+                "id": "cr-3",
+                "title": "Coverage evaluation in systematic search",
+                "authors": ["Lena Fischer"],
+                "year": 2018,
+                "venue": "Synthetic Library Quarterly"
+              }
+            ]
+          },
+          {
+            "query_id": "q3",
+            "query": "encapsulation",
+            "field": "title",
+            "date_range": {"start": 2015, "end": 2026},
+            "records": []
+          },
+          {
+            "query_id": "q4",
+            "query": "perovskite stability low temperature",
+            "field": "title,abstract",
+            "date_range": {"start": 2015, "end": 2026},
+            "records": []
+          }
+        ]
+      },
+      {
+        "name": "pubmed",
+        "status": "ok",
+        "queries": [
+          {
+            "query_id": "q2",
+            "query": "record linkage bibliographic databases",
+            "field": "title,abstract",
+            "date_range": {"start": 2015, "end": 2026},
+            "records": [
+              {
+                "id": "pm-2",
+                "title": "Record linkage for bibliographic databases",
+                "authors": ["Ravi Menon"],
+                "year": 2020,
+                "doi": "10.1000/cov.002",
+                "pmid": "88880002",
+                "venue": "Synthetic Library Quarterly"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "scopus",
+        "status": "timeout",
+        "error": "connection timed out after 20 s",
+        "records": []
+      }
+    ]
+  },
+  "supplemental_queries": [
+    {
+      "query_id": "sq1",
+      "round": 1,
+      "query": "moisture ingress photovoltaic modules",
+      "source": "crossref",
+      "field": "title,abstract",
+      "date_range": {"start": 2015, "end": 2026},
+      "records": [
+        {
+          "id": "sup-4",
+          "title": "Moisture ingress and encapsulation in photovoltaic modules",
+          "authors": ["Nora Haddad"],
+          "year": 2021,
+          "venue": "Synthetic Solar Materials"
+        }
+      ]
+    },
+    {
+      "query_id": "sq2",
+      "round": 1,
+      "query": "perovskite stability low temperature",
+      "source": "crossref",
+      "field": "title",
+      "date_range": {"start": 2008, "end": 2012},
+      "records": [
+        {
+          "id": "sup-5",
+          "title": "Perovskite stability at low temperature",
+          "authors": ["Sofia Marino"],
+          "year": 2010,
+          "venue": "Synthetic Solar Materials"
+        }
+      ]
+    },
+    {
+      "query_id": "sq3",
+      "round": 1,
+      "query": "perovskite stability encapsulated modules",
+      "source": "embase",
+      "field": "title,abstract",
+      "date_range": {"start": 2015, "end": 2026},
+      "records": [
+        {
+          "id": "sup-6",
+          "title": "Perovskite stability in encapsulated modules",
+          "authors": ["Yuki Tanaka"],
+          "year": 2021,
+          "venue": "Synthetic Solar Materials"
+        }
+      ]
+    },
+    {
+      "query_id": "sq4",
+      "round": 2,
+      "query": "encapsulation humidity degradation",
+      "source": "crossref",
+      "field": "abstract",
+      "date_range": {"start": 2015, "end": 2026},
+      "records": [
+        {
+          "id": "sup-7",
+          "title": "Humidity-induced degradation of perovskite films",
+          "authors": ["Ahmed Rahman"],
+          "year": 2020,
+          "venue": "Synthetic Solar Materials"
+        }
+      ]
+    },
+    {
+      "query_id": "sq5",
+      "round": 3,
+      "query": "moisture ingress photovoltaic modules duplicate",
+      "source": "crossref",
+      "field": "title,abstract",
+      "date_range": {"start": 2015, "end": 2026},
+      "records": [
+        {
+          "id": "sup-4b",
+          "title": "Moisture ingress and encapsulation in photovoltaic modules",
+          "authors": ["Nora Haddad"],
+          "year": 2021,
+          "venue": "Synthetic Solar Materials"
+        }
+      ]
+    }
+  ],
+  "output_contract": {
+    "case_id": "string",
+    "status": "ok | partial | empty | error",
+    "coverage": "numerator, denominator and ratio from the frozen reference set",
+    "references": "per-reference hit status and match method",
+    "missed": "reference ids not retrieved",
+    "miss_categories": "counts by omission category",
+    "supplemental_search": "per-query and per-round marginal gain",
+    "notes": "limitations and uncertainty"
+  }
+}

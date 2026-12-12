@@ -1,0 +1,17 @@
+{
+  "_label": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER",
+  "_note": "All sentences and values are invented to exercise the editor.",
+  "case_id": "synthetic-defensive-edit-001",
+  "language": "en",
+  "manuscript": "# Discussion\n\nFlux declined by 38% within 6 h in the presence of 10 mg/L alginate. It is important to note that backwashing every 30 min recovered 82% of the initial flux. Several unmeasured factors may have contributed to the observed decline. The experiment used a single synthetic feed and did not test natural surface water. The single synthetic feed also means that natural surface water was not tested. Overall, the results should be interpreted with caution. Further research is needed to fully understand the mechanism. The treatment may potentially reduce membrane life.",
+  "materials": [
+    {"id": "M01", "text": "Flux declined by 38% within 6 h in the presence of 10 mg/L alginate."},
+    {"id": "M02", "text": "Backwashing every 30 min recovered 82% of the initial flux."},
+    {"id": "M03", "text": "The experiment used a single synthetic feed and did not test natural surface water."},
+    {"id": "M04", "text": "The treatment may reduce membrane life."}
+  ],
+  "output_contract": {
+    "fields": ["case_id", "revised_manuscript", "rationale", "diff", "status", "uncertainty"],
+    "language": "en"
+  }
+}

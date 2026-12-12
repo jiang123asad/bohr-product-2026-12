@@ -1,0 +1,27 @@
+Synthetic Paper: Compound X Increases Barley Yield Under Drought
+
+A. Researcher, B. Scientist
+Department of Synthetic Agronomy
+
+Abstract
+Drought reduces barley yield. We tested whether compound X mitigates drought stress. In a randomized greenhouse trial with 48 plants, compound X increased grain yield by 23% compared with the vehicle control (p = 0.004, 95% CI 9% to 37%). Leaf water potential was higher in treated plants (p = 0.02).
+
+1. Introduction
+Drought is a major constraint on cereal production. Small molecules that reduce water loss could protect yield, but evidence in barley is limited.
+
+2. Materials and Methods
+We grew 48 barley plants in a randomized complete block design with 24 replicates per treatment. Plants were exposed to drought for 14 days. Compound X was applied at 10 µM every 3 days. Yield was measured at harvest.
+
+3. Results
+Compound X increased grain yield by 23% (p = 0.004, n = 48).
+Figure 1. Grain yield per plant in control and compound X treatments. Bars show mean ± SEM; n = 24 per group.
+Leaf water potential was 0.35 MPa higher in treated plants (p = 0.02).
+
+4. Discussion
+These results suggest that compound X mitigates drought stress in barley.
+
+5. Limitations
+This was a single greenhouse experiment with one cultivar; the findings cannot be generalized to field conditions without further study.
+
+6. Conclusion
+Compound X merits testing in multi-site field trials.

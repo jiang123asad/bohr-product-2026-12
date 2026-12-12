@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="120mm" height="80mm" viewBox="0 0 480 320">
+  <rect x="0" y="0" width="480" height="320" fill="#ffffff"/>
+  <rect x="64" y="32" width="380" height="230" fill="none" stroke="#000000" stroke-width="0.9"/>
+  <polyline points="74,230 130,200 190,150 250,160 310,100 350,110 430,60" fill="none" stroke="#1f77b4" stroke-width="1.5"/>
+  <text x="70" y="52" font-family="Times New Roman" font-size="9" fill="#000000">(b)</text>
+  <text x="254" y="24" font-family="Times New Roman" font-size="9" text-anchor="middle" fill="#000000">Sample B</text>
+  <text x="254" y="302" font-family="Times New Roman" font-size="10" text-anchor="middle" fill="#000000">2θ (degree)</text>
+  <text x="22" y="148" font-family="Times New Roman" font-size="10" text-anchor="middle" transform="rotate(-90 22 148)" fill="#000000">Intensity (a.u.)</text>
+  <text x="64" y="284" font-family="Times New Roman" font-size="8" text-anchor="middle" fill="#000000">10</text>
+  <text x="444" y="284" font-family="Times New Roman" font-size="8" text-anchor="middle" fill="#000000">80</text>
+</svg>

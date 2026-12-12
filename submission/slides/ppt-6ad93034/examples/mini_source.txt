@@ -1,0 +1,17 @@
+Synthetic Study of Treatment Response
+
+Abstract
+We compared treatment and control in a small synthetic study. Treatment increased the response by 18% (p = 0.03, n = 24). The effect was consistent across two sites.
+
+1. Methods
+We randomized 24 synthetic samples to treatment or control. Response was measured after 48 hours.
+
+2. Results
+Treatment increased the response by 18% (p = 0.03, n = 24).
+Figure 1. Response by group. Bars show mean with 95% CI.
+
+3. Discussion
+The result suggests a modest benefit in this synthetic setting.
+
+4. Limitations
+The sample is small and the study is synthetic; it cannot support clinical claims.

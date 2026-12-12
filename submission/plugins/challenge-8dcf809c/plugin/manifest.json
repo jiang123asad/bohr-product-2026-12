@@ -1,0 +1,121 @@
+{
+  "schema_version": "1.0",
+  "id": "org.bohrium.plugin.screening-desk",
+  "name": "Shared Screening Desk",
+  "name_zh": "共享筛选台",
+  "version": "1.0.0",
+  "description": "Merge independent include/exclude/maybe votes from two or more screeners by record id, surface only the disagreements for a meeting, enforce role capabilities, withhold private notes and credentials, and append a hash-chained audit log. Produces final decisions, a conflict worksheet, agreement statistics and a screening report without a server, network call or credential.",
+  "author": "Bohr Product 2026-12 plugin track submission",
+  "license": "MIT",
+  "entrypoint": {
+    "type": "python",
+    "command": ["python", "entrypoint.py"],
+    "protocol": "stdio-json-v1",
+    "request": "JSON object on stdin or via --request",
+    "response": "one JSON object on stdout",
+    "self_check": "python entrypoint.py --self-check"
+  },
+  "host": {
+    "product": "Bohrium Science Space",
+    "target_client": "2026.12 desktop, local task",
+    "surfaces": ["local-task", "cli"],
+    "protocol_note": "Portable local-task plugin protocol. The manifest is the install contract; SKILL.md is the agent-facing entrypoint. Client-internal DSH bundle packaging is described in plugin/README.md."
+  },
+  "install": {
+    "mode": "copy-directory",
+    "directory": "screening-desk",
+    "verify": "python entrypoint.py --self-check",
+    "files": ["manifest.json", "entrypoint.py", "screening_desk.py", "README.md"]
+  },
+  "roles": {
+    "owner": {
+      "capabilities": ["read", "merge", "adjudicate", "write_audit", "manage"],
+      "description": "group librarian; can merge, adjudicate and manage the queue"
+    },
+    "adjudicator": {
+      "capabilities": ["read", "merge", "adjudicate", "write_audit"],
+      "description": "resolves disagreements; cannot see private notes"
+    },
+    "screener": {
+      "capabilities": ["read", "vote"],
+      "description": "submits own votes; cannot merge or adjudicate"
+    },
+    "observer": {
+      "capabilities": ["read"],
+      "description": "read-only; cannot vote"
+    }
+  },
+  "permissions": [
+    {
+      "name": "files.read",
+      "required": true,
+      "scope": [
+        "${workspace}/group.json",
+        "${workspace}/queue/**",
+        "${workspace}/votes/**",
+        "${workspace}/adjudication.json",
+        "${workspace}/audit/audit-log.jsonl"
+      ],
+      "reason": "read the group roster, queue, votes and existing audit chain"
+    },
+    {
+      "name": "files.write",
+      "required": true,
+      "scope": ["${workspace}/output/**"],
+      "reason": "write final decisions, conflict worksheet and reports; never overwrites inputs"
+    },
+    {
+      "name": "audit.append",
+      "required": true,
+      "scope": ["${workspace}/audit/audit-log.jsonl"],
+      "reason": "append one hash-chained line per audit event under a single-writer lock"
+    }
+  ],
+  "network": {
+    "required": false,
+    "allowed_hosts": [],
+    "note": "No network code is imported or called. No shared service or credential is required."
+  },
+  "dry_run": {
+    "supported": true,
+    "flag": "--dry-run",
+    "default": true,
+    "writes_workspace": false,
+    "note": "Votes and queue are read; artifacts and an audit preview are returned to the host sandbox without touching workspace files."
+  },
+  "inputs": {
+    "group": "group.json: group_id, title, members[{id, name, role}], policy{min_votes, consensus_rule, adjudicator_may_vote, private_notes}",
+    "queue": "queue/records.json: version, updated_at, records[{id, title, abstract, year, doi, source}]",
+    "votes": "votes/<member>.json: member_id, queue_version, votes[{record_id, decision, reason_code, rationale, private_note, confidence, at}]",
+    "adjudication": "optional adjudication.json: adjudicator, queue_version, decisions[{record_id, decision, rationale, at}]",
+    "case": "workspace.root plus relative paths; actor_id; output_contract; run_at"
+  },
+  "outputs": {
+    "result": "result.json written by the host adapter",
+    "artifacts": [
+      "final_decisions.json",
+      "conflict_worksheet.md",
+      "conflicts.csv",
+      "screening_report.md",
+      "screening_report.json",
+      "audit.preview.jsonl"
+    ],
+    "audit": "audit/audit-log.jsonl in write mode"
+  },
+  "limits": {
+    "max_file_bytes": 2000000,
+    "max_records": 5000,
+    "max_votes": 50000,
+    "timeout_seconds": 60,
+    "supported_read_extensions": [".json", ".jsonl", ".md", ".txt", ".csv"],
+    "note": "One queue and one votes directory per run; no network, no server, no credential."
+  },
+  "privacy": {
+    "private_notes": "never_export",
+    "private_note_fields_exported": 0,
+    "redacts_credentials": true,
+    "redacts_local_paths": true,
+    "sensitive_files_denied": [".env", "credentials.json", "secrets.json", "id_rsa", "*.pem", "*.key"],
+    "note": "A screener's private_note is parsed only to count it and is never serialized, not even for the adjudicator."
+  }
+}

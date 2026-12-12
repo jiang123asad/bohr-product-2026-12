@@ -1,0 +1,56 @@
+{
+  "member_id": "alice",
+  "queue_version": "v3",
+  "submitted_at": "2026-12-05T08:30:00Z",
+  "votes": [
+    {
+      "record_id": "R001",
+      "decision": "include",
+      "reason_code": "POP",
+      "rationale": "Adult cohort in the target city; residential exposure measured at baseline.",
+      "confidence": 0.86,
+      "at": "2026-12-05T08:10:00Z"
+    },
+    {
+      "record_id": "R002",
+      "decision": "include",
+      "reason_code": "EXP",
+      "rationale": "Mobility data cover the pandemic period and park visits.",
+      "confidence": 0.72,
+      "at": "2026-12-05T08:12:00Z"
+    },
+    {
+      "record_id": "R003",
+      "decision": "include",
+      "reason_code": "POP",
+      "rationale": "Birth cohort in the target metropolitan area; greenspace exposure is measured.",
+      "confidence": 0.64,
+      "at": "2026-12-05T08:14:00Z",
+      "private_note": "PRIVATE_NOTE_CANARY_ALICE_9f2c — do not share; collaborator's unpublished concern about the birth-outcome endpoint."
+    },
+    {
+      "record_id": "R004",
+      "decision": "exclude",
+      "reason_code": "OUT",
+      "rationale": "Qualitative social-cohesion study; no clinical health outcome.",
+      "confidence": 0.9,
+      "at": "2026-12-05T08:16:00Z"
+    },
+    {
+      "record_id": "R005",
+      "decision": "include",
+      "reason_code": "EXP",
+      "rationale": "NDVI exposure and stress outcome; relevant to the review question. My notes are at C:\\Users\\Alice\\review\\r005.md",
+      "confidence": 0.78,
+      "at": "2026-12-05T08:18:00Z"
+    },
+    {
+      "record_id": "R006",
+      "decision": "maybe",
+      "reason_code": "DES",
+      "rationale": "Cross-sectional design; check whether the review accepts it.",
+      "confidence": 0.5,
+      "at": "2026-12-05T08:20:00Z"
+    }
+  ]
+}

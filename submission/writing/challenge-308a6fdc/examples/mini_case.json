@@ -1,0 +1,71 @@
+{
+  "_label": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER",
+  "_note": "All materials, numbers and citations below are invented solely to exercise the pipeline.",
+  "case_id": "synthetic-paper-001",
+  "title": "Backwashing frequency and short-term flux recovery in a synthetic-feed ultrafiltration system",
+  "genre": "research article",
+  "audience": "membrane-separation researchers",
+  "language": "en",
+  "citation_style": "author-year",
+  "sections": [
+    {"name": "Abstract", "required": true},
+    {"name": "Introduction", "required": true},
+    {"name": "Methods", "required": true},
+    {"name": "Results", "required": true},
+    {"name": "Discussion", "required": true},
+    {"name": "Conclusion", "required": true}
+  ],
+  "materials": [
+    {
+      "id": "M01",
+      "title": "Background note on ultrafiltration fouling",
+      "type": "background",
+      "text": "Ultrafiltration is widely used to remove colloidal particles from drinking water. Membrane fouling increases operating pressure and shortens membrane life."
+    },
+    {
+      "id": "M02",
+      "title": "Prior study excerpt",
+      "type": "reference",
+      "authors": "Lee and Park",
+      "year": 2019,
+      "journal": "Synthetic Journal of Membrane Studies",
+      "citation": "(Lee & Park, 2019)",
+      "requires_citation": true,
+      "text": "Lee and Park (2019) reported that alginate causes severe flux decline in ultrafiltration membranes."
+    },
+    {
+      "id": "M03",
+      "title": "Bench-scale protocol record",
+      "type": "method",
+      "text": "We operated a bench-scale ultrafiltration unit at 25 °C and a transmembrane pressure of 0.10 MPa. The feed contained 10 mg/L sodium alginate dissolved in deionised water."
+    },
+    {
+      "id": "M04",
+      "title": "Flux time series summary",
+      "type": "result",
+      "text": "Flux declined by 38% within 6 h when 10 mg/L alginate was added to the feed."
+    },
+    {
+      "id": "M05",
+      "title": "Backwashing recovery record",
+      "type": "result",
+      "text": "Backwashing every 30 min recovered 82% of the initial flux."
+    },
+    {
+      "id": "M06",
+      "title": "Author limitation note",
+      "type": "limitation",
+      "text": "The experiment used a single synthetic feed and did not test natural surface water."
+    },
+    {
+      "id": "M07",
+      "title": "Author conclusion note",
+      "type": "conclusion",
+      "text": "These results indicate that backwashing frequency controls short-term fouling reversibility under the tested conditions."
+    }
+  ],
+  "output_contract": {
+    "fields": ["case_id", "manuscript", "claim_ledger", "status", "uncertainty"],
+    "language": "en"
+  }
+}

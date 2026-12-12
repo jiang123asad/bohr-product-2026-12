@@ -1,0 +1,124 @@
+{
+  "case_id": "synthetic-federated-001",
+  "challenge_id": "challenge-5c918ff0",
+  "research_question": "How do federated search systems merge duplicate records across bibliographic databases?",
+  "note": "SYNTHETIC EXAMPLE - NOT A FORMAL CASE ANSWER. All records, DOIs, PMIDs and venues below are invented to exercise the pipeline.",
+  "source_priority": ["crossref", "pubmed", "openalex", "arxiv", "semantic_scholar"],
+  "output_contract": {
+    "case_id": "string",
+    "status": "ok | partial | empty | error",
+    "merged_records": "one entry per unique work, with field provenance",
+    "duplicates": "dedup groups with an explainable reason",
+    "source_status": "per-database status, including failures",
+    "coverage_matrix": "field coverage per source",
+    "notes": "limitations and uncertainty"
+  },
+  "databases": [
+    {
+      "name": "crossref",
+      "status": "ok",
+      "query_id": "q1",
+      "query": "federated search duplicate records",
+      "records": [
+        {
+          "id": "cr-1",
+          "title": "A survey of record linkage for federated scholarly search",
+          "abstract": "This survey reviews blocking, pairwise comparison and clustering methods used to link records across bibliographic databases. It reports precision and recall on three synthetic benchmarks.",
+          "authors": ["Mina Park", "Jonas Weber"],
+          "year": 2024,
+          "doi": "10.1000/syn.2024.001",
+          "venue": "Journal of Synthetic Information Science",
+          "publication_type": "journal-article",
+          "url": "https://example.org/syn/2024.001"
+        },
+        {
+          "id": "cr-2",
+          "title": "Blocking strategies for cross-database deduplication",
+          "abstract": "We compare title-prefix, author-year and identifier blocking for deduplicating bibliographic records. Author-year blocking missed fewer true pairs at equal candidate volume.",
+          "authors": ["Ravi Menon"],
+          "year": 2023,
+          "doi": "10.1000/syn.2024.002",
+          "venue": "Synthetic Library Quarterly",
+          "publication_type": "journal-article"
+        },
+        {
+          "id": "cr-3",
+          "title": "Evaluating coverage in federated search: a field study",
+          "authors": ["Lena Fischer"],
+          "year": 2023,
+          "venue": "Synthetic Library Quarterly",
+          "publication_type": "journal-article"
+        }
+      ]
+    },
+    {
+      "name": "pubmed",
+      "status": "ok",
+      "query_id": "q1",
+      "query": "federated search record linkage",
+      "records": [
+        {
+          "id": "pm-4",
+          "title": "A survey of record linkage for federated scholarly search.",
+          "abstract": "Survey of record linkage methods for federated scholarly search.",
+          "authors": ["Mina Park", "Jonas Weber"],
+          "year": 2024,
+          "doi": "10.1000/syn.2024.001",
+          "pmid": "99990001",
+          "venue": "J Synth Inf Sci",
+          "publication_type": "journal article"
+        },
+        {
+          "id": "pm-5",
+          "title": "Query translation across heterogeneous bibliographic APIs",
+          "abstract": "We evaluate query translation rules for five bibliographic APIs and report recall loss by field.",
+          "authors": ["Ana Silva"],
+          "year": 2022,
+          "doi": "10.1000/syn.2022.005",
+          "pmid": "99990002",
+          "venue": "Synthetic Information Retrieval",
+          "publication_type": "journal article"
+        }
+      ]
+    },
+    {
+      "name": "openalex",
+      "status": "partial",
+      "query_id": "q1",
+      "query": "federated search coverage",
+      "error": "response truncated after first page",
+      "records": [
+        {
+          "id": "oa-6",
+          "title": "Evaluating coverage in federated search: a field study.",
+          "abstract": "A field study of coverage measurement in federated search across four databases, with a frozen reference set.",
+          "authors": ["Lena Fischer"],
+          "year": 2022,
+          "doi": "10.1000/syn.2022.006",
+          "venue": "Synthetic Library Quarterly",
+          "publication_type": "journal-article"
+        }
+      ]
+    },
+    {
+      "name": "arxiv",
+      "status": "timeout",
+      "query_id": "q1",
+      "query": "federated search duplicate records",
+      "error": "gateway timeout after 30 s",
+      "records": []
+    },
+    {
+      "name": "semantic_scholar",
+      "status": "permission_denied",
+      "query_id": "q1",
+      "query": "federated search record linkage",
+      "error": "HTTP 403: API key not authorised for this endpoint",
+      "records": []
+    }
+  ],
+  "queries": [
+    {"query_id": "q1", "query": "federated search duplicate records", "field": "title,abstract"},
+    {"query_id": "q2", "query": "record linkage cross-database", "field": "title"}
+  ]
+}

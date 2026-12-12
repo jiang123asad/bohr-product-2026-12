@@ -1,0 +1,17 @@
+{
+  "case_id": "SYNTH-INTERP-001",
+  "challenge_id": "challenge-8354c69a",
+  "title": "Synthetic interpretation fixture (engineering test only; not a wet-lab result)",
+  "data_files": ["mini_results.csv"],
+  "unit": "mg/L",
+  "method": "synthetic absorbance assay",
+  "anomaly_threshold": 3.5,
+  "output_contract": {
+    "trend": "object",
+    "anomalies": "array",
+    "hypotheses": "array",
+    "followups": "array",
+    "counts": "object",
+    "quality": "object"
+  }
+}

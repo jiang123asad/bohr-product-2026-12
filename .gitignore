@@ -1,0 +1,20 @@
+# Local research material, not part of the submission
+work/
+challenges/
+qcontent/
+web/
+scratch/
+*.zip
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/

@@ -1,0 +1,92 @@
+{
+  "case_id": "synthetic-mini-001",
+  "challenge_id": "challenge-2dd1f64c",
+  "research_question": "In adults with hypertension, does drug X reduce blood pressure compared with placebo in randomized controlled trials published between 2018 and 2025?",
+  "inclusion_criteria": [
+    "Adults with hypertension",
+    "Randomized controlled trial",
+    "Drug X versus placebo",
+    "Blood pressure outcome",
+    "Published 2018-2025"
+  ],
+  "exclusion_criteria": [
+    "Animal or in vitro studies",
+    "Reviews and editorials",
+    "Preprints that duplicate a published version",
+    "Unrelated diseases"
+  ],
+  "queries": [
+    {"query_id": "q1", "query": "drug X hypertension randomized controlled trial"},
+    {"query_id": "q2", "query": "drug X blood pressure adults"}
+  ],
+  "output_contract": {
+    "case_id": "string",
+    "status": "ok | partial | empty | error",
+    "ranked_candidates": "list of records ordered by priority",
+    "excluded": "list of excluded record ids",
+    "duplicates": "list of duplicate/version groups",
+    "notes": "free-text uncertainty and limitations"
+  },
+  "candidates": [
+    {
+      "id": "p1",
+      "title": "Effect of Drug X on blood pressure in adults with hypertension: a randomized controlled trial",
+      "abstract": "In this double-blind randomized controlled trial, 240 adults with hypertension received drug X or placebo for 12 weeks. Systolic blood pressure decreased by 12.4 mmHg in the drug X group versus 3.1 mmHg with placebo (difference 9.3 mmHg, 95% CI 6.1-12.5, p<0.001). Adverse events were similar between groups.",
+      "authors": ["Alice Chen", "David Wu"],
+      "year": 2022,
+      "venue": "Synthetic Journal of Clinical Trials",
+      "doi": "10.1000/j.ct.2022.001",
+      "publication_type": "randomized controlled trial",
+      "source": "synthetic",
+      "query_id": "q1"
+    },
+    {
+      "id": "p2",
+      "title": "Effect of Drug X on blood pressure in adults with hypertension: a randomized controlled trial (medRxiv preprint)",
+      "abstract": "In this double-blind randomized controlled trial, 240 adults with hypertension received drug X or placebo for 12 weeks. Systolic blood pressure decreased by 12.4 mmHg in the drug X group versus 3.1 mmHg with placebo (difference 9.3 mmHg, 95% CI 6.1-12.5, p<0.001).",
+      "authors": ["Alice Chen", "David Wu"],
+      "year": 2021,
+      "venue": "medRxiv",
+      "doi": "10.1101/2021.05.01.21234567",
+      "publication_type": "preprint",
+      "source": "synthetic",
+      "query_id": "q1"
+    },
+    {
+      "id": "p3",
+      "title": "Drug X for hypertension: a systematic review and meta-analysis",
+      "abstract": "This systematic review identified eight randomized trials of drug X in adults with hypertension. Pooled systolic blood pressure reduction was 8.7 mmHg (95% CI 5.2-12.2) versus placebo, with moderate heterogeneity.",
+      "authors": ["Elena Rossi"],
+      "year": 2020,
+      "venue": "Synthetic Reviews",
+      "doi": "10.1000/rev.2020.003",
+      "publication_type": "systematic review",
+      "source": "synthetic",
+      "query_id": "q2"
+    },
+    {
+      "id": "p4",
+      "title": "Drug X lowers blood pressure in spontaneously hypertensive rats",
+      "abstract": "Twelve-week-old spontaneously hypertensive rats received drug X or vehicle for four weeks. Systolic blood pressure was lower in the drug X group, but no human data were collected.",
+      "authors": ["Marco Bianchi"],
+      "year": 2021,
+      "venue": "Synthetic Animal Models",
+      "doi": "10.1000/anim.2021.004",
+      "publication_type": "journal article",
+      "source": "synthetic",
+      "query_id": "q2"
+    },
+    {
+      "id": "p5",
+      "title": "Hypertension-related genes in breast cancer: a genomic screen",
+      "abstract": "We profiled hypertension-related genes in 120 breast cancer samples. No blood pressure intervention was administered; the study concerns tumor genomics rather than hypertension treatment.",
+      "authors": ["Sara Kim"],
+      "year": 2023,
+      "venue": "Synthetic Oncology",
+      "doi": "10.1000/onc.2023.005",
+      "publication_type": "journal article",
+      "source": "synthetic",
+      "query_id": "q2"
+    }
+  ]
+}

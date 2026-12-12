@@ -1,0 +1,84 @@
+{
+  "_label": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER",
+  "_note": "Synthetic candidate list covering all three decisions; no real manuscript or result is described.",
+  "case_id": "synthetic-ai-triage-001",
+  "language": "en",
+  "candidates": [
+    {
+      "id": "C01",
+      "text": "It is important to note that the samples were stored at 4 °C.",
+      "context": "It is important to note that the samples were stored at 4 °C.",
+      "section": "Methods"
+    },
+    {
+      "id": "C02",
+      "text": "plays a crucial role in improving coating performance",
+      "context": "The new coating plays a crucial role in improving coating performance.",
+      "section": "Discussion"
+    },
+    {
+      "id": "C03",
+      "text": "The assay measures binding affinity, stability, and reproducibility.",
+      "context": "The assay measures binding affinity, stability, and reproducibility.",
+      "section": "Methods"
+    },
+    {
+      "id": "C04",
+      "text": "The effect was not caused by temperature but by pH 7.4.",
+      "context": "The effect was not caused by temperature but by pH 7.4.",
+      "section": "Results"
+    },
+    {
+      "id": "C05",
+      "text": "In summary, this study provides a comprehensive understanding of the field.",
+      "context": "In summary, this study provides a comprehensive understanding of the field.",
+      "section": "Conclusion"
+    },
+    {
+      "id": "C06",
+      "text": "The treatment may potentially reduce pain scores.",
+      "context": "The treatment may potentially reduce pain scores.",
+      "section": "Discussion"
+    },
+    {
+      "id": "C07",
+      "text": "We measured — for the first time — the — apparent — rate.",
+      "context": "We measured — for the first time — the — apparent — rate.",
+      "section": "Methods"
+    },
+    {
+      "id": "C08",
+      "text": "However, the control group received saline.",
+      "context": "The intervention group received the compound. However, the control group received saline.",
+      "section": "Methods"
+    },
+    {
+      "id": "C09",
+      "text": "Importantly, all samples were collected under the tested conditions.",
+      "context": "Importantly, all samples were collected under the tested conditions.",
+      "section": "Methods"
+    },
+    {
+      "id": "C10",
+      "text": "The result was significant (p = 0.03) and robustly demonstrates the effect.",
+      "context": "The result was significant (p = 0.03) and robustly demonstrates the effect.",
+      "section": "Results"
+    },
+    {
+      "id": "C11",
+      "text": "The item was not a surrogate but the primary endpoint in this trial.",
+      "context": "The item was not a surrogate but the primary endpoint in this trial.",
+      "section": "Methods"
+    },
+    {
+      "id": "C12",
+      "text": "Overall, the method is useful.",
+      "context": "Overall, the method is useful.",
+      "section": "Conclusion"
+    }
+  ],
+  "output_contract": {
+    "fields": ["case_id", "decisions", "counts", "status", "uncertainty"],
+    "mode": "decision_table"
+  }
+}

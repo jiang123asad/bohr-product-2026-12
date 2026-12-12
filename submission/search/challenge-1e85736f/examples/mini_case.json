@@ -1,0 +1,260 @@
+{
+  "case_id": "synthetic-tracking-001",
+  "challenge_id": "challenge-1e85736f",
+  "note": "SYNTHETIC EXAMPLE - NOT A FORMAL CASE ANSWER. All records, DOIs, arXiv ids and venues are invented to exercise the tracking pipeline.",
+  "research_question": "How stable are perovskite solar cells under damp heat and humidity?",
+  "subscription": {
+    "name": "perovskite-stability-watch",
+    "topic": "perovskite solar cell stability under damp heat",
+    "queries": [
+      {"query_id": "q1", "query": "perovskite stability damp heat"},
+      {"query_id": "q2", "query": "perovskite humidity degradation encapsulation"}
+    ],
+    "sources": ["crossref", "arxiv", "pubmed"],
+    "timezone": "Asia/Shanghai",
+    "schedule": "0 8 1 * *",
+    "max_alerts_per_window": 10,
+    "cooldown_days": 7,
+    "notify_version_updates": true
+  },
+  "window": {
+    "label": "2026-03",
+    "start": "2026-03-01T00:00:00+08:00",
+    "end": "2026-04-01T00:00:00+08:00",
+    "timezone": "Asia/Shanghai"
+  },
+  "output_contract": {
+    "case_id": "string",
+    "status": "ok | partial | empty | error",
+    "new_records": "works that first appear in the current snapshot",
+    "updated_records": "works whose version, metadata or status changed",
+    "retracted_records": "works newly retracted",
+    "alerts": "alerts to send and suppressed alerts with reasons",
+    "window": "timezone-safe window boundaries",
+    "version_chains": "preprint -> published -> correction chains",
+    "notes": "limitations and uncertainty"
+  },
+  "previous_snapshot": {
+    "retrieved_at": "2026-02-28T08:00:00+08:00",
+    "records": [
+      {
+        "id": "p1",
+        "title": "Damp-heat stability of perovskite solar cells",
+        "abstract": "We track power-conversion efficiency loss of perovskite cells at 85 C and 85% relative humidity over 1000 hours.",
+        "authors": ["Lina Zhao", "Peter Haas"],
+        "year": 2025,
+        "doi": "10.1000/track.2025.001",
+        "venue": "Synthetic Solar Materials",
+        "publication_type": "journal-article",
+        "status": "published",
+        "version": "1",
+        "added_at": "2025-11-10T09:00:00+08:00",
+        "publication_date": "2025-10-01"
+      },
+      {
+        "id": "p2",
+        "title": "Lead-free perovskite stability in humid air",
+        "abstract": "Preprint reporting degradation of tin-based perovskite films at 60% relative humidity.",
+        "authors": ["Ahmed Rahman", "Mia Chen"],
+        "year": 2026,
+        "arxiv_id": "2401.00001",
+        "venue": "arXiv",
+        "publication_type": "preprint",
+        "status": "preprint",
+        "version": "v1",
+        "added_at": "2026-02-20T10:00:00+08:00",
+        "publication_date": "2026-02-19"
+      },
+      {
+        "id": "p3",
+        "title": "Degradation pathways in perovskite modules",
+        "abstract": "Post-mortem analysis of field-aged perovskite modules identifies edge ingress and delamination.",
+        "authors": ["Sofia Marino"],
+        "year": 2025,
+        "doi": "10.1000/track.2025.003",
+        "venue": "Synthetic Solar Materials",
+        "publication_type": "journal-article",
+        "status": "published",
+        "added_at": "2025-12-01T09:00:00+08:00",
+        "publication_date": "2025-11-15"
+      },
+      {
+        "id": "p4",
+        "title": "Encapsulation strategies for perovskite photovoltaics",
+        "abstract": "A comparison of glass-glass and polymer encapsulants under damp-heat testing.",
+        "authors": ["Yuki Tanaka"],
+        "year": 2025,
+        "doi": "10.1000/track.2025.004",
+        "venue": "Synthetic Solar Materials",
+        "publication_type": "journal-article",
+        "status": "published",
+        "added_at": "2025-09-01T09:00:00+08:00",
+        "publication_date": "2025-08-20"
+      },
+      {
+        "id": "p5",
+        "title": "Perovskite stability: a review",
+        "abstract": "Narrative review of stability challenges.",
+        "authors": ["Elena Rossi"],
+        "year": 2024,
+        "doi": "10.1000/track.2025.005",
+        "venue": "Synthetic Reviews",
+        "publication_type": "review",
+        "status": "published",
+        "added_at": "2025-08-01T09:00:00+08:00",
+        "publication_date": "2024-12-01"
+      }
+    ]
+  },
+  "current_snapshot": {
+    "retrieved_at": "2026-04-01T08:00:00+08:00",
+    "records": [
+      {
+        "id": "c1",
+        "title": "Damp-heat stability of perovskite solar cells",
+        "abstract": "Revised analysis: power-conversion efficiency loss at 85 C and 85% relative humidity is fitted with a two-stage kinetic model; 1000-hour data are included.",
+        "authors": ["Lina Zhao", "Peter Haas"],
+        "year": 2025,
+        "doi": "10.1000/track.2025.001",
+        "venue": "Synthetic Solar Materials",
+        "publication_type": "journal-article",
+        "status": "published",
+        "version": "2",
+        "added_at": "2025-11-10T09:00:00+08:00",
+        "updated_at": "2026-03-05T08:30:00+08:00",
+        "publication_date": "2025-10-01"
+      },
+      {
+        "id": "c2",
+        "title": "Lead-free perovskite stability in humid air",
+        "abstract": "Journal version: tin-based perovskite films degrade faster above 60% relative humidity; encapsulated devices retain 80% efficiency after 500 hours.",
+        "authors": ["Ahmed Rahman", "Mia Chen"],
+        "year": 2026,
+        "doi": "10.1000/track.2026.002",
+        "arxiv_id": "2401.00001",
+        "is_version_of": "arXiv:2401.00001",
+        "venue": "Synthetic Solar Materials",
+        "publication_type": "journal-article",
+        "status": "published",
+        "added_at": "2026-03-10 12:00:00",
+        "publication_date": "2026-03-08"
+      },
+      {
+        "id": "c3",
+        "title": "Moisture ingress at module edges: an operando study",
+        "abstract": "Operando imaging shows moisture entering through module edges within 200 hours of damp-heat exposure.",
+        "authors": ["Nora Haddad"],
+        "year": 2026,
+        "doi": "10.1000/track.2026.010",
+        "venue": "Synthetic Solar Materials",
+        "publication_type": "journal-article",
+        "status": "published",
+        "added_at": "2026-03-15T14:00:00+08:00",
+        "publication_date": "2026-03-14"
+      },
+      {
+        "id": "c4",
+        "title": "Accelerated damp-heat testing of perovskite cells",
+        "abstract": "A comparison of accelerated test protocols for damp-heat degradation.",
+        "authors": ["Tom Becker"],
+        "year": 2026,
+        "doi": "10.1000/track.2026.011",
+        "venue": "Synthetic Solar Materials",
+        "publication_type": "journal-article",
+        "status": "published",
+        "added_at": "2026-02-28T09:00:00+08:00",
+        "publication_date": "2026-02-27"
+      },
+      {
+        "id": "c5",
+        "title": "Degradation pathways in perovskite modules",
+        "abstract": "This article has been retracted: the post-mortem sampling protocol could not be reproduced.",
+        "authors": ["Sofia Marino"],
+        "year": 2025,
+        "doi": "10.1000/track.2025.003",
+        "venue": "Synthetic Solar Materials",
+        "publication_type": "journal-article",
+        "status": "retracted",
+        "retracted": true,
+        "added_at": "2025-12-01T09:00:00+08:00",
+        "updated_at": "2026-03-20T11:00:00+08:00",
+        "publication_date": "2025-11-15"
+      },
+      {
+        "id": "c6",
+        "title": "Ion migration in mixed-halide perovskites",
+        "abstract": "Ion migration under illumination is measured with transient absorption.",
+        "authors": ["Iris Vogel"],
+        "doi": "10.1000/track.2026.012",
+        "venue": "Synthetic Solar Materials",
+        "publication_type": "journal-article",
+        "status": "published"
+      },
+      {
+        "id": "c7",
+        "title": "Hysteresis in perovskite solar cells",
+        "abstract": "Scan-rate-dependent hysteresis is quantified across five device architectures.",
+        "authors": ["Owen Blake"],
+        "year": 2026,
+        "doi": "10.1000/track.2026.013",
+        "venue": "Synthetic Solar Materials",
+        "publication_type": "journal-article",
+        "status": "published",
+        "added_at": "2026-03-31T16:00:00Z",
+        "publication_date": "2026-03-30"
+      },
+      {
+        "id": "c8",
+        "title": "Stability of perovskite mini-modules under outdoor exposure",
+        "abstract": "Twelve months of outdoor testing of perovskite mini-modules in a humid climate.",
+        "authors": ["Paula Ortiz"],
+        "year": 2026,
+        "doi": "10.1000/track.2026.014",
+        "venue": "Synthetic Solar Materials",
+        "publication_type": "journal-article",
+        "status": "published",
+        "added_at": "2026-02-28T16:30:00Z",
+        "publication_date": "2026-03-01"
+      },
+      {
+        "id": "c9",
+        "title": "Moisture ingress at module edges: an operando study.",
+        "abstract": "Operando imaging shows moisture entering through module edges within 200 hours of damp-heat exposure.",
+        "authors": ["Nora Haddad"],
+        "year": 2026,
+        "doi": "10.1000/track.2026.010",
+        "venue": "Synthetic Solar Materials",
+        "publication_type": "journal-article",
+        "status": "published",
+        "added_at": "2026-03-16T09:00:00+08:00",
+        "publication_date": "2026-03-14"
+      },
+      {
+        "id": "c11",
+        "title": "Scalable manufacturing of perovskite modules",
+        "abstract": "A process study of slot-die coating for perovskite modules, published in 2025 and indexed late.",
+        "authors": ["Hugo Lind"],
+        "year": 2025,
+        "doi": "10.1000/track.2025.020",
+        "venue": "Synthetic Manufacturing Letters",
+        "publication_type": "journal-article",
+        "status": "published",
+        "added_at": "2026-03-18T10:00:00+08:00",
+        "publication_date": "2025-12-01"
+      },
+      {
+        "id": "c10",
+        "title": "Encapsulation strategies for perovskite photovoltaics",
+        "abstract": "A comparison of glass-glass and polymer encapsulants under damp-heat testing.",
+        "authors": ["Yuki Tanaka"],
+        "year": 2025,
+        "doi": "10.1000/track.2025.004",
+        "venue": "Synthetic Solar Materials",
+        "publication_type": "journal-article",
+        "status": "published",
+        "added_at": "2025-09-01T09:00:00+08:00",
+        "publication_date": "2025-08-20"
+      }
+    ]
+  }
+}

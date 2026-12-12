@@ -1,0 +1,15 @@
+{
+ "case_id": "SYNTHETIC-S05-001",
+ "challenge_id": "challenge-c429b75d",
+ "note": "SYNTHETIC EXAMPLE - NOT A FORMAL CASE ANSWER",
+ "image": "plot.png",
+ "config": "config.json",
+ "output_contract": {
+  "case_id": "string",
+  "status": "string",
+  "figure_svg": "editable vector",
+  "figure_png": "bitmap",
+  "digitized_csv": "recovered data",
+  "report": "calibration and uncertainty"
+ }
+}

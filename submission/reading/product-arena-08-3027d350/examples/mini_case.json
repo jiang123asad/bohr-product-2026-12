@@ -1,0 +1,13 @@
+{
+  "case_id": "SYNTHETIC-mini-pdf-001",
+  "task": "SYNTHETIC EXAMPLE - NOT A FORMAL CASE ANSWER. Parse the supplied text extraction as if it were a PDF.",
+  "output_contract": {
+    "sections": "list",
+    "paragraphs": "list",
+    "tables": "list",
+    "equations": "list",
+    "references": "list",
+    "parse_confidence": "object"
+  },
+  "extracted_text": "SYNTHETIC EXAMPLE - NOT A FORMAL CASE ANSWER\nA Mini Study of Placeholder Beads\nA. Example, B. Sample\nAbstract\nWe measured synthetic placeholder beads at 20 C. The mean diameter was 4.2 mm (n = 6).\n1 Introduction\nPlaceholder beads are used only to exercise this parser. No real material is described.\n2 Methods\nEach bead was measured twice with a synthetic caliper. The nominal load was 0.5 N.\n3 Results\nBead diameter ranged from 3.9 mm to 4.6 mm. The mean was 4.2 mm.\nFigure 1. Synthetic bead diameter by replicate. Illustration only.\nTable 1. Synthetic measurement summary.\nReplicate  Diameter (mm)\n1  4.1\n2  4.2\n3  4.3\nReferences\n[1] Example A. A synthetic reference. J. Fixtures 2024;1:1-2. doi:10.1000/synth.mini.1\n[2] Sample B. Another synthetic reference. J. Fixtures 2023;2:3-4."
+}

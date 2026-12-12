@@ -1,0 +1,13 @@
+{
+  "_note": "SYNTHETIC EXAMPLE - NOT A FORMAL CASE ANSWER. Targets for examples/mini_case.json.",
+  "target_language": "zh",
+  "translations": {
+    "p0001": "退火后部件的弛豫可能改善。",
+    "p0002": "我们在 25 \u00b0C 与 5 mg/L 条件下测量了 12 个样品；p = 0.03 [3]。",
+    "h0003": "参考文献"
+  },
+  "glossary": {
+    "widget": {"target": "部件", "status": "confirmed"},
+    "relaxation": {"target": "弛豫", "status": "confirmed"}
+  }
+}

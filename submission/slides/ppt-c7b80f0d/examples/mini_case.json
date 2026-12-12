@@ -1,0 +1,16 @@
+{
+  "case_id": "SYNTH-DECK-001",
+  "challenge_id": "ppt-c7b80f0d",
+  "title": "Synthetic paper-to-deck fixture (engineering test only)",
+  "data_files": ["mini_paper.pdf"],
+  "audience": "peer researchers",
+  "duration_min": 10,
+  "slide_count": 8,
+  "language": "en",
+  "output_contract": {
+    "outline": "object",
+    "evidence_map": "object",
+    "counts": "object",
+    "preview": "object"
+  }
+}

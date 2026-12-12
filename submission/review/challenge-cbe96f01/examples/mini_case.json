@@ -1,0 +1,75 @@
+{
+  "_note": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER. Manuscript and references are invented.",
+  "case_id": "SYN-CITE-001",
+  "manuscript": {
+    "title": "Biochar and soil organic carbon: a synthetic results section",
+    "path": "fixtures/manuscript.md",
+    "claims": [
+      {"claim_id": "K1", "text": "Biochar increased soil organic carbon by 18% in a temperate field trial.", "citations": ["1"], "locator": "manuscript#§Results/¶1/s1"},
+      {"claim_id": "K2", "text": "Biochar consistently increases soil organic carbon across systems.", "citations": ["2"], "locator": "manuscript#§Results/¶2/s1"},
+      {"claim_id": "K3", "text": "Meta-analyses report a 12% mean increase in soil organic carbon.", "citations": ["3"], "locator": "manuscript#§Results/¶3/s1"},
+      {"claim_id": "K4", "text": "Biochar increases soil organic carbon by 20% in all soils.", "citations": ["4"], "locator": "manuscript#§Results/¶4/s1"},
+      {"claim_id": "K5", "text": "Biochar reduces soil organic carbon.", "citations": ["5"], "locator": "manuscript#§Results/¶5/s1"},
+      {"claim_id": "K6", "text": "This mechanism is well established.", "citations": ["6"], "locator": "manuscript#§Results/¶6/s1"},
+      {"claim_id": "K7", "text": "The effect is universal.", "citations": ["7"], "locator": "manuscript#§Results/¶7/s1"},
+      {"claim_id": "K8", "text": "Biochar increases soil organic carbon in all soil types.", "citations": ["1"], "locator": "manuscript#§Results/¶8/s1"}
+    ]
+  },
+  "references": [
+    {
+      "ref_id": "R1", "index": 1, "year": 2020, "doi": "10.5555/fc.001",
+      "title": "Biochar increases soil organic carbon in a temperate field trial",
+      "authors": ["Chen, L."], "venue": "Soil Biology Letters",
+      "path": "fixtures/references/R1.md"
+    },
+    {
+      "ref_id": "R2", "index": 2, "year": 2019, "doi": "10.5555/fc.002",
+      "title": "Short-term incubation of biochar in sandy soil",
+      "authors": ["Wang, H."], "venue": "Soil Processes",
+      "path": "fixtures/references/R2.md"
+    },
+    {
+      "ref_id": "R3", "index": 3, "year": 2021, "doi": "10.5555/fc.003",
+      "title": "Meta-analysis of biochar effects on soil organic carbon",
+      "authors": ["Li, Y."], "venue": "Global Soil Review",
+      "abstract": "A meta-analysis of 42 field studies reported a mean 12% increase in soil organic carbon after biochar application."
+    },
+    {
+      "ref_id": "R4", "index": 4, "year": 2022, "doi": "10.5555/fc.004",
+      "title": "Biochar effects on soil carbon",
+      "authors": ["Zhang, Q."], "venue": "Carbon Letters"
+    },
+    {
+      "ref_id": "R5", "index": 5, "year": 2023, "doi": "10.5555/fc.005",
+      "title": "Biochar reduces dissolved organic carbon leaching",
+      "authors": ["Liu, M."], "venue": "Water and Soil",
+      "path": "fixtures/references/R5.md"
+    },
+    {
+      "ref_id": "R6", "index": 8, "year": 2018, "doi": "10.5555/fc.006",
+      "title": "Biochar in temperate croplands: a scoping study",
+      "authors": ["Zhao, R."], "venue": "Soil Notes",
+      "path": "fixtures/references/R6.md"
+    },
+    {
+      "ref_id": "R7", "index": 7, "year": 2020, "doi": "10.5555/fc.007",
+      "title": "Biochar increases soil organic carbon by 25%",
+      "authors": ["Sun, K."], "venue": "Soil Reports",
+      "path": "fixtures/references/R7.md",
+      "retracted": true,
+      "retraction_note": "Data could not be verified."
+    },
+    {
+      "ref_id": "R1b", "index": 9, "year": 2020, "doi": "10.5555/fc.001",
+      "title": "Biochar increases soil organic carbon in a temperate field trial (duplicate record)",
+      "authors": ["Chen, L."], "venue": "Soil Biology Letters"
+    }
+  ],
+  "output_contract": {
+    "report": "citation report",
+    "checks": "claim-citation checks",
+    "references": "reference integrity",
+    "integrity": "dangling/uncited/duplicate/retracted",
+    "reviewer_notes": "unknown key kept verbatim"
+  }
+}

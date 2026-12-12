@@ -1,0 +1,99 @@
+{
+  "_note": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER. Records, people, journals and DOIs are invented.",
+  "case_id": "SYN-CLASSIFY-001",
+  "task": "Classify the materials by type, topic and status, generate deterministic names, and group duplicate or version records.",
+  "topics": [
+    {"id": "soil-carbon", "label": "Soil carbon and respiration",
+     "keywords": ["soil carbon", "soil respiration", "incubation", "co2 efflux", "土壤", "碳", "呼吸"]},
+    {"id": "machine-learning", "label": "Machine learning and models",
+     "keywords": ["machine learning", "deep learning", "neural network", "random forest", "model", "prediction"]},
+    {"id": "methods", "label": "Methods and measurement",
+     "keywords": ["method", "protocol", "measurement", "instrument", "assay", "sampling"]},
+    {"id": "reviews", "label": "Reviews and synthesis",
+     "keywords": ["systematic review", "meta-analysis", "scoping review", "literature review"]}
+  ],
+  "records": [
+    {
+      "id": "R001",
+      "title": "Deep learning for soil carbon prediction",
+      "authors": ["Chen, L.", "Ortiz, M."],
+      "year": 2023,
+      "doi": "10.5555/synth.2023.101",
+      "venue": "Journal of Synthetic Examples",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "R002",
+      "title": "Deep learning for soil carbon prediction",
+      "authors": ["Chen, L.", "Ortiz, M."],
+      "year": 2023,
+      "arxiv_id": "2301.00001",
+      "venue": "arXiv"
+    },
+    {
+      "id": "R003",
+      "title": "Deep learning for soil carbon prediction: extended analysis",
+      "authors": ["Chen, L."],
+      "year": 2024,
+      "doi": "https://doi.org/10.5555/SYNTH.2023.101",
+      "venue": "Journal of Synthetic Examples"
+    },
+    {
+      "id": "R004",
+      "title": "A systematic review of soil carbon models",
+      "authors": ["Ortiz, M."],
+      "year": 2024,
+      "venue": "Synthetic Reviews"
+    },
+    {
+      "id": "R005",
+      "path": "files/soil_carbon.csv"
+    },
+    {
+      "id": "R006",
+      "path": "files/陈林2022.md",
+      "title": "土壤呼吸的温度敏感性",
+      "authors": ["陈林"],
+      "year": 2022,
+      "venue": "合成生态学报"
+    },
+    {
+      "id": "R007",
+      "title": "A benchmark for soil respiration models",
+      "authors": ["Wang, Y."],
+      "year": 2021,
+      "doi": "10.5555/synth.2021.007",
+      "venue": "Synthetic Methods",
+      "keywords": ["benchmark", "model", "sampling"]
+    },
+    {
+      "id": "R008",
+      "path": "files/incubation_note.md",
+      "type": "note"
+    },
+    {
+      "id": "R009",
+      "title": "Supplementary material for soil carbon paper",
+      "type": "supplement",
+      "year": 2023,
+      "authors": ["Chen, L."]
+    },
+    {
+      "id": "R010",
+      "title": "Deep learning for soil carbon prediction",
+      "authors": ["Chen, L.", "Ortiz, M."],
+      "year": 2023,
+      "doi": "10.5555/synth.2023.101",
+      "venue": "Journal of Synthetic Examples",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "output_contract": {
+    "classification": "one row per record with type/topic/status",
+    "rename_map": "old path to proposed name",
+    "duplicate_groups": "canonical id plus members",
+    "taxonomy": "effective taxonomy dimensions",
+    "unresolved_items": "records needing human review",
+    "reviewer_notes": "unknown key kept verbatim"
+  }
+}

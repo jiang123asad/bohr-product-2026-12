@@ -1,0 +1,80 @@
+{
+  "_note": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER. Proposal and prior works are invented.",
+  "case_id": "SYN-NOVELTY-001",
+  "proposal": {
+    "title": "A hybrid process-based and random-forest model for field-scale soil organic carbon prediction",
+    "abstract": "We propose a hybrid model that couples a process-based biochar carbon model with a random forest to predict soil organic carbon at field scale. We validate the model across 12 long-term temperate field trials. We show that the hybrid reduces prediction error by 25% compared with random forest alone.",
+    "methods": "hybrid; process-based model; random forest",
+    "data": "12 long-term field trials, 2010-2024",
+    "context": "temperate croplands, field scale",
+    "evaluation_plan": null,
+    "claims": [
+      {"claim_id": "C1", "text": "We develop a hybrid model combining a process-based biochar model with a random forest to predict soil organic carbon at field scale."},
+      {"claim_id": "C2", "text": "We validate the hybrid model across 12 long-term field trials in temperate croplands."},
+      {"claim_id": "C3", "text": "The hybrid model reduces prediction error by 25% compared with random forest alone."}
+    ],
+    "evidence": [
+      {"claim_id": "C1", "locator": "proposal#methods/¶1", "quote": "The hybrid couples a process-based biochar model with a random forest."},
+      {"claim_id": "C2", "locator": "proposal#data/¶1", "quote": "Twelve long-term temperate field trials (2010-2024)."}
+    ]
+  },
+  "prior_work": [
+    {
+      "paper_id": "W1", "year": 2021, "doi": "10.5555/nov.001",
+      "title": "Random forest prediction of soil organic carbon across temperate croplands",
+      "abstract": "A random forest model predicted soil organic carbon at 30 sites. Mean prediction error was 12%.",
+      "method": "random forest", "outcome": "soil organic carbon", "data": "30 sites",
+      "context": "temperate croplands", "venue": "Soil Data Journal"
+    },
+    {
+      "paper_id": "W2", "year": 2022, "doi": "10.5555/nov.002",
+      "title": "A process-based model of biochar carbon dynamics",
+      "abstract": "A mechanistic model simulated biochar carbon dynamics in soil over ten years.",
+      "method": "process-based model", "outcome": "soil carbon", "data": "model simulation",
+      "context": "soil", "venue": "Carbon Modelling"
+    },
+    {
+      "paper_id": "W3", "year": 2023, "doi": "10.5555/nov.003",
+      "title": "Hybrid machine learning for soil carbon prediction",
+      "abstract": "We combined a process-based carbon model with a random forest for soil carbon prediction at regional scale.",
+      "method": "hybrid; process-based; random forest", "outcome": "soil carbon",
+      "data": "regional soil database", "context": "regional scale", "venue": "Environmental Data Science"
+    },
+    {
+      "paper_id": "W4", "year": 2020, "doi": "10.5555/nov.004",
+      "title": "Long-term field trials of biochar in temperate croplands",
+      "abstract": "Twelve long-term field trials measured soil organic carbon after biochar application in temperate croplands.",
+      "method": "field trial", "outcome": "soil organic carbon",
+      "data": "12 long-term field trials", "context": "temperate croplands", "venue": "Soil Biology Letters"
+    },
+    {
+      "paper_id": "W5", "year": 2024, "doi": "10.5555/nov.005",
+      "title": "Deep learning for soil spectra",
+      "abstract": "A convolutional network predicted soil properties from visible and near-infrared spectra.",
+      "method": "deep learning", "outcome": "soil properties", "data": "spectral library",
+      "context": "laboratory spectra", "venue": "Soil Sensing"
+    },
+    {
+      "paper_id": "W6", "year": 2019, "doi": "10.5555/nov.006",
+      "title": "Biochar effects on soil organic carbon: a meta-analysis",
+      "abstract": "A meta-analysis of 42 studies found a 12% mean increase in soil organic carbon after biochar application.",
+      "method": "meta-analysis", "outcome": "soil organic carbon", "data": "42 studies",
+      "context": "global croplands", "venue": "Global Soil Review"
+    },
+    {
+      "paper_id": "W7", "year": 2020, "doi": "10.5555/nov.007",
+      "title": "Uncertainty in soil carbon models",
+      "abstract": "A Bayesian uncertainty analysis of soil carbon models quantified parameter uncertainty.",
+      "method": "Bayesian process model", "outcome": "soil carbon", "data": "model ensemble",
+      "context": "soil", "venue": "Carbon Modelling"
+    }
+  ],
+  "output_contract": {
+    "novelty": "scoped verdict",
+    "claims": "claim-level assessments",
+    "comparisons": "claim-prior comparisons",
+    "prior_work": "prior corpus",
+    "verdict": "project verdict",
+    "reviewer_notes": "unknown key kept verbatim"
+  }
+}

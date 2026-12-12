@@ -1,0 +1,27 @@
+{
+  "case_id": "SYNTHETIC-G01-001",
+  "challenge_id": "challenge-c6011c12",
+  "note": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER",
+  "figures": [
+    {"name": "panel_a", "path": "fig1.svg", "data": "synthetic_a.csv"},
+    {"name": "panel_b", "path": "fig2.svg", "data": "synthetic_b.csv"}
+  ],
+  "style": {
+    "canvas_mm": [180, 120],
+    "margin_mm": 4,
+    "font_family": "Arial",
+    "font_sizes_pt": {"panel": 11, "title": 10, "axis": 9, "tick": 7.5, "annotation": 8},
+    "line_widths_pt": {"axis": 0.8, "data": 1.0, "guide": 0.5},
+    "panel_label_format": "A",
+    "export_dpi": 200
+  },
+  "output_contract": {
+    "case_id": "string",
+    "status": "string",
+    "figure_svg": "list of corrected SVG paths",
+    "figure_png": "list of PNG previews",
+    "style_config": "reusable style configuration",
+    "style_report": "per-element change report",
+    "issues": "style issues and fixes"
+  }
+}

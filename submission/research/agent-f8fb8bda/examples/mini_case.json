@@ -1,0 +1,121 @@
+{
+  "_note": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER. Papers, authors, values and DOIs are invented.",
+  "case_id": "SYN-SYNTH-001",
+  "research_question": "Does biochar amendment increase soil organic carbon in temperate croplands, and under what conditions?",
+  "sub_questions": [
+    {"sub_question_id": "SQ1", "question": "What is the reported effect of biochar on total soil organic carbon in temperate croplands?"},
+    {"sub_question_id": "SQ2", "question": "Does the effect differ between topsoil and subsoil?"},
+    {"sub_question_id": "SQ3", "question": "Which biochar feedstocks or application rates modify the effect?"},
+    {"sub_question_id": "SQ4", "question": "Is there evidence on persistence beyond five years?"},
+    {"sub_question_id": "SQ5", "question": "What mechanisms are proposed for the effect?"}
+  ],
+  "papers": [
+    {
+      "paper_id": "P1",
+      "path": "papers/P1.md",
+      "title": "Biochar increases soil organic carbon in a temperate field trial",
+      "authors": ["Chen, L.", "Ortiz, M."],
+      "year": 2020,
+      "doi": "10.5555/synth.biochar.001",
+      "venue": "Journal of Synthetic Soil Science",
+      "design": "field_experiment",
+      "findings": [
+        {"quote": "Biochar amendment increased soil organic carbon by 18% relative to the control (p = 0.02).",
+         "sub_question_id": "SQ1", "direction": "increase", "outcome": "soil organic carbon",
+         "value": "18%"}
+      ]
+    },
+    {
+      "paper_id": "P2",
+      "path": "papers/P2.md",
+      "title": "Biochar and soil carbon: a meta-analysis",
+      "authors": ["Wang, Y."],
+      "year": 2021,
+      "doi": "10.5555/synth.biochar.002",
+      "venue": "Synthetic Reviews",
+      "design": "meta_analysis",
+      "findings": [
+        {"quote": "The mean increase in soil organic carbon was 12% (95% CI 6-18%).",
+         "sub_question_id": "SQ1", "direction": "increase", "outcome": "soil organic carbon",
+         "value": "12% (95% CI 6-18%)"}
+      ]
+    },
+    {
+      "paper_id": "P3",
+      "path": "papers/P3.md",
+      "title": "Short-term biochar incubation in a sandy soil",
+      "authors": ["Kumar, R."],
+      "year": 2019,
+      "doi": "10.5555/synth.biochar.003",
+      "venue": "Synthetic Soil Biology",
+      "design": "incubation",
+      "findings": [
+        {"quote": "There was no significant change in soil organic carbon (p = 0.41).",
+         "sub_question_id": "SQ1", "direction": "no_effect", "outcome": "soil organic carbon",
+         "value": "p = 0.41"}
+      ]
+    },
+    {
+      "paper_id": "P4",
+      "path": "papers/P4.md",
+      "title": "Depth-dependent soil carbon response to biochar",
+      "authors": ["Silva, A."],
+      "year": 2022,
+      "doi": "10.5555/synth.biochar.004",
+      "venue": "Synthetic Geoderma",
+      "design": "field_experiment",
+      "findings": [
+        {"quote": "Biochar increased soil organic carbon by 9% in the top 10 cm.",
+         "sub_question_id": "SQ1", "direction": "increase", "outcome": "soil organic carbon",
+         "value": "9%"},
+        {"quote": "There was no change in the subsoil (30-60 cm).",
+         "sub_question_id": "SQ2", "direction": "no_effect", "outcome": "subsoil organic carbon",
+         "value": "no change"}
+      ]
+    },
+    {
+      "paper_id": "P5",
+      "path": "papers/P5.md",
+      "title": "Feedstock controls biochar effects: a review",
+      "authors": ["Ortiz, M."],
+      "year": 2018,
+      "doi": "10.5555/synth.biochar.005",
+      "venue": "Synthetic Agricultural Reviews",
+      "design": "review",
+      "findings": [
+        {"quote": "Published field and incubation studies show inconsistent effects of biochar on soil organic carbon.",
+         "sub_question_id": "SQ3", "direction": "mixed", "outcome": "soil organic carbon"},
+        {"quote": "The effect likely depends on biochar feedstock and application rate.",
+         "sub_question_id": "SQ3", "direction": "unclear", "kind": "inference",
+         "outcome": "feedstock effect"},
+        {"quote": "The authors suggest that increased aggregation protects organic matter.",
+         "sub_question_id": "SQ5", "direction": "unclear", "kind": "inference",
+         "outcome": "mechanism"}
+      ]
+    },
+    {
+      "paper_id": "P6",
+      "path": "papers/P6.md",
+      "title": "Biochar reduces dissolved organic carbon leaching",
+      "authors": ["Nguyen, T."],
+      "year": 2023,
+      "doi": "10.5555/synth.biochar.006",
+      "venue": "Synthetic Water Research",
+      "design": "field_experiment",
+      "findings": [
+        {"quote": "Biochar decreased dissolved organic carbon leaching by 22% but did not change total soil organic carbon.",
+         "sub_question_id": "SQ1", "direction": "no_effect",
+         "outcome": "dissolved organic carbon leaching", "value": "22% leaching reduction"}
+      ]
+    }
+  ],
+  "output_contract": {
+    "synthesis": "claims with confidence",
+    "evidence_table": "quoted evidence with locators",
+    "coverage": "sub-question coverage",
+    "decomposition": "sub-question list",
+    "contradictions": "unresolved conflicting findings",
+    "gaps": "corpus gaps",
+    "reviewer_notes": "unknown key kept verbatim"
+  }
+}

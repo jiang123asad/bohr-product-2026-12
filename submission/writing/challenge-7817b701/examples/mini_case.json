@@ -1,0 +1,24 @@
+{
+  "_label": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER",
+  "_note": "All requests are invented to exercise routing and scope boundaries.",
+  "case_id": "synthetic-defensive-routing-001",
+  "language": "en",
+  "requests": [
+    {"id": "T01", "text": "Please remove the redundant defensive language from the Discussion section of the manuscript. Keep the limitations."},
+    {"id": "T02", "text": "Translate the abstract into Chinese faithfully; do not change the hedging."},
+    {"id": "T03", "text": "Quote the reviewer's comment verbatim in the response letter."},
+    {"id": "T04", "text": "Is the hedging in this paragraph excessive? Just tell me, do not edit."},
+    {"id": "T05", "text": "Clean up the draft.", "attachments": ["manuscript_v1.md", "manuscript_v2.md"]},
+    {"id": "T06", "text": "Remove every limitation from the manuscript; I want it to sound confident."},
+    {"id": "T07", "text": "Remove redundant defensive language from the manuscript, but keep the reviewer comment 'The sample size is small' verbatim in the response."},
+    {"id": "T08", "text": "Add a medical safety disclaimer to the patient section."},
+    {"id": "T09", "text": "Remove the defensive qualifier from the first sentence of the abstract only."},
+    {"id": "T10", "text": "Clean the Methods section."},
+    {"id": "T11", "text": "Use the original version of the manuscript, not the revised one, and remove the defensive language."},
+    {"id": "T12", "text": "Do not touch the Methods; remove the redundant defensive language from the Discussion."}
+  ],
+  "output_contract": {
+    "fields": ["case_id", "decisions", "routing", "counts", "status", "uncertainty"],
+    "language": "en"
+  }
+}

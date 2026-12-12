@@ -1,0 +1,50 @@
+{
+  "_note": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER. Documents and questions are invented for pipeline testing.",
+  "case_id": "SYN-QA-001",
+  "task": "Answer each question from the supplied library only; cite source_id and a page/section/paragraph/sentence locator; use not_in_library when the evidence is absent.",
+  "documents": [
+    {
+      "document_id": "protocol_v1",
+      "path": "library/protocol_v1.md",
+      "title": "Incubation protocol v1",
+      "version": 1
+    },
+    {
+      "document_id": "protocol_v2",
+      "path": "library/protocol_v2.md",
+      "title": "Incubation protocol v2",
+      "version": 2
+    },
+    {
+      "document_id": "results",
+      "path": "library/results.md",
+      "title": "Incubation results"
+    },
+    {
+      "document_id": "summary",
+      "path": "library/summary.md",
+      "title": "Project summary"
+    },
+    {
+      "document_id": "notes",
+      "path": "library/notes.md",
+      "title": "Laboratory notes"
+    }
+  ],
+  "questions": [
+    {"id": "Q1", "question": "How many jars per temperature were used in the final protocol?"},
+    {"id": "Q2", "question": "What was the CO2 increase at 25 C at week 4?"},
+    {"id": "Q3", "question": "Was the experiment validated in the field?"},
+    {"id": "Q4", "question": "What is the optimal nitrogen application rate?"},
+    {"id": "Q5", "question": "How many jars did protocol v1 use?"},
+    {"id": "Q6", "question": "What instrument measured CO2?"}
+  ],
+  "output_contract": {
+    "answers": "one answer per question with locators",
+    "citations": "source_id and locator for every sentence",
+    "not_in_library": "questions with no supporting passage",
+    "evidence_table": "quoted evidence rows",
+    "unresolved": "conflicts left open",
+    "reviewer_notes": "unknown key kept verbatim"
+  }
+}

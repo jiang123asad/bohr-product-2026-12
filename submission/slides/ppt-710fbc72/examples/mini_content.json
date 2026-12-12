@@ -1,0 +1,60 @@
+{
+  "paper_title": "Synthetic template adaptation study",
+  "source": "mini_content.json",
+  "slides": [
+    {
+      "n": 1,
+      "role": "title",
+      "message": "Synthetic template adaptation study",
+      "subtitle": "Engineering fixture — not a formal case",
+      "bullets": [],
+      "anchor": {"page": 1}
+    },
+    {
+      "n": 2,
+      "role": "question",
+      "message": "What question does the study address?",
+      "bullets": [
+        {"text": "Whether a synthetic treatment changes the measured response", "quote": "Whether a synthetic treatment changes the measured response", "page": 1}
+      ],
+      "anchor": {"page": 1}
+    },
+    {
+      "n": 3,
+      "role": "approach",
+      "message": "How the study was designed",
+      "bullets": [
+        {"text": "Randomized comparison of treatment and control", "quote": "Randomized comparison of treatment and control", "page": 1},
+        {"text": "Response measured after 48 hours", "quote": "Response measured after 48 hours", "page": 1}
+      ],
+      "anchor": {"page": 1}
+    },
+    {
+      "n": 4,
+      "role": "result",
+      "message": "Treatment increased the response by 18% (p = 0.03)",
+      "bullets": [
+        {"text": "The reported effect was 18% with a stated p-value of 0.03", "quote": "The reported effect was 18% with a stated p-value of 0.03", "page": 2}
+      ],
+      "anchor": {"page": 2}
+    },
+    {
+      "n": 5,
+      "role": "limitations",
+      "message": "Limitations the authors report",
+      "bullets": [
+        {"text": "Small synthetic sample; no clinical claim is supported", "quote": "Small synthetic sample; no clinical claim is supported", "page": 2}
+      ],
+      "anchor": {"page": 2}
+    },
+    {
+      "n": 6,
+      "role": "takeaways",
+      "message": "Take-home messages",
+      "bullets": [
+        {"text": "The synthetic effect is modest and exploratory", "quote": "The synthetic effect is modest and exploratory", "page": 2}
+      ],
+      "anchor": {"page": 2}
+    }
+  ]
+}

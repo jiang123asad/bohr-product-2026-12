@@ -1,0 +1,21 @@
+{
+  "_note": "SYNTHETIC EXAMPLE - NOT A FORMAL CASE ANSWER. Agent assertions for mini_case.json.",
+  "assertions": [
+    {
+      "assertion": "Activated carbon increased removal efficiency from 60% to 85% at pH 7.",
+      "subject": "Activated carbon",
+      "predicate": "increases",
+      "object": "removal efficiency",
+      "quote": "Activated carbon increased removal efficiency from 60% to 85% at pH 7.",
+      "paragraph_id": "p001"
+    },
+    {
+      "assertion": "The increase was associated with surface area (p = 0.02).",
+      "subject": "increase",
+      "predicate": "associated_with",
+      "object": "surface area",
+      "quote": "The increase was associated with surface area (p = 0.02).",
+      "paragraph_id": "p001"
+    }
+  ]
+}

@@ -1,0 +1,187 @@
+{
+  "case_id": "synthetic-patent-001",
+  "challenge_id": "challenge-ad3e9357",
+  "note": "SYNTHETIC EXAMPLE - NOT A FORMAL CASE ANSWER. All patent numbers, assignees, claims, dates and legal statuses below are invented to exercise the pipeline.",
+  "technical_problem": "Find solid-state electrolytes for lithium batteries with a ceramic filler in a polymer matrix and high ionic conductivity.",
+  "query_features": [
+    "solid-state electrolyte",
+    "lithium battery",
+    "ceramic filler",
+    "polymer matrix",
+    "high ionic conductivity"
+  ],
+  "legal_status_as_of": "2026-11-15",
+  "output_contract": {
+    "case_id": "string",
+    "status": "ok | partial | empty | error",
+    "families": "one record per patent family",
+    "claims": "parsed claims with independent/dependent flags",
+    "legal_status": "reported or inferred status with as-of date and caveat",
+    "relevance": "technical relevance to the supplied problem",
+    "search_summary": "queries, sources, failures and coverage",
+    "counts": "record/family/claim counts",
+    "not_legal_advice": true,
+    "notes": "limits and uncertainty"
+  },
+  "sources": [
+    {"name": "PatentsView", "status": "ok"},
+    {"name": "Espacenet", "status": "ok"},
+    {"name": "J-PlatPat", "status": "timeout", "detail": "no response after 30s"}
+  ],
+  "search_log": [
+    {
+      "query_id": "Q1",
+      "source": "PatentsView",
+      "query": "solid-state electrolyte lithium battery ceramic filler",
+      "date": "2026-11-01",
+      "hits": ["US10000001B2", "EP3000001A1", "US10000003B2"]
+    },
+    {
+      "query_id": "Q2",
+      "source": "Espacenet",
+      "query": "composite electrolyte ceramic particles lithium",
+      "date": "2026-11-01",
+      "hits": ["CN110000001A", "US10000002B2"]
+    },
+    {
+      "query_id": "Q3",
+      "source": "J-PlatPat",
+      "query": "sulfide solid electrolyte method",
+      "date": "2026-11-01",
+      "status": "timeout",
+      "hits": []
+    }
+  ],
+  "families": [
+    {
+      "family_id": "F1",
+      "members": [
+        {
+          "publication_number": "US10000001B2",
+          "kind_code": "B2",
+          "jurisdiction": "US",
+          "title": "Solid-state electrolyte with ceramic filler for lithium battery",
+          "abstract": "A solid-state electrolyte includes a lithium-conducting ceramic filler dispersed in a polymer matrix for a lithium battery.",
+          "assignee": "Alpha Energy Inc.",
+          "priority_number": "US20180100001",
+          "priority_date": "2018-01-01",
+          "filing_date": "2018-01-01",
+          "publication_date": "2019-07-01",
+          "grant_date": "2021-06-01",
+          "legal_status": "granted",
+          "legal_status_date": "2026-01-15",
+          "claims": "1. A solid-state electrolyte for a lithium battery comprising a polymer matrix and 20-60 wt% of a lithium-conducting ceramic filler.\n2. The electrolyte of claim 1, wherein the ceramic filler comprises garnet-type particles.\n3. The electrolyte of claim 1 or 2, further comprising a lithium salt."
+        },
+        {
+          "publication_number": "EP3000001A1",
+          "kind_code": "A1",
+          "jurisdiction": "EP",
+          "title": "Solid-state electrolyte with ceramic filler for lithium battery",
+          "abstract": "A solid-state electrolyte includes a lithium-conducting ceramic filler dispersed in a polymer matrix for a lithium battery.",
+          "assignee": "Alpha Energy Inc.",
+          "priority_number": "US20180100001",
+          "priority_date": "2018-01-01",
+          "publication_date": "2019-07-01",
+          "legal_status": "pending"
+        },
+        {
+          "publication_number": "WO2019000001A1",
+          "kind_code": "A1",
+          "jurisdiction": "WO",
+          "title": "Solid-state electrolyte with ceramic filler for lithium battery",
+          "abstract": "A solid-state electrolyte includes a lithium-conducting ceramic filler dispersed in a polymer matrix for a lithium battery.",
+          "assignee": "Alpha Energy Inc.",
+          "priority_number": "US20180100001",
+          "priority_date": "2018-01-01",
+          "publication_date": "2019-01-03",
+          "legal_status": "published"
+        }
+      ]
+    },
+    {
+      "family_id": "F2",
+      "members": [
+        {
+          "publication_number": "CN110000001A",
+          "kind_code": "A",
+          "jurisdiction": "CN",
+          "title": "Ceramic-filled composite electrolyte for lithium batteries",
+          "abstract": "A composite electrolyte with ceramic particles and a polymer binder for lithium batteries.",
+          "assignee": "Beta Materials Co.",
+          "priority_number": "CN20190100001",
+          "priority_date": "2019-05-01",
+          "publication_date": "2020-07-01",
+          "legal_status": "pending",
+          "claims": "1. A composite electrolyte comprising a polymer binder and ceramic particles, wherein the ceramic particles are 30-70 wt%.\n2. The composite electrolyte of claim 1, wherein the polymer binder is PVDF."
+        },
+        {
+          "publication_number": "US10000002B2",
+          "kind_code": "B2",
+          "jurisdiction": "US",
+          "title": "Ceramic-filled composite electrolyte for lithium batteries",
+          "abstract": "A composite electrolyte with ceramic particles and a polymer binder for lithium batteries.",
+          "assignee": "Beta Materials Co.",
+          "priority_number": "CN20190100001",
+          "priority_date": "2019-05-01",
+          "publication_date": "2021-01-01",
+          "grant_date": "2022-02-01",
+          "legal_status": "granted",
+          "claims": "1. A composite electrolyte for a lithium battery comprising a polymer binder and 30-70 wt% ceramic particles.\n2. The composite electrolyte of claim 1, wherein the ceramic particles comprise alumina.\n3. The composite electrolyte of claim 1, further comprising a lithium salt."
+        }
+      ]
+    },
+    {
+      "family_id": "F3",
+      "members": [
+        {
+          "publication_number": "JP2020000001A",
+          "kind_code": "A",
+          "jurisdiction": "JP",
+          "title": "Method of manufacturing a sulfide solid electrolyte",
+          "abstract": "A method for producing a sulfide solid electrolyte by milling and heat treatment.",
+          "assignee": "Gamma Chemical KK",
+          "priority_number": "JP20200100001",
+          "priority_date": "2020-02-01",
+          "publication_date": "2021-08-01",
+          "legal_status": "pending",
+          "claims": "1. A method of manufacturing a sulfide solid electrolyte comprising milling a sulfide glass and heat-treating the milled powder.\n2. The method of claim 1, wherein the heat treatment is at 200-400 C."
+        }
+      ]
+    },
+    {
+      "family_id": "F4",
+      "members": [
+        {
+          "publication_number": "US10000003B2",
+          "kind_code": "B2",
+          "jurisdiction": "US",
+          "title": "Solid-state electrolyte with ceramic filler for lithium battery",
+          "abstract": "A solid-state electrolyte includes a lithium-conducting ceramic filler dispersed in a polymer matrix for a lithium battery.",
+          "assignee": "Delta Battery LLC",
+          "priority_number": "US20180100002",
+          "priority_date": "2018-06-01",
+          "publication_date": "2019-12-01",
+          "grant_date": "2020-11-01",
+          "legal_status": "granted",
+          "claims": "1. A solid-state electrolyte for a lithium battery comprising a polymer matrix and 10-40 wt% of a lithium-conducting ceramic filler.\n2. The electrolyte of claim 1, wherein the polymer matrix comprises polyethylene oxide."
+        }
+      ]
+    },
+    {
+      "family_id": "F5",
+      "members": [
+        {
+          "publication_number": "KR1020200000001A",
+          "kind_code": "A",
+          "jurisdiction": "KR",
+          "title": "Solid electrolyte membrane and method of making",
+          "abstract": "A solid electrolyte membrane for a lithium battery.",
+          "assignee": "Epsilon膜研究所",
+          "priority_number": "KR20200100001",
+          "priority_date": "2020-03-01",
+          "publication_date": "2021-09-01"
+        }
+      ]
+    }
+  ]
+}

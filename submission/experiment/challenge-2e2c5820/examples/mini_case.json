@@ -1,0 +1,79 @@
+{
+  "case_id": "SYNTH-FEASIBILITY-001",
+  "challenge_id": "challenge-2e2c5820",
+  "title": "Synthetic feasibility fixture (engineering test only; prospective contract, not real quotes)",
+  "objective": "Compare three versions of a synthetic assay plan for feasibility.",
+  "deadline_days": 60,
+  "budget": 7000,
+  "candidate_plans": [
+    {
+      "id": "V1",
+      "label": "minimum",
+      "text": "Minimum plan: plate reader, compound X and vehicle; n = 30 per group; 5 days; budget 3000 USD. Randomised allocation. Vehicle control. One failure mode: contamination.",
+      "objective": "Test compound X versus vehicle in a synthetic assay.",
+      "variables": [
+        {"name": "compound X dose", "unit": "uM", "measurement": "absorbance", "definition": "applied concentration"}
+      ],
+      "controls": ["vehicle", "randomised"],
+      "equipment": [{"name": "Plate reader", "spec": "400-700 nm", "qty": 1}],
+      "materials": [{"name": "Compound X", "qty": 1, "unit": "vial"}, {"name": "Vehicle", "qty": 1, "unit": "mL"}],
+      "n_per_group": 30,
+      "duration_days": 5,
+      "budget": 3000,
+      "parameters": [{"name": "dose", "value": 10, "unit": "uM", "range": "0-20"}],
+      "risks": [{"name": "contamination"}],
+      "ethics": {"approval_status": "pending", "approval_lead_days": 30}
+    },
+    {
+      "id": "V2",
+      "label": "confirmatory",
+      "text": "Confirmatory plan: plate reader, compound X and vehicle; n = 60 per group; 7 days; budget 6000 USD. Randomised and blocked. Vehicle and positive control. Four failure modes with detection and stop rules. Ethics approved.",
+      "objective": "Test compound X versus vehicle in a synthetic assay.",
+      "variables": [
+        {"name": "compound X dose", "unit": "uM", "measurement": "absorbance", "definition": "applied concentration"}
+      ],
+      "controls": ["vehicle", "positive control", "randomised", "blocked"],
+      "equipment": [{"name": "Plate reader", "spec": "400-700 nm", "qty": 1}],
+      "materials": [{"name": "Compound X", "qty": 1, "unit": "vial"}, {"name": "Vehicle", "qty": 1, "unit": "mL"}],
+      "n_per_group": 60,
+      "duration_days": 7,
+      "budget": 6000,
+      "parameters": [{"name": "dose", "value": 10, "unit": "uM", "range": "0-20"}],
+      "risks": [{"name": "contamination"}, {"name": "drift"}, {"name": "missing sample"}, {"name": "no signal"}],
+      "ethics": {"approval_status": "approved", "approval_lead_days": 0}
+    },
+    {
+      "id": "V3",
+      "label": "high-information",
+      "text": "High-information plan: LC-MS, compound X and vehicle; n = 120 per group; 12 days; budget 8000 USD. Randomised. Vehicle and positive control. Four failure modes. Temperature 90 C.",
+      "objective": "Test compound X versus vehicle in a synthetic assay.",
+      "variables": [
+        {"name": "compound X dose", "unit": "uM", "measurement": "LC-MS peak area", "definition": "applied concentration"}
+      ],
+      "controls": ["vehicle", "positive control", "randomised"],
+      "equipment": [{"name": "LC-MS", "spec": "m/z 100-1000", "qty": 1}],
+      "materials": [{"name": "Compound X", "qty": 2, "unit": "vial"}, {"name": "Vehicle", "qty": 1, "unit": "mL"}],
+      "n_per_group": 120,
+      "duration_days": 12,
+      "budget": 8000,
+      "parameters": [{"name": "temperature", "value": 90, "unit": "C", "range": "20-80"}],
+      "risks": [{"name": "contamination"}, {"name": "drift"}, {"name": "missing sample"}, {"name": "no signal"}],
+      "ethics": {"approval_status": "approved", "approval_lead_days": 0}
+    }
+  ],
+  "resource_contract": [
+    {"name": "Plate reader", "type": "equipment", "status": "available", "spec": "400-700 nm", "capacity_per_day": 20, "unit_price": 50, "currency": "USD"},
+    {"name": "LC-MS", "type": "equipment", "status": "missing", "spec": "m/z 100-1000", "lead_time_days": 90},
+    {"name": "Compound X", "type": "material", "status": "procure", "spec": ">=98%", "lead_time_days": 14, "unit_price": 2.5, "currency": "USD"},
+    {"name": "Vehicle", "type": "material", "status": "available", "spec": "cell-culture grade", "lead_time_days": 0, "unit_price": 1, "currency": "USD"},
+    {"name": "Samples", "type": "sample", "status": "available", "qty": 80, "unit": "aliquots"},
+    {"name": "Ethics committee", "type": "approval", "status": "approved", "approval_lead_days": 0}
+  ],
+  "output_contract": {
+    "review": "object",
+    "scorecard": "array",
+    "counts": "object",
+    "blockers": "array",
+    "resource_status": "array"
+  }
+}

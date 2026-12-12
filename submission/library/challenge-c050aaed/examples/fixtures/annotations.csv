@@ -1,0 +1,11 @@
+annotation_id,document_id,page,quote,note,tags,type,color
+A001,paper1,2,Soil respiration increased with temperature in a short incubation.,Core claim; effect size not stated.,Soil Carbon|ML,highlight,yellow
+A002,paper1_copy,2,Soil respiration increased with temperature in a short incubation.,Duplicate export of the same highlight.,soil-carbon|machine learning,highlight,yellow
+A003,paper1,3,We used a random forest model to relate respiration to temperature and moisture.,"Method: RF, no hyperparameters reported.",ML|methods,highlight,
+A004,paper1,3,We used a random forest model to relate respiration to temperature and moisture.,Check whether the model was validated.,methods|todo,margin_note,
+A005,paper1,4,The sample size was small and the incubation used one soil type.,Limitation.,limitations,underline,
+A006,paper1,4,,Sample size unclear; check power.,methods|todo|统计,margin_note,
+A007,paper1,4,,Sample size unclear; check power.,methods|todo,margin_note,
+A008,paper1,,Unanchored highlight text.,,todo,highlight,
+A009,paper1_v2,2,Soil respiration increased by 32% at 25 C relative to 15 C in a short incubation.,Revised claim adds effect size.,soil-carbon|results,highlight,
+A010,paper1,3,check n,handwritten margin note,todo,handwritten,

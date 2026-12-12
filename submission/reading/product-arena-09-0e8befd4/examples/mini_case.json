@@ -1,0 +1,11 @@
+{
+  "case_id": "SYNTHETIC-mini-nanopub-001",
+  "task": "SYNTHETIC EXAMPLE - NOT A FORMAL CASE ANSWER. Split claims, bind exact evidence, and export JSON-LD.",
+  "source_id": "S1",
+  "doi": "10.1000/synthetic.np",
+  "title": "Synthetic nanopublication example",
+  "authors": ["A. Example"],
+  "year": 2024,
+  "license": "CC-BY-4.0 (synthetic)",
+  "output_contract": {"nanopublications": "list", "quality": "object"}
+}

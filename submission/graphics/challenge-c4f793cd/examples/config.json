@@ -1,0 +1,27 @@
+{
+ "error_type": "sem",
+ "groups_order": [
+  "Control",
+  "Drug A",
+  "Drug B",
+  "Drug C"
+ ],
+ "comparisons": [
+  [
+   "Control",
+   "Drug A"
+  ],
+  [
+   "Control",
+   "Drug B"
+  ],
+  [
+   "Control",
+   "Drug C"
+  ]
+ ],
+ "y_label": "Response (a.u.)",
+ "figure_width_mm": 120,
+ "scatter": true,
+ "title": "Synthetic group comparison"
+}

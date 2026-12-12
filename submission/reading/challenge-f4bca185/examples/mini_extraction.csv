@@ -1,0 +1,9 @@
+source,compound,metric,value,unit,condition,page,quote
+S1,Activated Carbon,Removal efficiency,60,%,pH 7,1,Removal efficiency was 60%.
+S1,Activated Carbon,Removal efficiency,55,%,pH 7,1,A second extraction reports 55%.
+S2,Activated charcoal,Removal efficiency,NA,%,pH 7,2,Not reported.
+S3,Activated Carbon,Removal efficiency,<5,%,pH 7,3,Below 5%.
+S4,Activated Carbon,Uptake capacity,500,µg/mL,pH 7,4,Uptake was 500 ug/mL.
+S4,Activated Carbon,Uptake capacity,0.5,g/L,pH 7,4,Equivalent to 0.5 g/L.
+S5,Activated Carbon,Uptake capacity,7,furlong,pH 7,5,Unknown unit.
+S1,Activated Carbon,Removal efficiency,60,%,pH 7,1,Removal efficiency was 60%.

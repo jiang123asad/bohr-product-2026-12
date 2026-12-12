@@ -1,0 +1,91 @@
+{
+  "case_id": "SYNTH-PROTOCOL-001",
+  "challenge_id": "challenge-cf1995b5",
+  "title": "Synthetic protocol fixture (engineering test only, not a biological result)",
+  "objective": "Determine whether compound X increases grain yield in drought-stressed barley compared with vehicle.",
+  "hypotheses": [
+    "H1: compound X increases grain yield per plant relative to vehicle by at least 20%.",
+    "H0: the difference between compound X and vehicle is zero."
+  ],
+  "design": {"type": "randomized complete block", "arms": 2, "blinding": "measurement blinded"},
+  "arms": ["vehicle", "compound X 10 µM"],
+  "factors": [
+    {
+      "name": "compound X dose",
+      "role": "independent",
+      "definition": "compound X concentration in the applied solution",
+      "unit": "µM",
+      "measurement": "prepared from a 10 mM stock and verified by absorbance",
+      "levels": [0, 1, 10]
+    }
+  ],
+  "response": [
+    {
+      "name": "grain yield",
+      "definition": "dry grain mass per plant at harvest",
+      "unit": "g/plant",
+      "measurement": "balance after drying at 65 C for 48 h",
+      "range": "0-50 g/plant"
+    }
+  ],
+  "sample_size": {"effect_size": 0.5, "sd": 1.0, "alpha": 0.05, "power": 0.8, "tails": 2},
+  "materials": [
+    {
+      "name": "Compound X",
+      "spec": ">=98% HPLC",
+      "supplier": "Synthetic Supplier",
+      "catalog": "SX-001",
+      "qty_per_sample": 0.01,
+      "unit": "mg",
+      "unit_price": 2.5,
+      "currency": "USD",
+      "lead_time_days": 14
+    },
+    {
+      "name": "Vehicle (DMSO)",
+      "spec": "cell-culture grade",
+      "supplier": "Synthetic Supplier",
+      "catalog": null,
+      "qty_per_sample": 0.005,
+      "unit": "mL",
+      "unit_price": null,
+      "currency": "USD",
+      "lead_time_days": 3
+    }
+  ],
+  "equipment": [
+    {"name": "Plate reader", "model": "MR-100", "spec": "400-700 nm", "day_rate": 50, "days": 1},
+    {"name": "Drying oven", "model": "OV-20", "spec": "40-80 C", "day_rate": 10, "days": 2}
+  ],
+  "steps": [
+    {"id": "S01", "phase": "approval", "action": "Obtain ethics and safety approval", "duration_min": 60, "depends_on": []},
+    {"id": "S02", "phase": "prep", "action": "Randomise and label plants", "duration_min": 30, "depends_on": ["S01"], "per_sample": true},
+    {"id": "S03", "phase": "intervention", "action": "Apply vehicle or compound X", "duration_min": 20, "depends_on": ["S02"], "per_sample": true},
+    {"id": "S04", "phase": "wait", "action": "Incubate under drought", "duration_min": 0, "wait_days": 1, "depends_on": ["S03"]},
+    {"id": "S05", "phase": "measure", "action": "Harvest and weigh grain", "duration_min": 10, "depends_on": ["S04"], "per_sample": true},
+    {"id": "S06", "phase": "analysis", "action": "Analyse the pre-specified contrast", "duration_min": 120, "depends_on": ["S05"]}
+  ],
+  "risks": [
+    {"name": "contamination", "likelihood": "medium", "impact": "high", "detection": "blank absorbance > 0.1", "mitigation": "fresh tips and separate benches", "stop_rule": "repeat the affected batch"}
+  ],
+  "hazards": [
+    {"name": "DMSO", "sds": "SDS-123", "ppe": "gloves and goggles", "waste": "halogenated solvent", "first_aid": "rinse with water"}
+  ],
+  "ethics": {"approval_status": "approved", "approval_id": "ETH-2026-001", "consent": "not applicable"},
+  "budget": 5000,
+  "data_management": {
+    "raw_data_location": "secure project drive /raw",
+    "file_naming": "2026_barley_S01_plantID_v1",
+    "backup": "daily to institutional backup",
+    "access": "project team only",
+    "retention": "5 years",
+    "analysis_script_version": "git tag protocol-v1"
+  },
+  "output_contract": {
+    "protocol": "object",
+    "sample_size": "object",
+    "timeline": "object",
+    "candidates": "array",
+    "counts": "object"
+  }
+}

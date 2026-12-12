@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<article xmlns:mml="http://www.w3.org/1998/Math/MathML">
+  <p>where F is force in N, m is mass in kg, and a is acceleration in m/s^2.</p>
+  <disp-formula id="eq-F"><label>(1)</label>
+    <mml:math><mml:mi>F</mml:mi><mml:mo>=</mml:mo><mml:mi>m</mml:mi><mml:mo>&#183;</mml:mo><mml:mi>a</mml:mi></mml:math>
+  </disp-formula>
+</article>

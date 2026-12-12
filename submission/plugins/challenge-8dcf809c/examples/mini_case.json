@@ -1,0 +1,21 @@
+{
+  "case_id": "synthetic-group-001",
+  "challenge_id": "challenge-8dcf809c",
+  "output_contract": {
+    "required": ["decisions", "conflicts", "audit"],
+    "format": "json+markdown"
+  },
+  "workspace": {
+    "root": "workspace",
+    "group_file": "group.json",
+    "queue_file": "queue/records.json",
+    "votes_dir": "votes",
+    "adjudication_file": "adjudication.json",
+    "audit_log": "audit/audit-log.jsonl",
+    "output_dir": "output"
+  },
+  "actor_id": "chen",
+  "run_at": "2026-12-05T10:00:00Z",
+  "options": {"min_votes": 2},
+  "note": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER."
+}

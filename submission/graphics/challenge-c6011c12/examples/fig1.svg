@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="90mm" height="60mm" viewBox="0 0 360 240">
+  <rect x="0" y="0" width="360" height="240" fill="#ffffff"/>
+  <rect x="52" y="24" width="290" height="170" fill="none" stroke="#000000" stroke-width="1.4"/>
+  <line x1="52" y1="194" x2="342" y2="194" stroke="#000000" stroke-width="1.4"/>
+  <line x1="52" y1="24" x2="52" y2="194" stroke="#000000" stroke-width="1.4"/>
+  <polyline points="60,170 110,150 160,110 210,120 260,70 330,60" fill="none" stroke="#d62728" stroke-width="2.6"/>
+  <polyline points="60,180 110,168 160,160 210,140 260,120 330,100" fill="none" stroke="#d72b2b" stroke-width="2.6"/>
+  <text x="58" y="42" font-family="Arial" font-size="13" fill="#000000">a</text>
+  <text x="197" y="18" font-family="Arial" font-size="13" text-anchor="middle" fill="#000000">Sample A</text>
+  <text x="197" y="226" font-family="Arial" font-size="12" text-anchor="middle" fill="#000000">2θ (degree)</text>
+  <text x="18" y="110" font-family="Arial" font-size="12" text-anchor="middle" transform="rotate(-90 18 110)" fill="#000000">Intensity (a.u.)</text>
+  <text x="52" y="212" font-family="Arial" font-size="10" text-anchor="middle" fill="#000000">10</text>
+  <text x="342" y="212" font-family="Arial" font-size="10" text-anchor="middle" fill="#000000">80</text>
+  <text x="44" y="198" font-family="Arial" font-size="10" text-anchor="end" fill="#000000">0</text>
+  <text x="44" y="30" font-family="Arial" font-size="10" text-anchor="end" fill="#000000">1.0</text>
+</svg>

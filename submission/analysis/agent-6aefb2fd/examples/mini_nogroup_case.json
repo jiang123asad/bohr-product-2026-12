@@ -1,0 +1,7 @@
+{
+  "case_id": "SYNTH-STEP-NOGROUP",
+  "challenge_id": "agent-6aefb2fd",
+  "title": "Synthetic no-group fixture (engineering test)",
+  "data_files": ["mini_nogroup.csv"],
+  "output_contract": {"pipeline": "object", "claim_ledger": "object", "counts": "object"}
+}

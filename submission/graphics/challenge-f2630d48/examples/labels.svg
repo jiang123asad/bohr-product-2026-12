@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="180mm" height="105mm" viewBox="0 0 720 420">
+  <rect id="bg" x="0" y="0" width="720" height="420" fill="#ffffff"/>
+  <rect x="60" y="40" width="600" height="300" fill="none" stroke="#222222" stroke-width="1"/>
+  <polyline points="80,300 180,240 280,260 380,180 480,200 580,120" fill="none" stroke="#1f77b4" stroke-width="1.4"/>
+  <text id="t1" x="120" y="70" font-family="Arial" font-size="14" fill="#222222">Temperatrue (°C)</text>
+  <text id="t2" x="120" y="105" font-family="Arial" font-size="14" fill="#222222">Sample A</text>
+  <text id="t3" x="120" y="140" font-family="Arial" font-size="14" fill="#222222">Scale bar 20 μm</text>
+  <text id="t4" x="380" y="390" font-family="Arial" font-size="12" text-anchor="middle" fill="#222222">2θ (degree)</text>
+</svg>

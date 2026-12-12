@@ -1,0 +1,678 @@
+#!/usr/bin/env python3
+"""G01 - series-figure style normalisation.
+
+Reads a real /input/case.json plus the SVG figures it references, then writes
+corrected SVGs, PNG previews, a reusable style configuration and a per-element
+style report under /app/output.
+
+The engine never redraws data.  It only changes presentation attributes (root
+canvas/viewBox, fonts, sizes, stroke widths, colours, panel labels) and records
+the geometry signature of every data element before and after.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import re
+import sys
+from collections import Counter, OrderedDict
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import figurekit as fk  # noqa: E402
+
+CHALLENGE_ID = "challenge-c6011c12"
+
+DEFAULTS = {
+    "canvas_mm": None,
+    "margin_mm": 4.0,
+    "font_family": "Arial",
+    "font_fallback": ["Arial", "DejaVu Sans", "Liberation Sans", "Noto Sans", "sans-serif"],
+    "font_sizes_pt": {"panel": 11.0, "title": 10.0, "axis": 9.0, "tick": 7.5, "annotation": 8.0},
+    "line_widths_pt": {"axis": 0.8, "data": 1.0, "guide": 0.5, "other": 0.75},
+    "palette": [],
+    "panel_label_format": "A",
+    "panel_label_position": "top-left",
+    "export_dpi": 300,
+    "text_color": "#222222",
+    "background": "#ffffff",
+}
+
+ROLE_ORDER = ["panel", "title", "axis", "tick", "annotation"]
+
+
+def deep_merge(base, update):
+    out = dict(base)
+    for k, v in (update or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = deep_merge(out[k], v)
+        elif v is not None:
+            out[k] = v
+    return out
+
+
+def normalise_style_spec(case):
+    raw = {}
+    for key in ("style", "style_spec", "target_style", "series_style", "figure_style"):
+        v = fk.case_get(case, key)
+        if isinstance(v, dict):
+            raw = deep_merge(raw, v)
+    cfg = fk.case_get(case, "config")
+    if isinstance(cfg, dict) and isinstance(cfg.get("style"), dict):
+        raw = deep_merge(raw, cfg["style"])
+    # alias mapping
+    spec = {}
+    canvas = fk.case_get(raw, "canvas_mm", "canvas", "size_mm", "figure_size_mm")
+    if isinstance(canvas, (list, tuple)) and len(canvas) >= 2:
+        spec["canvas_mm"] = [float(canvas[0]), float(canvas[1])]
+    elif isinstance(canvas, dict):
+        w = fk.to_float(canvas.get("width_mm") or canvas.get("width"))
+        h = fk.to_float(canvas.get("height_mm") or canvas.get("height"))
+        if w and h:
+            spec["canvas_mm"] = [w, h]
+    w = fk.to_float(fk.case_get(raw, "width_mm", "width"))
+    h = fk.to_float(fk.case_get(raw, "height_mm", "height"))
+    if "canvas_mm" not in spec and w and h:
+        spec["canvas_mm"] = [w, h]
+    for src, dst in (("margin_mm", "margin_mm"), ("margin", "margin_mm")):
+        v = fk.to_float(fk.case_get(raw, src))
+        if v is not None:
+            spec["margin_mm"] = v
+    fam = fk.case_get(raw, "font_family", "font", "fonts")
+    if isinstance(fam, str) and fam.strip():
+        spec["font_family"] = fam.strip().strip("'\"")
+    elif isinstance(fam, (list, tuple)) and fam:
+        spec["font_family"] = str(fam[0])
+        spec["font_fallback"] = [str(x) for x in fam]
+    sizes = fk.case_get(raw, "font_sizes_pt", "font_sizes", "font_size_pt")
+    if isinstance(sizes, (int, float)):
+        spec["font_sizes_pt"] = {k: float(sizes) for k in ROLE_ORDER}
+    elif isinstance(sizes, dict):
+        spec["font_sizes_pt"] = {k: float(v) for k, v in sizes.items() if fk.to_float(v)}
+    lws = fk.case_get(raw, "line_widths_pt", "line_widths", "line_width_pt")
+    if isinstance(lws, (int, float)):
+        spec["line_widths_pt"] = {k: float(lws) for k in ("axis", "data", "guide", "other")}
+    elif isinstance(lws, dict):
+        spec["line_widths_pt"] = {k: float(v) for k, v in lws.items() if fk.to_float(v)}
+    pal = fk.case_get(raw, "palette", "colors", "colour_palette")
+    if isinstance(pal, list) and pal:
+        spec["palette"] = [str(x) for x in pal]
+    for key in ("panel_label_format", "panel_labels", "panel_label"):
+        v = fk.case_get(raw, key)
+        if isinstance(v, str) and v:
+            spec["panel_label_format"] = v
+    dpi = fk.to_float(fk.case_get(raw, "export_dpi", "dpi", "output_dpi"))
+    if dpi:
+        spec["export_dpi"] = int(round(dpi))
+    tc = fk.case_get(raw, "text_color", "font_color")
+    if isinstance(tc, str):
+        spec["text_color"] = tc
+    for key in ("color_map", "colour_map", "series_colors", "series_color_map"):
+        v = fk.case_get(raw, key)
+        if isinstance(v, dict):
+            spec["color_map"] = v
+    return spec
+
+
+def discover_figures(case, input_dir):
+    entries = []
+    candidates = []
+    for key in ("figures", "figure_series", "series", "items", "svgs"):
+        v = fk.case_get(case, key)
+        if isinstance(v, list):
+            candidates.extend(v)
+        elif isinstance(v, dict):
+            for name, sub in v.items():
+                if isinstance(sub, dict):
+                    sub = dict(sub)
+                    sub.setdefault("name", name)
+                    candidates.append(sub)
+                elif isinstance(sub, str):
+                    candidates.append({"name": name, "path": sub})
+    if not candidates:
+        for key in ("figure", "svg", "figure_svg", "series_dir", "figures_dir", "input_dir"):
+            v = fk.case_get(case, key)
+            if isinstance(v, str):
+                p = fk.resolve_path(v, input_dir)
+                if p and os.path.isdir(p):
+                    for svg in fk.list_files(p, (".svg",)):
+                        candidates.append({"path": svg})
+                elif p and p.lower().endswith(".svg"):
+                    candidates.append({"path": p})
+    if not candidates:
+        for svg in fk.list_files(input_dir, (".svg",), recursive=False):
+            candidates.append({"path": svg})
+        if not candidates:
+            for svg in fk.list_files(input_dir, (".svg",), recursive=True):
+                if "output" not in Path(svg).parts:
+                    candidates.append({"path": svg})
+    seen = set()
+    for i, item in enumerate(candidates):
+        if isinstance(item, str):
+            item = {"path": item}
+        if not isinstance(item, dict):
+            continue
+        p = None
+        for k in ("path", "file", "svg", "src", "filename"):
+            if item.get(k):
+                p = fk.resolve_path(item[k], input_dir)
+                break
+        if not p or not os.path.isfile(p) or not p.lower().endswith(".svg"):
+            continue
+        rp = os.path.abspath(p)
+        if rp in seen:
+            continue
+        seen.add(rp)
+        entries.append({
+            "index": len(entries) + 1,
+            "name": str(item.get("name") or item.get("id") or Path(p).stem),
+            "path": rp,
+            "data": item.get("data") or item.get("dataset") or item.get("csv"),
+            "panel_label": item.get("panel_label") or item.get("panel"),
+        })
+    return entries
+
+
+def role_of(t, frame, content):
+    txt = t["text"].strip()
+    bb = t["bbox"] or (t["x"], t["y"], t["x"], t["y"])
+    cx, cy = (bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2
+    if content:
+        cw = max(1e-6, content[2] - content[0])
+        ch = max(1e-6, content[3] - content[1])
+        in_topleft = (bb[0] - content[0] < 0.25 * cw and bb[1] - content[1] < 0.25 * ch)
+    else:
+        in_topleft = False
+    if re.match(r"^[\(\[]?[A-Za-z][\)\]]?[.:]?$", txt) and in_topleft:
+        return "panel"
+    if frame:
+        fb = frame["bbox"]
+        if cy < fb[1] - 1 and not in_topleft:
+            return "title"
+        if cy > fb[3] + 1 or cx < fb[0] - 1:
+            if re.match(r"^[−\-+]?\d", txt) or re.match(r"^10\^", txt):
+                return "tick"
+            if t["size_user"] <= 0.85 * max(1e-6, t["size_user"]) or len(txt) > 2:
+                return "axis" if len(txt) > 2 else "tick"
+    if re.match(r"^[−\-+]?\d", txt):
+        return "tick"
+    if t["size_pt"] <= 6.5:
+        return "tick"
+    return "annotation"
+
+
+def quantise(value, targets):
+    return min(targets, key=lambda x: abs(x - value))
+
+
+def data_signature(doc):
+    sig = []
+    for el in doc.root.iter():
+        tag = fk.local_name(el.tag)
+        if tag in ("path", "polyline", "polygon", "line", "circle", "ellipse", "rect", "image"):
+            if tag == "rect":
+                # a page background rect carries no scientific data
+                props = doc.computed(el)
+                bb = doc.bbox(el)
+                vx, vy, vw, vh = doc.size["viewbox"]
+                area = max(0.0, (bb[2] - bb[0]) * (bb[3] - bb[1])) if bb else 0.0
+                if el.get("id") == "series-bg":
+                    continue
+                if bb and area >= 0.85 * vw * vh and \
+                        (fk.parse_color(props.get("fill"))[0] in (None, "#ffffff")):
+                    continue
+            sig.append([tag, el.get("id") or "", el.get("d") or "", el.get("points") or "",
+                        el.get("x") or "", el.get("y") or "", el.get("x1") or "", el.get("y1") or "",
+                        el.get("x2") or "", el.get("y2") or "", el.get("width") or "",
+                        el.get("height") or "", el.get("cx") or "", el.get("cy") or "",
+                        el.get("r") or ""])
+    return fk.sha256_bytes(json.dumps(sig, ensure_ascii=False).encode("utf-8")), len(sig)
+
+
+def panel_label_text(seq, fmt):
+    letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    base = letters[(seq - 1) % 26]
+    if fmt in ("a", "lower", "(a)", "lower-paren"):
+        base = base.lower()
+    if fmt in ("(A)", "paren", "(a)", "lower-paren"):
+        return f"({base})"
+    if fmt in ("A.", "dot", "a.", "lower-dot"):
+        return f"{base}."
+    return base
+
+
+def style_stats(doc):
+    texts = doc.texts()
+    families = sorted({t["family"].split(",")[0].strip().strip("'\"") for t in texts if t["family"]})
+    sizes = sorted({round(t["size_pt"], 2) for t in texts})
+    widths = []
+    colors = set()
+    for el in doc.root.iter():
+        tag = fk.local_name(el.tag)
+        if tag not in ("path", "line", "polyline", "polygon", "circle", "ellipse", "rect"):
+            continue
+        props = doc.computed(el)
+        if tag != "text":
+            for key in ("fill", "stroke"):
+                c, a = fk.parse_color(props.get(key))
+                if c and a > 0:
+                    colors.add(c)
+        sw = fk.to_float(props.get("stroke-width"))
+        if sw:
+            widths.append(round(sw * doc.size["pt_per_unit"], 3))
+    return {"font_families": families, "font_sizes_pt": sizes,
+            "stroke_widths_pt": sorted(set(widths)), "colors": sorted(colors),
+            "n_texts": len(texts),
+            "canvas_mm": [round(doc.size["mm_w"], 3), round(doc.size["mm_h"], 3)]}
+
+
+def normalise_figure(entry, spec, out_dir):
+    doc = fk.SVGDocument(entry["path"])
+    before = style_stats(doc)
+    texts_before = doc.texts()
+    original_pt = {id(t["element"]): t["size_pt"] for t in texts_before}
+    original_family = {id(t["element"]): t["family"] for t in texts_before}
+    data_hash_before, n_data = data_signature(doc)
+    content = doc.doc_bbox()
+    vx, vy, vw, vh = doc.size["viewbox"]
+    if content is None:
+        content = (vx, vy, vx + vw, vy + vh)
+    cw, ch = content[2] - content[0], content[3] - content[1]
+    target_w, target_h = spec["canvas_mm"] if spec.get("canvas_mm") else (doc.size["mm_w"], doc.size["mm_h"])
+    margin = float(spec.get("margin_mm") or 0)
+    changes = []
+
+    # ---- canvas + viewBox: uniform scale, content centred, no distortion
+    fit_w = max(1e-6, target_w - 2 * margin)
+    fit_h = max(1e-6, target_h - 2 * margin)
+    scale_mm_per_unit = doc.size["mm_w"] / vw if vw else 1.0
+    content_w_mm = cw * scale_mm_per_unit
+    content_h_mm = ch * scale_mm_per_unit
+    if content_w_mm > 0 and content_h_mm > 0:
+        k = min(fit_w / content_w_mm, fit_h / content_h_mm)
+        new_vw = target_w / (scale_mm_per_unit * k)
+        new_vh = target_h / (scale_mm_per_unit * k)
+    else:
+        new_vw, new_vh = vw, vh
+    cx, cy = (content[0] + content[2]) / 2, (content[1] + content[3]) / 2
+    new_vx, new_vy = cx - new_vw / 2, cy - new_vh / 2
+    old_canvas = [round(doc.size["mm_w"], 3), round(doc.size["mm_h"], 3)]
+    doc.set_physical_size(target_w, target_h)
+    doc.set_viewbox(new_vx, new_vy, new_vw, new_vh)
+    changes.append({"category": "canvas", "element": "svg", "selector": "svg",
+                    "before": {"width_mm": old_canvas[0], "height_mm": old_canvas[1],
+                               "viewBox": [vx, vy, vw, vh]},
+                    "after": {"width_mm": round(target_w, 3), "height_mm": round(target_h, 3),
+                              "viewBox": [round(new_vx, 3), round(new_vy, 3),
+                                          round(new_vw, 3), round(new_vh, 3)]},
+                    "reason": "uniformly fit content into the series canvas and margin; data geometry untouched"})
+
+    # white background (insert only when missing)
+    has_bg = False
+    for el in list(doc.root):
+        if fk.local_name(el.tag) == "rect":
+            bb = doc.bbox(el)
+            if bb and bb[0] <= new_vx + 1e-6 and bb[1] <= new_vy + 1e-6 and \
+                    bb[2] >= new_vx + new_vw - 1e-6 and bb[3] >= new_vy + new_vh - 1e-6:
+                has_bg = True
+                break
+    if not has_bg:
+        bg = fk.ET.Element(f"{{{fk.SVG_NS}}}rect", {
+            "id": "series-bg", "x": f"{new_vx:.4f}", "y": f"{new_vy:.4f}",
+            "width": f"{new_vw:.4f}", "height": f"{new_vh:.4f}",
+            "fill": spec.get("background", "#ffffff")})
+        idx = 0
+        for i, child in enumerate(list(doc.root)):
+            if fk.local_name(child.tag) in ("defs", "style", "metadata"):
+                idx = i + 1
+        doc.root.insert(idx, bg)
+        changes.append({"category": "background", "element": "series-bg", "selector": "#series-bg",
+                        "before": None, "after": spec.get("background", "#ffffff"),
+                        "reason": "series figures need an opaque white page"})
+
+    pt_per_unit = doc.size["pt_per_unit"]
+    texts = doc.texts()
+    frame = fk.find_plot_box(doc)
+    content_after = doc.doc_bbox() or content
+    families = [spec["font_family"]] + [f for f in spec.get("font_fallback", []) if f != spec["font_family"]]
+    family_value = ", ".join(f'"{f}"' if " " in f else f for f in families)
+    target_sizes = spec["font_sizes_pt"]
+    for t in texts:
+        el = t["element"]
+        role = role_of(t, frame, content_after)
+        target_pt = float(target_sizes.get(role, target_sizes.get("annotation", 8)))
+        before_pt = round(original_pt.get(id(el), t["size_pt"]), 3)
+        before_family = original_family.get(id(el), t["family"])
+        new_size_user = target_pt / pt_per_unit if pt_per_unit else target_pt
+        fk.set_style_prop(el, "font-size", f"{new_size_user:.4f}px")
+        fk.set_style_prop(el, "font-family", family_value)
+        if role == "panel":
+            fk.set_style_prop(el, "font-weight", "bold")
+        if spec.get("text_color") and role != "panel":
+            fk.set_style_prop(el, "fill", spec["text_color"])
+        changed_size = abs(before_pt - target_pt) > 0.05
+        changed_family = (before_family.split(",")[0].strip().strip("'\"") != spec["font_family"])
+        if changed_size or changed_family:
+            changes.append({"category": "font", "element": t["id"] or "text", "selector": fk.element_selector(el),
+                            "role": role, "before": {"family": before_family, "size_pt": before_pt},
+                            "after": {"family": family_value, "size_pt": target_pt},
+                            "reason": "normalise typography to the series style"})
+
+    # line widths on stroked, non-text leaves
+    targets_w = [float(v) for v in spec["line_widths_pt"].values() if fk.to_float(v)]
+    targets_w = sorted(set(targets_w)) or [0.75]
+    for el in doc.root.iter():
+        tag = fk.local_name(el.tag)
+        if tag not in ("path", "line", "polyline", "polygon", "circle", "ellipse", "rect"):
+            continue
+        props = doc.computed(el)
+        c, a = fk.parse_color(props.get("stroke"))
+        if not c or a <= 0:
+            continue
+        sw = fk.to_float(props.get("stroke-width"))
+        if sw is None or sw <= 0:
+            continue
+        cur_pt = sw * pt_per_unit
+        target_pt = quantise(cur_pt, targets_w)
+        if abs(target_pt - cur_pt) < 0.04:
+            continue
+        fk.set_style_prop(el, "stroke-width", f"{target_pt / pt_per_unit:.4f}")
+        changes.append({"category": "line_width", "element": el.get("id") or "path",
+                        "selector": fk.element_selector(el),
+                        "before": round(cur_pt, 3), "after": round(target_pt, 3),
+                        "reason": "quantise stroke width to the approved width ladder"})
+
+    # colours: snap near-duplicates, apply explicit mapping, then palette
+    color_map = {}
+    for k, v in (spec.get("color_map") or {}).items():
+        ck, _ = fk.parse_color(k)
+        cv, _ = fk.parse_color(v)
+        if ck and cv:
+            color_map[ck.lower()] = cv.lower()
+    reps = []
+    colors = []
+    for el in doc.root.iter():
+        tag = fk.local_name(el.tag)
+        if tag not in ("path", "line", "polyline", "polygon", "circle", "ellipse", "rect"):
+            continue
+        props = doc.computed(el)
+        for key in ("fill", "stroke"):
+            c, a = fk.parse_color(props.get(key))
+            if c and a > 0:
+                colors.append((el, key, c.lower()))
+    for c in sorted({x[2] for x in colors}):
+        applied = color_map.get(c)
+        if not applied:
+            near = [r for r in reps if fk.color_distance(c, r) < 18]
+            if near:
+                applied = near[0]
+            else:
+                reps.append(c)
+        if applied and applied != c:
+            for el, key, cc in colors:
+                if cc == c:
+                    props = doc.computed(el)
+                    fk.set_style_prop(el, key, applied)
+                    changes.append({"category": "color", "element": el.get("id") or "shape",
+                                    "selector": fk.element_selector(el), "attribute": key,
+                                    "before": c, "after": applied,
+                                    "reason": "map colour to the series palette"})
+
+    # panel label: normalise existing or add one
+    panel_fmt = spec.get("panel_label_format", "A")
+    seq = entry.get("index", 1)
+    label = panel_label_text(seq, panel_fmt)
+    panel_els = []
+    for t in doc.texts():
+        if re.match(r"^[\(\[]?[A-Za-z][\)\]]?[.:]?$", t["text"].strip()):
+            bb = t["bbox"] or (t["x"], t["y"], t["x"], t["y"])
+            if bb[0] - content_after[0] < 0.3 * max(1e-6, content_after[2] - content_after[0]) and \
+                    bb[1] - content_after[1] < 0.3 * max(1e-6, content_after[3] - content_after[1]):
+                panel_els.append(t)
+    if panel_els:
+        t = panel_els[0]
+        el = t["element"]
+        before_txt = t["text"].strip()
+        el.text = label
+        size_user = target_sizes.get("panel", 11) / pt_per_unit
+        fk.set_style_prop(el, "font-size", f"{size_user:.4f}px")
+        fk.set_style_prop(el, "font-weight", "bold")
+        fk.set_style_prop(el, "font-family", family_value)
+        if before_txt != label:
+            changes.append({"category": "panel_label", "element": t["id"] or "panel",
+                            "selector": fk.element_selector(el), "before": before_txt,
+                            "after": label, "reason": "normalise panel-label format"})
+    else:
+        x = content_after[0]
+        y = content_after[1] + target_sizes.get("panel", 11) / pt_per_unit
+        el = fk.ET.SubElement(doc.root, f"{{{fk.SVG_NS}}}text", {
+            "id": "panel-label", "x": f"{x:.4f}", "y": f"{y:.4f}",
+            "font-family": family_value, "font-size": f"{target_sizes.get('panel', 11) / pt_per_unit:.4f}",
+            "font-weight": "bold", "fill": spec.get("text_color", "#222222"),
+            "text-anchor": "start"})
+        el.text = label
+        changes.append({"category": "panel_label", "element": "panel-label", "selector": "#panel-label",
+                        "before": None, "after": label,
+                        "reason": "series figures require a panel label"})
+
+    after = style_stats(doc)
+    data_hash_after, n_after = data_signature(doc)
+    data_preserved = data_hash_before == data_hash_after and n_data == n_after
+
+    stem = fk.safe_name(entry["name"], Path(entry["path"]).stem)
+    out_svg = os.path.join(out_dir, "figures", stem + ".svg")
+    doc.save(out_svg)
+    png_info = None
+    out_png = os.path.join(out_dir, "figures", stem + ".png")
+    try:
+        png_info = fk.render_svg_to_png(out_svg, out_png, dpi=spec["export_dpi"])
+    except Exception as exc:  # noqa: BLE001
+        png_info = {"error": str(exc)}
+    # alias for single-figure contracts
+    if entry.get("alias_figure"):
+        try:
+            doc.save(os.path.join(out_dir, "figure.svg"))
+            fk.render_svg_to_png(os.path.join(out_dir, "figure.svg"),
+                                 os.path.join(out_dir, "figure.png"), dpi=spec["export_dpi"])
+        except Exception:
+            pass
+    return {
+        "name": entry["name"], "source": entry["path"], "output_svg": out_svg,
+        "output_png": out_png, "before": before, "after": after,
+        "changes": changes, "data_elements": n_data,
+        "data_signature_before": data_hash_before, "data_signature_after": data_hash_after,
+        "data_preserved": data_preserved, "png": png_info,
+    }
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--input", default="/input/case.json")
+    ap.add_argument("--task", default="/input/task.md")
+    ap.add_argument("--out", default="/app/output")
+    ap.add_argument("positional", nargs="*", help="optional <case.json> <out_dir>")
+    args = ap.parse_args(argv)
+    if args.positional:
+        if len(args.positional) >= 1 and os.path.isfile(args.positional[0]):
+            args.input = args.positional[0]
+        if len(args.positional) >= 2:
+            args.out = args.positional[1]
+    input_path = os.path.abspath(args.input)
+    input_dir = os.path.dirname(input_path)
+    out_dir = os.path.abspath(args.out)
+    fk.ensure_dir(out_dir)
+
+    case = fk.load_case(input_path)
+    result = fk.base_result(case, CHALLENGE_ID, status="error",
+                            summary="No figures processed.")
+    result["sources"].append(fk.source_entry(input_path, "case"))
+    if not os.path.isfile(input_path) or case.get("_case_read_error"):
+        result["uncertainty"].append("case.json missing or unreadable; no figures were touched")
+        fk.finalize(result, out_dir, fk.Validation(), [])
+        print("ERROR: case.json missing")
+        return 1
+
+    spec = deep_merge(DEFAULTS, normalise_style_spec(case))
+    figures = discover_figures(case, input_dir)
+    if not figures:
+        result["status"] = "empty"
+        result["summary"] = "The case contains no readable SVG figures."
+        result["uncertainty"].append("no .svg figure found next to case.json or in the declared figure list")
+        fk.finalize(result, out_dir, fk.Validation(), [])
+        print("EMPTY: no SVG figures")
+        return 0
+    # one figure: also emit figure.svg / figure.png
+    for e in figures:
+        e["alias_figure"] = len(figures) == 1
+    if not spec.get("canvas_mm"):
+        sizes = []
+        for e in figures:
+            try:
+                d = fk.SVGDocument(e["path"])
+                sizes.append((round(d.size["mm_w"], 2), round(d.size["mm_h"], 2)))
+            except Exception:
+                continue
+        if sizes:
+            spec["canvas_mm"] = list(Counter(sizes).most_common(1)[0][0])
+        else:
+            spec["canvas_mm"] = [180.0, 120.0]
+            result["uncertainty"].append("no canvas size in the case; used the 180x120 mm default")
+
+    records = []
+    artifacts = []
+    val = fk.Validation()
+    for entry in figures:
+        try:
+            rec = normalise_figure(entry, spec, out_dir)
+            records.append(rec)
+            result["sources"].append(fk.source_entry(entry["path"], "svg"))
+            artifacts.append(fk.artifact_entry(rec["output_svg"], "svg", "corrected series figure"))
+            artifacts.append(fk.artifact_entry(rec["output_png"], "png", "preview rendered from corrected SVG"))
+            if not rec["data_preserved"]:
+                val.check(f"data-preserved:{entry['name']}", False,
+                          "data-element geometry signature changed")
+            if rec["png"].get("error"):
+                val.warn(f"png:{entry['name']}", False, rec["png"]["error"])
+        except Exception as exc:  # noqa: BLE001
+            val.check(f"figure:{entry.get('name')}", False, f"{type(exc).__name__}: {exc}")
+            result["uncertainty"].append(f"figure {entry.get('name')} failed: {exc}")
+
+    # cross-figure consistency
+    def union(key):
+        out = set()
+        for r in records:
+            v = r["after"].get(key, [])
+            out.update(v if isinstance(v, list) else [v])
+        return sorted(out)
+    consistency = {
+        "canvas_mm": sorted({tuple(r["after"]["canvas_mm"]) for r in records}),
+        "font_families": union("font_families"),
+        "font_sizes_pt": union("font_sizes_pt"),
+        "stroke_widths_pt": union("stroke_widths_pt"),
+        "colors": union("colors"),
+        "all_panel_labels": all(any(c["category"] == "panel_label" for c in r["changes"]) or
+                                r["before"]["n_texts"] > 0 for r in records),
+    }
+    val.check("canvas-uniform", len(consistency["canvas_mm"]) <= 1,
+              f"{len(consistency['canvas_mm'])} canvas sizes")
+    val.check("font-family-uniform", len(consistency["font_families"]) <= 1,
+              f"families={consistency['font_families']}")
+    expected_sizes = set(float(v) for v in spec["font_sizes_pt"].values())
+    val.check("font-sizes-in-ladder",
+              set(consistency["font_sizes_pt"]).issubset(expected_sizes | {round(x, 2) for x in expected_sizes}),
+              f"sizes={consistency['font_sizes_pt']} ladder={sorted(expected_sizes)}")
+    ladder = sorted({round(float(v), 2) for v in spec["line_widths_pt"].values()})
+    widths_ok = all(any(abs(w - t) <= 0.02 for t in ladder) for w in consistency["stroke_widths_pt"])
+    val.check("line-widths-in-ladder", widths_ok,
+              f"widths={consistency['stroke_widths_pt']} ladder={ladder}")
+    val.check("data-preserved-all", all(r["data_preserved"] for r in records),
+              "one or more figures changed their data geometry")
+    val.check("png-rendered", all(not r["png"].get("error") for r in records),
+              "PNG preview missing for at least one figure")
+
+    style = {
+        "schema": "bohrium-graphics/series-style@1",
+        "challenge_id": CHALLENGE_ID,
+        "version": fk.SKILL_VERSION,
+        "canvas_mm": spec["canvas_mm"],
+        "margin_mm": spec["margin_mm"],
+        "font_family": spec["font_family"],
+        "font_stack": [spec["font_family"]] + spec.get("font_fallback", []),
+        "font_sizes_pt": spec["font_sizes_pt"],
+        "line_widths_pt": spec["line_widths_pt"],
+        "palette": spec.get("palette", []),
+        "panel_label_format": spec["panel_label_format"],
+        "export_dpi": spec["export_dpi"],
+        "background": spec.get("background", "#ffffff"),
+        "text_color": spec.get("text_color", "#222222"),
+        "color_map": spec.get("color_map", {}),
+        "reuse_rules": [
+            "Keep each figure's data coordinates and viewBox content geometry; only presentation attributes are normalised.",
+            "Fit content uniformly into the canvas minus the declared margin; never stretch one axis.",
+            "Reuse font_sizes_pt by role (panel/title/axis/tick/annotation).",
+            "Quantise stroke widths to line_widths_pt.",
+            "Map colours through color_map when a semantic series mapping is known; otherwise only snap near-duplicate shades.",
+            "Keep panel labels top-left, same format, bold, panel size.",
+        ],
+        "figures": [{"name": r["name"], "source": r["source"],
+                     "output": fk.rel(r["output_svg"], out_dir),
+                     "data_preserved": r["data_preserved"]} for r in records],
+    }
+    report = {
+        "schema": "bohrium-graphics/style-report@1",
+        "challenge_id": CHALLENGE_ID,
+        "case_id": fk.case_id_of(case),
+        "style_spec": spec,
+        "figures": records,
+        "consistency": consistency,
+        "summary": {
+            "figures": len(records),
+            "changes": sum(len(r["changes"]) for r in records),
+            "data_elements_checked": sum(r["data_elements"] for r in records),
+            "data_preserved_all": all(r["data_preserved"] for r in records),
+            "renderers": sorted({r["png"].get("renderer") for r in records if r["png"].get("renderer")}),
+        },
+        "uncertainty": [],
+    }
+    if not spec.get("color_map"):
+        report["uncertainty"].append(
+            "No semantic color_map was supplied: only near-duplicate shades were merged; "
+            "different hues were preserved rather than guessed onto another series.")
+    if len(consistency["canvas_mm"]) <= 1:
+        aspect_note = ("Canvas normalisation changes the physical scale and viewBox, not the "
+                       "data coordinates of any element.")
+        report["uncertainty"].append(aspect_note)
+    fk.write_json(os.path.join(out_dir, "style.json"), style)
+    fk.write_json(os.path.join(out_dir, "style_report.json"), report)
+    artifacts.append(fk.artifact_entry(os.path.join(out_dir, "style.json"), "json",
+                                       "reusable style configuration"))
+    artifacts.append(fk.artifact_entry(os.path.join(out_dir, "style_report.json"), "json",
+                                       "per-element style report"))
+    # single-figure aliases
+    if len(records) == 1:
+        artifacts.append(fk.artifact_entry(os.path.join(out_dir, "figure.svg"), "svg", "single-figure alias"))
+        artifacts.append(fk.artifact_entry(os.path.join(out_dir, "figure.png"), "png", "single-figure alias"))
+
+    result["status"] = "ok" if val.ok else "partial"
+    result["summary"] = (f"Normalised {len(records)} SVG figure(s): canvas, fonts, sizes, line widths, "
+                         f"colours and panel labels; {sum(len(r['changes']) for r in records)} element changes; "
+                         f"data signatures preserved={all(r['data_preserved'] for r in records)}.")
+    result["style_summary"] = report["summary"]
+    result["consistency"] = consistency
+    result["uncertainty"].extend(report["uncertainty"])
+    result["change_records"] = [{"at": fk.timestamp(), "action": "normalise_series",
+                                 "version": "1.0.0", "figures": len(records)}]
+    if not val.ok:
+        result["uncertainty"].append("Validation found structural issues; see validation.errors.")
+    fk.finalize(result, out_dir, val, artifacts)
+    print(json.dumps({"status": result["status"], "figures": len(records),
+                      "changes": report["summary"]["changes"],
+                      "validation_ok": val.ok}, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

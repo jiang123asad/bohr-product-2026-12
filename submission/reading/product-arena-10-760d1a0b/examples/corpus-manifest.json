@@ -1,0 +1,8 @@
+{
+  "documents": [
+    {"source_id": "paper-1", "doi": "10.1000/synthetic.p1", "title": "Synthetic adsorption paper",
+     "authors": ["Alice A"], "year": 2024, "license": "CC-BY-4.0"},
+    {"source_id": "paper-2", "doi": "10.1000/synthetic.p2", "title": "Synthetic photocatalysis paper",
+     "authors": ["Bob B"], "year": 2025, "license": "CC-BY-4.0"}
+  ]
+}

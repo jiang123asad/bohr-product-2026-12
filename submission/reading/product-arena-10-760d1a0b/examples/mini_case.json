@@ -1,0 +1,5 @@
+{
+  "case_id": "SYNTHETIC-mini-kg-001",
+  "task": "SYNTHETIC EXAMPLE - NOT A FORMAL CASE ANSWER. Build a two-paper evidence-bound graph and run at least three queries.",
+  "output_contract": {"graph": "object", "queries": "list", "aliases": "object", "merge_log": "list"}
+}

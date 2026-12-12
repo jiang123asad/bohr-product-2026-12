@@ -1,0 +1,6 @@
+# Raw instrument export
+
+This synthetic fixture is marked `unreadable` in the case manifest so the
+ingestion Skill has to hash and archive it without extracting text.
+
+No measurement values are present.

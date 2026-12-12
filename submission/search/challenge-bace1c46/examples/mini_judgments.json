@@ -1,0 +1,15 @@
+{
+  "studies": {
+    "s3": {
+      "domains": {
+        "randomization_process": {
+          "judgment": "low",
+          "quote": "A randomized trial",
+          "section": "Abstract",
+          "rationale": "Synthetic override used only to exercise the optional agent-judgment path; it does not make the abstract sufficient for a real appraisal."
+        }
+      },
+      "notes": "Synthetic override for self-test."
+    }
+  }
+}

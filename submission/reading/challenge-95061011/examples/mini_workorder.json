@@ -1,0 +1,54 @@
+{
+  "case_id": "SYNTHETIC-mini-synthesis-001",
+  "question": "SYNTHETIC EXAMPLE - NOT A FORMAL CASE ANSWER. Do the two adsorption papers agree on removal efficiency?",
+  "fields": ["task", "metric", "units", "material", "pollutant", "outcome"],
+  "documents": [
+    {
+      "source_document_id": "D1",
+      "title": "Synthetic adsorption paper A",
+      "doi": "10.1000/synthetic.a",
+      "year": 2024,
+      "paragraphs": [
+        {"paragraph_id": "P001", "text": "We investigate adsorption of methylene blue using activated carbon.", "page": 1},
+        {"paragraph_id": "P002", "text": "Removal efficiency increased from 60% to 85% (p = 0.02).", "page": 2},
+        {"paragraph_id": "P003", "text": "We used 22 samples of activated carbon in batch experiments.", "page": 2}
+      ]
+    },
+    {
+      "source_document_id": "D2",
+      "title": "Synthetic adsorption paper B",
+      "doi": "10.1000/synthetic.b",
+      "year": 2024,
+      "paragraphs": [
+        {"paragraph_id": "P001", "text": "We investigate adsorption of methylene blue using activated carbon.", "page": 1},
+        {"paragraph_id": "P002", "text": "Removal efficiency decreased from 85% to 60% (p = 0.03).", "page": 2},
+        {"paragraph_id": "P003", "text": "We used 24 samples of activated carbon in batch experiments.", "page": 2}
+      ]
+    }
+  ],
+  "matrix_overrides": {
+    "D1": {
+      "task": {"value": "adsorption", "quote": "We investigate adsorption of methylene blue using activated carbon.", "paragraph_id": "P001"},
+      "material": {"value": "activated carbon", "quote": "We used 22 samples of activated carbon in batch experiments.", "paragraph_id": "P003"},
+      "pollutant": {"value": "methylene blue", "quote": "We investigate adsorption of methylene blue using activated carbon.", "paragraph_id": "P001"},
+      "metric": {"value": "removal efficiency", "unit": "%", "quote": "Removal efficiency increased from 60% to 85% (p = 0.02).", "paragraph_id": "P002"},
+      "units": {"value": "%", "quote": "Removal efficiency increased from 60% to 85% (p = 0.02).", "paragraph_id": "P002"},
+      "outcome": {"value": "increase", "quote": "Removal efficiency increased from 60% to 85% (p = 0.02).", "paragraph_id": "P002"}
+    },
+    "D2": {
+      "task": {"value": "adsorption", "quote": "We investigate adsorption of methylene blue using activated carbon.", "paragraph_id": "P001"},
+      "material": {"value": "activated carbon", "quote": "We used 24 samples of activated carbon in batch experiments.", "paragraph_id": "P003"},
+      "pollutant": {"value": "methylene blue", "quote": "We investigate adsorption of methylene blue using activated carbon.", "paragraph_id": "P001"},
+      "metric": {"value": "removal efficiency", "unit": "%", "quote": "Removal efficiency decreased from 85% to 60% (p = 0.03).", "paragraph_id": "P002"},
+      "units": {"value": "%", "quote": "Removal efficiency decreased from 85% to 60% (p = 0.03).", "paragraph_id": "P002"},
+      "outcome": {"value": "decrease", "quote": "Removal efficiency decreased from 85% to 60% (p = 0.03).", "paragraph_id": "P002"}
+    }
+  },
+  "output_contract": {
+    "matrix": "object",
+    "comparability": "object",
+    "agreements": "list",
+    "conflicts": "list",
+    "coverage": "object"
+  }
+}

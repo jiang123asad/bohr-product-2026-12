@@ -1,0 +1,36 @@
+{
+  "case_id": "SYNTHETIC-G04-001",
+  "challenge_id": "challenge-f2630d48",
+  "note": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER",
+  "figure": "labels.svg",
+  "language": "bilingual",
+  "font": {"font_family": "Arial", "cjk_font": "Microsoft YaHei", "min_font_pt": 6},
+  "corrections": [
+    {
+      "id": "t1",
+      "old": "Temperatrue (°C)",
+      "zh": "温度 (°C)",
+      "en": "Temperature (°C)"
+    },
+    {
+      "id": "t2",
+      "old": "Sample A",
+      "zh": "10 mM NaCl 处理样品",
+      "en": "Treated sample with 10 mM NaCl"
+    },
+    {
+      "id": "t3",
+      "old": "Scale bar 20 μm",
+      "zh": "比例尺 20 μm",
+      "en": "Scale bar 20 μm"
+    }
+  ],
+  "output_contract": {
+    "case_id": "string",
+    "status": "string",
+    "figure_svg": "corrected bilingual figure",
+    "figure_png": "preview",
+    "labels": "per-label audit",
+    "font_report": "font discovery and glyph coverage"
+  }
+}

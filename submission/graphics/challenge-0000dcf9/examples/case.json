@@ -1,0 +1,36 @@
+{
+  "case_id": "SYNTHETIC-G03-001",
+  "challenge_id": "challenge-0000dcf9",
+  "note": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER",
+  "base_version": "v0",
+  "versions": [
+    {"id": "v0", "path": "figure_v0.svg"}
+  ],
+  "protected": ["bg", "axis"],
+  "rounds": [
+    {
+      "id": "r1",
+      "base_version": "v0",
+      "edits": [
+        {"id": "e1", "target": "obj1", "attribute": "fill", "value": "#cc3300"},
+        {"id": "e2", "target": "lbl1", "text": "Treated"}
+      ]
+    },
+    {
+      "id": "r2",
+      "base_version": "r1",
+      "edits": [
+        {"id": "e3", "target": "obj2", "attribute": "stroke-width", "value": "2.0"}
+      ]
+    }
+  ],
+  "output_contract": {
+    "case_id": "string",
+    "status": "string",
+    "figure_svg": "final corrected SVG",
+    "figure_png": "preview",
+    "version_manifest": "versions and hashes",
+    "diff": "unified diff of the local edit",
+    "changes": "per-edit record"
+  }
+}

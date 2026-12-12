@@ -1,0 +1,12 @@
+{
+  "case_id": "SYNTHETIC-mini-equations-001",
+  "task": "SYNTHETIC EXAMPLE - NOT A FORMAL CASE ANSWER. Extract the formula, ground symbols, and run consistency checks.",
+  "checks": [
+    {"id": "dim-F", "type": "dimension", "equation_id": "eq-F", "lhs": "F", "rhs": "m*a",
+     "symbol_units": {"F": "N", "m": "kg", "a": "m/s^2"}},
+    {"id": "num-F", "type": "numeric", "equation_id": "eq-F", "expression": "m*a",
+     "values": {"m": 2, "a": 5}, "expected": 10, "tolerance": 1e-9},
+    {"id": "lim-sinc", "type": "limit", "expression": "sin(x)/x", "symbol": "x", "point": 0, "expected": 1}
+  ],
+  "output_contract": {"equations": "list", "symbols": "object", "checks": "object"}
+}

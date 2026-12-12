@@ -1,0 +1,21 @@
+{
+  "case_id": "SYNTH-EDIT-001",
+  "challenge_id": "ppt-6ad93034",
+  "title": "Synthetic presentation editing fixture (engineering test only)",
+  "data_files": ["mini_start.pptx"],
+  "edit_plan": {
+    "operations": [
+      {"op": "replace_text", "find": "old result", "replace": "updated result"},
+      {"op": "shorten_slide", "slide": 2, "max_chars": 60},
+      {"op": "set_notes", "slide": 2, "text": "Explain that the result is synthetic and exploratory."},
+      {"op": "set_title", "slide": 1, "text": "Revised synthetic title"},
+      {"op": "replace_text", "find": "10 mg", "replace": "12 mg"}
+    ]
+  },
+  "output_contract": {
+    "edit_log": "array",
+    "grid_report": "object",
+    "counts": "object",
+    "preview": "object"
+  }
+}

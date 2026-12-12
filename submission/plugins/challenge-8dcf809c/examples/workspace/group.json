@@ -1,0 +1,18 @@
+{
+  "group_id": "green-space-review",
+  "title": "Urban green space and health — shared screening",
+  "members": [
+    {"id": "alice", "name": "Alice (screener)", "role": "screener"},
+    {"id": "bob", "name": "Bob (screener)", "role": "screener"},
+    {"id": "chen", "name": "Chen (adjudicator)", "role": "adjudicator"},
+    {"id": "dana", "name": "Dana (observer)", "role": "observer"}
+  ],
+  "policy": {
+    "min_votes": 2,
+    "consensus_rule": "unanimous",
+    "adjudicator_may_vote": false,
+    "private_notes": "never_export",
+    "redact_secrets": true
+  },
+  "note": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER."
+}

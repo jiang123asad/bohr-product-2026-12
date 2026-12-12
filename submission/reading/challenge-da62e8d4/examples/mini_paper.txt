@@ -1,0 +1,2 @@
+Synthetic method note (not a formal paper). Explicit Euler for dy/dt = -y, y(0) = 1.
+Reference setting: dt = 0.1 for 10 steps. Reported y_final = 0.348678 with absolute tolerance 0.01.

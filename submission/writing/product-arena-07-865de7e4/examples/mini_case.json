@@ -1,0 +1,14 @@
+{
+  "_label": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER",
+  "_note": "The .tex file contains deliberate structural defects; all content is invented.",
+  "case_id": "synthetic-latex-001",
+  "title": "A synthetic LaTeX repair example",
+  "main_tex": "mini.tex",
+  "engine": "pdflatex",
+  "allow_missing_graphics": true,
+  "preserve_author_content": true,
+  "output_contract": {
+    "fields": ["case_id", "main_tex", "compilation", "status", "missing", "uncertainty"],
+    "engine": "pdflatex"
+  }
+}

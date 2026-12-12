@@ -1,0 +1,15 @@
+{
+  "case_id": "SYNTH-TEMPLATE-001",
+  "challenge_id": "ppt-710fbc72",
+  "title": "Synthetic template adaptation fixture (engineering test only)",
+  "data_files": ["mini_template.pptx"],
+  "template": "mini_template.pptx",
+  "content_model": "mini_content.json",
+  "output_contract": {
+    "layout_report": "object",
+    "template": "object",
+    "counts": "object",
+    "preview": "object",
+    "content_model": "object"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "case_id": "SYNTH-STEP-001",
+  "challenge_id": "agent-6aefb2fd",
+  "title": "Synthetic multistep analysis table (engineering fixture, not a formal case)",
+  "data_files": ["mini_step.csv"],
+  "analysis_plan": {
+    "outcome": "response",
+    "group": "group",
+    "design": "independent"
+  },
+  "output_contract": {
+    "pipeline": "object",
+    "claim_ledger": "object",
+    "counts": "object",
+    "analysis": "object",
+    "figure": "object"
+  }
+}

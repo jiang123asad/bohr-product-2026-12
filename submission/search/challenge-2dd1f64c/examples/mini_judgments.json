@@ -1,0 +1,61 @@
+{
+  "case_id": "synthetic-mini-001",
+  "note": "EXAMPLE ONLY — synthetic records written for this skill's self-test, not a formal case answer.",
+  "judgments": [
+    {
+      "id": "p1",
+      "relevance": "direct",
+      "label": "keep",
+      "sublabel": "core_evidence",
+      "confidence": 0.92,
+      "facets": {"object": "match", "population": "match", "method": "match", "outcome": "match", "time": "match"},
+      "reason_codes": ["R0"],
+      "evidence": [{"field": "abstract", "quote": "Systolic blood pressure decreased by 12.4 mmHg in the drug X group versus 3.1 mmHg with placebo (difference 9.3 mmHg, 95% CI 6.1-12.5, p<0.001)."}],
+      "notes": "Randomized trial in the target population with the target outcome."
+    },
+    {
+      "id": "p2",
+      "relevance": "indirect",
+      "label": "maybe",
+      "sublabel": "duplicate_version",
+      "confidence": 0.9,
+      "facets": {"object": "match", "population": "match", "method": "match", "outcome": "match", "time": "match"},
+      "reason_codes": ["R7"],
+      "evidence": [{"field": "abstract", "quote": "In this double-blind randomized controlled trial, 240 adults with hypertension received drug X or placebo for 12 weeks."}],
+      "notes": "Preprint version of p1; screen.py will merge it into the published version."
+    },
+    {
+      "id": "p3",
+      "relevance": "indirect",
+      "label": "maybe",
+      "sublabel": "background",
+      "confidence": 0.78,
+      "facets": {"object": "match", "population": "match", "method": "partial", "outcome": "match", "time": "match"},
+      "reason_codes": ["R5"],
+      "evidence": [{"field": "abstract", "quote": "This systematic review identified eight randomized trials of drug X in adults with hypertension."}],
+      "notes": "Useful background/synthesis, not a primary trial."
+    },
+    {
+      "id": "p4",
+      "relevance": "irrelevant",
+      "label": "exclude",
+      "sublabel": "out_of_scope",
+      "confidence": 0.94,
+      "facets": {"object": "match", "population": "mismatch", "method": "partial", "outcome": "partial", "time": "match"},
+      "reason_codes": ["R2"],
+      "evidence": [{"field": "abstract", "quote": "Twelve-week-old spontaneously hypertensive rats received drug X or vehicle for four weeks."}],
+      "notes": "Animal study; the question is restricted to adults."
+    },
+    {
+      "id": "p5",
+      "relevance": "irrelevant",
+      "label": "exclude",
+      "sublabel": "out_of_scope",
+      "confidence": 0.95,
+      "facets": {"object": "mismatch", "population": "mismatch", "method": "mismatch", "outcome": "mismatch", "time": "match"},
+      "reason_codes": ["R1"],
+      "evidence": [{"field": "abstract", "quote": "No blood pressure intervention was administered; the study concerns tumor genomics rather than hypertension treatment."}],
+      "notes": "Title keyword hypertension appears, but the object is breast cancer genomics."
+    }
+  ]
+}

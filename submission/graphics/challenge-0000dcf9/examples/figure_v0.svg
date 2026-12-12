@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="90mm" height="60mm" viewBox="0 0 360 240">
+  <rect id="bg" x="0" y="0" width="360" height="240" fill="#ffffff"/>
+  <g id="axis">
+    <line x1="40" y1="200" x2="340" y2="200" stroke="#000000" stroke-width="1"/>
+    <line x1="40" y1="200" x2="40" y2="20" stroke="#000000" stroke-width="1"/>
+  </g>
+  <circle id="obj1" cx="140" cy="130" r="28" fill="#3366cc" stroke="#1f4e79" stroke-width="1"/>
+  <rect id="obj2" x="230" y="95" width="60" height="60" fill="#99ccff" stroke="#1f4e79" stroke-width="1"/>
+  <text id="lbl1" x="140" y="215" font-family="Arial" font-size="10" text-anchor="middle" fill="#000000">Control</text>
+  <text id="lbl2" x="260" y="215" font-family="Arial" font-size="10" text-anchor="middle" fill="#000000">Object 2</text>
+</svg>

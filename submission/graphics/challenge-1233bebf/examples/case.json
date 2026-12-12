@@ -1,0 +1,27 @@
+{
+  "case_id": "SYNTHETIC-G02-001",
+  "challenge_id": "challenge-1233bebf",
+  "note": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER",
+  "figure": "diagram.svg",
+  "layout": "vertical",
+  "relations": {
+    "nodes": [
+      {"id": "n1", "label": "Input"},
+      {"id": "n2", "label": "Process"},
+      {"id": "n3", "label": "Output"}
+    ],
+    "edges": [
+      {"id": "e1", "from": "n1", "to": "n2", "label": "raw"},
+      {"id": "e2", "from": "n2", "to": "n3", "label": "clean"},
+      {"id": "e3", "from": "n1", "to": "n3", "direction": "forward"}
+    ]
+  },
+  "output_contract": {
+    "case_id": "string",
+    "status": "string",
+    "figure_svg": "corrected relationship diagram",
+    "figure_png": "preview",
+    "change_list": "per-arrow corrections",
+    "topology_check": "node/edge preservation check"
+  }
+}

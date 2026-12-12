@@ -1,0 +1,98 @@
+# Failure modes: coverage and omission
+
+The governing rule: **the denominator belongs to the reference set, not to the
+retrieval results.** Every other failure follows from that.
+
+## Reference set
+
+| Situation | Behaviour | Where visible |
+|---|---|---|
+| `case.json` missing | `status=error`; no references invented | `status`, `missing` |
+| No reference set | `coverage.denominator_matchable=0`, `coverage_matchable=null`, `status=partial` if retrieval exists, `empty` otherwise | `coverage`, `missing` |
+| Empty reference list | `status=empty`; no coverage claim | `status` |
+| Reference set is a dict with `references` | Extracted; metadata (`source`, `frozen_at`) copied | `reference_set` |
+| Reference set is a list of title strings | Treated as title-only references; likely `identifier_gap` if missed | `references` |
+| Duplicate DOI | Merged; raw count preserved; group listed | `reference_set.duplicate_groups` |
+| Duplicate title with punctuation difference | Merged when title similarity ≥0.97 + author + year | same |
+| Retracted reference | `ineligible`; excluded from eligible/matchable; reason recorded | `reference_set.ineligible` |
+| `included: false` | Same as retracted | `ineligible_reason` |
+| No title and no identifier | `unmatchable`; stays in `eligible`, excluded from `matchable` | `unmatchable`, `missing` |
+| Reference year missing | No time-window attribution; other categories still apply | `miss_analysis` |
+| Reference `source_db` missing | No source-gap attribution; category may be query/field/unknown | `miss_analysis` |
+
+## Retrieval log
+
+| Situation | Behaviour |
+|---|---|
+| No retrieval log | Coverage 0; every eligible reference is a miss with `not_retrieved_unknown`; `status=partial` |
+| Retrieval present but zero records | Coverage 0; `status` can still be `ok` if sources are ok |
+| Query with zero results | Kept as a query unit; it can be the named cause of a miss |
+| Source timeout / 429 / 403 | Source status row; `status=partial`; references indexed there get `source_unavailable` |
+| Source not in the log | References that declare it get `source_gap`; no guess for references without an index |
+| Flat records without query text | Matching works; miss attribution falls back to `not_retrieved_unknown` with “no query log” evidence |
+| Query has `field: title` | A term found only in the abstract yields `field_restriction` |
+| Query has a date range | A reference year outside it yields `time_window_gap` when title coverage ≥0.50 |
+| Duplicate records across queries | Matching is by reference; duplicates do not inflate coverage |
+| Duplicate query in supplemental log | Zero new hits; stop rule can fire |
+
+## Matching
+
+| Situation | Behaviour |
+|---|---|
+| Same DOI, different title | Hit `exact_doi`; metadata conflict is not a miss |
+| Same title, different DOI | Hit title+author+year; `needs_review` if identifiers conflict |
+| Title differs by punctuation/case | Normalised title exact → hit |
+| Title abbreviation | Fuzzy ≥0.92 + author/year → hit; otherwise `title_variant` |
+| No author on one side | Allowed for title-only review at ≥0.96 |
+| Year differs by 2 | Not a hit; best candidate recorded; miss category depends on query evidence |
+| Translated title | Likely miss; `not_retrieved_unknown` or `title_variant`; not silently hit |
+| Reference has DOI but retrieved record has only title | Title+author+year can still hit |
+| Two references are the same work | Deduped before matching; one denominator entry |
+
+## Supplemental search
+
+| Situation | Behaviour |
+|---|---|
+| No supplemental queries | `performed=false`; `marginal_gain=null`; no improvement claim |
+| Supplemental query adds nothing | `new_hit_count=0`; cumulative coverage unchanged; stop rule `no_new_hits` |
+| Supplemental query adds hits | `new_hit_count`, `new_hits`, `cumulative_hits`; denominator unchanged |
+| Same reference hit by two supplemental queries | Counted once, for the first query in order |
+| Supplemental source failed | Its records are absent; gain is not claimed; source status is visible |
+| Supplemental rounds out of order | Processed in input order; `round` copied for aggregation |
+| Last round gain < 0.01 | Stop rule `below_threshold` |
+
+## Output and contract
+
+| Situation | Behaviour |
+|---|---|
+| `output_contract` absent | `null`; `contract_compliance.present=false` |
+| Contract key `coverage` | Filled from `coverage` |
+| Contract key `notes` | Filled from `summary` |
+| Unknown contract key | `null` + `unmapped` |
+| Output dir missing | Created |
+| Output dir not writable | Exception surfaces; no success claim |
+| Artifact edited after run | Validator hash error; rerun `run.py` |
+
+## Validation failures
+
+| Error | Cause | Fix |
+|---|---|---|
+| `denominator_matchable ... but input has ...` | denominator was computed from retrieval or a stale set | rerun; never patch the denominator |
+| `coverage numerator ... but N references are hit` | a hit row was added/removed after coverage | fix `references` and `coverage` together |
+| `matched record ... not in retrieval index` | invented record id | match only supplied records |
+| `baseline misses without analysis` | attribution skipped | rerun the baseline pass |
+| `miss is not tied to a query/field/source/window` | category without locator | add evidence or use `not_retrieved_unknown` with “no query log” |
+| `supplemental new hits do not match resolved references` | per-query bookkeeping drift | recompute `evaluate_supplemental` |
+| `supplemental coverage_before ... fixed denominator` | denominator changed after baseline | keep one frozen denominator |
+| `reference_set sha256` mismatch | reference list changed | re-freeze the set and report the new hash |
+
+## Non-goals and residual risks
+
+- The reference set may be incomplete; coverage of an incomplete set is not
+  global recall.
+- Miss attribution is consistent evidence, not a controlled re-run; it cannot
+  prove that a different query would have found the paper.
+- Lexical matching misses translations and strong paraphrases.
+- A reference with only a title and no identifier may be impossible to match
+  even when the paper is present under a variant title.
+- No live database, no credentials, no official score.

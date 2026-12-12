@@ -1,0 +1,75 @@
+# Failure modes — methods and statistics review
+
+## Input
+
+| Situation | Behaviour |
+|---|---|
+| `case.json` missing/invalid | `status: error`, exit 2 |
+| Empty manuscript | `status: empty` |
+| Only an abstract | review what is reported; missing domains flagged |
+| Sections as dict/list | converted to `# Heading` blocks; locators keep section names |
+| PDF without text | empty after extraction → `status: empty` |
+| No design | medium issue; `not_reported` |
+| No sample size | medium issue; no invented n |
+| No statistical reporting | medium issue; no invented test or p-value |
+| No missing-data statement | medium issue, not proof of data loss |
+| No blinding statement | medium issue, not proof of bias |
+
+## Rules
+
+| Situation | Behaviour |
+|---|---|
+| p = 0.000 | high, impossible probability; recommend p < 0.001 |
+| p > 1 or p <= 0 | high |
+| p-value without test | medium |
+| test without assumption check | low |
+| multiple outcomes without correction | medium |
+| significance without effect size | medium |
+| effect size without CI | low |
+| min n < 3 | high |
+| non-random allocation | high |
+| observational design without adjustment | medium |
+| meta-analysis without heterogeneity | medium |
+
+Do not silently drop a domain because the manuscript is observational. Use
+`not_applicable` only where the design makes it irrelevant (e.g. blinding in a
+qualitative study).
+
+## Taxonomy
+
+- Severity: `high`, `medium`, `low`, `info`.
+- Checklist: `pass`, `concern`, `not_reported`, `not_applicable`.
+- Overall: `high`, `medium`, `low`, `not_assessable`.
+
+A high-severity issue is a reporting-risk flag, not an allegation of misconduct.
+
+## Validation failures
+
+`validate.py` fails on:
+
+- an issue locator that does not resolve;
+- a quote not verbatim at the locator;
+- a high issue without a locator;
+- an invalid domain/severity/checklist status;
+- a checklist `concern` without a same-domain issue;
+- severity counts or overall that do not recompute;
+- a p-value or test name not present in the manuscript;
+- a stats row locator/quote mismatch;
+- `status: ok` with issues;
+- contract not preserved verbatim.
+
+## What is never done
+
+- No raw-data re-analysis, no p-value recomputation, no power calculation.
+- No invented sample size, test, p-value, effect size or locator.
+- No statement that a missing report proves misconduct.
+- No full CONSORT/STROBE/ROBINS-I or GRADE appraisal.
+- No judgement of novelty, importance or ethics.
+- No official score or baseline claim.
+
+## Permissions and APIs
+
+There are no network or API calls. If an input path cannot be read (permission
+denied, removed, or unreadable), the file is recorded as unreadable or missing,
+the result is `partial`, and the Skill does not retry, request credentials, or
+invent content.

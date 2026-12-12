@@ -1,0 +1,45 @@
+{
+  "version": "1.0.0",
+  "dimensions": {
+    "type": [
+      "article", "preprint", "review", "conference", "thesis", "dataset",
+      "supplement", "protocol", "code", "presentation", "note", "unknown"
+    ],
+    "status": ["published", "preprint", "in_press", "draft", "unknown"],
+    "topic": ["soil-carbon", "machine-learning", "methods", "reviews", "other"]
+  },
+  "topic_definitions": [
+    {"id": "soil-carbon", "label": "Soil carbon and respiration",
+     "keywords": ["soil carbon", "soil respiration", "incubation", "co2 efflux", "土壤", "碳", "呼吸"]},
+    {"id": "machine-learning", "label": "Machine learning and models",
+     "keywords": ["machine learning", "deep learning", "neural network", "random forest", "model", "prediction"]},
+    {"id": "methods", "label": "Methods and measurement",
+     "keywords": ["method", "protocol", "measurement", "instrument", "assay", "sampling"]},
+    {"id": "reviews", "label": "Reviews and synthesis",
+     "keywords": ["systematic review", "meta-analysis", "scoping review", "literature review"]},
+    {"id": "other", "label": "Other / unclassified", "keywords": []}
+  ],
+  "type_synonyms": {
+    "journal article": "article", "research article": "article", "original article": "article",
+    "preprint": "preprint", "pre-print": "preprint", "posted content": "preprint",
+    "review": "review", "systematic review": "review", "meta-analysis": "review",
+    "conference paper": "conference", "proceedings": "conference",
+    "dissertation": "thesis", "phd thesis": "thesis",
+    "dataset": "dataset", "data": "dataset",
+    "supplementary material": "supplement", "supplement": "supplement",
+    "protocol": "protocol", "code": "code", "software": "code",
+    "presentation": "presentation", "slides": "presentation", "note": "note"
+  },
+  "status_synonyms": {
+    "published": "published", "in press": "in_press", "in-press": "in_press",
+    "accepted": "in_press", "preprint": "preprint", "draft": "draft",
+    "unpublished": "draft", "unknown": "unknown"
+  },
+  "naming": {
+    "template": "{year}_{first_author}_{short_title}",
+    "max_length": 120,
+    "missing_year": "undated",
+    "missing_author": "anon",
+    "missing_title": "untitled"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "case_id": "SYNTHETIC-mini-translation-001",
+  "task": "SYNTHETIC EXAMPLE - NOT A FORMAL CASE ANSWER. Translate into Chinese, keep numbers, units, equations and citations exact, and use the glossary.",
+  "target_language": "zh",
+  "text": "Widget relaxation may improve after annealing.\nWe measured 12 samples at 25 \u00b0C and 5 mg/L; p = 0.03 [3].\nReferences\n[3] Example A. A synthetic reference. J. Fixtures 2024;1:1-2.",
+  "glossary": {
+    "widget": "\u90e8\u4ef6",
+    "relaxation": "\u5f1b\u8c6b"
+  },
+  "output_contract": {
+    "translation": "list",
+    "glossary": "list",
+    "untranslated": "list",
+    "qa": "object"
+  }
+}

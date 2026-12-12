@@ -1,0 +1,21 @@
+{
+  "case_id": "synthetic-bib-001",
+  "challenge_id": "challenge-cc48cba0",
+  "output_contract": {
+    "required": ["entries_out", "duplicates", "unresolved_citations", "hygiene_report"],
+    "format": "bibtex+json+markdown"
+  },
+  "workspace": {
+    "root": "workspace",
+    "bib_file": "library.bib",
+    "manuscript_file": "manuscript.tex",
+    "output_dir": "output"
+  },
+  "options": {
+    "strip_fields": ["file", "annote"],
+    "prune_uncited": false,
+    "write_artifacts": true
+  },
+  "run_at": "2026-12-01T00:00:00Z",
+  "note": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER."
+}

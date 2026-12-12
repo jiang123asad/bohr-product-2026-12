@@ -1,0 +1,15 @@
+{
+  "_note": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER. The manuscript is invented.",
+  "case_id": "SYN-METHODS-001",
+  "manuscript": {
+    "title": "Biochar and soil organic carbon: a synthetic methods and results section",
+    "path": "fixtures/manuscript.md"
+  },
+  "output_contract": {
+    "report": "methods report",
+    "issues": "located issues",
+    "checklist": "domain checklist",
+    "statistics": "statistics inventory",
+    "reviewer_notes": "unknown key kept verbatim"
+  }
+}

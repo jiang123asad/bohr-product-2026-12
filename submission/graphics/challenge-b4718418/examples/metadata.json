@@ -1,0 +1,38 @@
+{
+ "channels": [
+  {
+   "name": "DAPI",
+   "color": "#0044ff",
+   "display_range": [
+    0,
+    65535
+   ],
+   "gamma": 1.0
+  },
+  {
+   "name": "GFP",
+   "color": "#00ff66",
+   "display_range": [
+    0,
+    65535
+   ],
+   "gamma": 1.0
+  },
+  {
+   "name": "RFP",
+   "color": "#ff3344",
+   "display_range": [
+    0,
+    65535
+   ],
+   "gamma": 0.9
+  }
+ ],
+ "pixel_size_um": 0.2,
+ "scale_bar_um": 5,
+ "figure_width_mm": 120,
+ "dpi": 300,
+ "panel_labels": [
+  "(a)"
+ ]
+}

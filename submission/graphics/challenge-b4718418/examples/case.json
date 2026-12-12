@@ -1,0 +1,14 @@
+{
+ "case_id": "SYNTHETIC-S03-001",
+ "challenge_id": "challenge-b4718418",
+ "note": "SYNTHETIC EXAMPLE - NOT A FORMAL CASE ANSWER",
+ "image": "stack.tif",
+ "metadata": "metadata.json",
+ "output_contract": {
+  "case_id": "string",
+  "status": "string",
+  "figure_svg": "editable vector with panels and scale bars",
+  "figure_png": "bitmap",
+  "panel_report": "panel and channel report"
+ }
+}

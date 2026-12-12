@@ -1,0 +1,20 @@
+{
+ "case_id": "SYNTHETIC-S06-001",
+ "challenge_id": "challenge-aa714625",
+ "note": "SYNTHETIC EXAMPLE - NOT A FORMAL CASE ANSWER",
+ "title": "Synthetic standards figure",
+ "author": "Bohrium test",
+ "subject": "Figure export preflight",
+ "keywords": "SVG; PDF; TIFF; EPS; 300 dpi",
+ "dpi": 300,
+ "figure_width_mm": 160,
+ "output_contract": {
+  "case_id": "string",
+  "status": "string",
+  "figure_svg": "editable vector",
+  "figure_pdf": "embedded-font PDF",
+  "figure_tiff": "RGB 300 dpi TIFF",
+  "figure_eps": "EPS if supported",
+  "preflight": "real format checks"
+ }
+}

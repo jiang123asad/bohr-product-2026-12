@@ -1,0 +1,221 @@
+{
+  "_note": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER. Records, DOIs and values are invented.",
+  "case_id": "SYN-SR-001",
+  "review_question": "In temperate croplands, does biochar amendment increase soil organic carbon?",
+  "snapshot_date": "2026-01-15",
+  "criteria": {
+    "include": [
+      {
+        "id": "I1",
+        "dimension": "population",
+        "text": "Temperate cropland or field soil",
+        "terms": [
+          "temperate",
+          "cropland"
+        ]
+      },
+      {
+        "id": "I2",
+        "dimension": "intervention",
+        "text": "Biochar amendment",
+        "terms": [
+          "biochar"
+        ]
+      },
+      {
+        "id": "I3",
+        "dimension": "outcome",
+        "text": "Soil organic carbon",
+        "terms": [
+          "soil organic carbon",
+          "soc"
+        ]
+      },
+      {
+        "id": "I4",
+        "dimension": "design",
+        "text": "Field experiment, field trial or meta-analysis of field studies",
+        "terms": [
+          "field experiment",
+          "field trial",
+          "meta-analysis"
+        ]
+      },
+      {
+        "id": "I5",
+        "dimension": "year",
+        "text": "Published 2018 or later",
+        "min_year": 2018
+      }
+    ],
+    "exclude": [
+      {
+        "id": "E1",
+        "dimension": "design",
+        "text": "Laboratory incubation only",
+        "terms": [
+          "incubation"
+        ]
+      },
+      {
+        "id": "E2",
+        "dimension": "design",
+        "text": "Narrative review without quantitative synthesis",
+        "terms": [
+          "review"
+        ]
+      },
+      {
+        "id": "E3",
+        "dimension": "outcome",
+        "text": "Leaching or dissolved organic carbon only",
+        "terms": [
+          "leaching",
+          "dissolved organic carbon"
+        ]
+      }
+    ]
+  },
+  "search_log": [
+    {
+      "source": "supplied snapshot (synthetic)",
+      "query": "biochar AND soil organic carbon AND temperate",
+      "date": "2026-01-15",
+      "hits": 10,
+      "note": "Snapshot supplied by the task; no live search executed."
+    }
+  ],
+  "records": [
+    {
+      "record_id": "R001",
+      "doi": "10.5555/sr.001",
+      "year": 2020,
+      "title": "Biochar increases soil organic carbon in a temperate field trial",
+      "abstract": "A randomized field experiment on a temperate cropland tested biochar at 20 t/ha. Biochar increased soil organic carbon by 18% (p = 0.02).",
+      "fulltext": "A randomized field experiment on a temperate cropland tested biochar at 20 t/ha. Biochar increased soil organic carbon by 18% (p = 0.02). The design was a randomized complete block with four blocks. There were no missing data.",
+      "fulltext_available": true,
+      "design": "field_experiment",
+      "outcome": "soil organic carbon",
+      "effect": "+18% (p=0.02)",
+      "sample_size": "24 plots",
+      "direction": "increase"
+    },
+    {
+      "record_id": "R002",
+      "doi": "10.5555/sr.002",
+      "year": 2021,
+      "title": "Biochar and soil organic carbon: a meta-analysis of temperate field studies",
+      "abstract": "We synthesized 42 temperate field studies of biochar amendment. The mean increase in soil organic carbon was 12% (95% CI 6-18).",
+      "fulltext": "We synthesized 42 temperate field studies of biochar amendment. The mean increase in soil organic carbon was 12% (95% CI 6-18). Heterogeneity was moderate.",
+      "fulltext_available": true,
+      "design": "meta_analysis",
+      "outcome": "soil organic carbon",
+      "effect": "+12% (95% CI 6-18)",
+      "sample_size": "42 studies",
+      "direction": "increase"
+    },
+    {
+      "record_id": "R003",
+      "doi": "10.5555/sr.003",
+      "year": 2019,
+      "title": "Short-term incubation of biochar in sandy soil",
+      "abstract": "A 90-day laboratory incubation tested 5% biochar in a sandy soil. There was no significant change in soil organic carbon (p = 0.41).",
+      "fulltext_available": true,
+      "design": "incubation",
+      "outcome": "soil organic carbon",
+      "effect": "no significant change"
+    },
+    {
+      "record_id": "R004",
+      "doi": "10.5555/sr.004",
+      "year": 2022,
+      "title": "Depth-dependent soil organic carbon response to biochar",
+      "abstract": "A field experiment on a temperate cropland measured soil organic carbon at two depths. Biochar increased soil organic carbon by 9% in the top 10 cm. There was no change in the subsoil.",
+      "fulltext": "A field experiment on a temperate cropland measured soil organic carbon at two depths. Biochar increased soil organic carbon by 9% in the top 10 cm. There was no change in the subsoil.",
+      "fulltext_available": true,
+      "design": "field_experiment",
+      "outcome": "soil organic carbon",
+      "effect": "+9% topsoil; no change subsoil",
+      "sample_size": "16 plots",
+      "direction": "mixed"
+    },
+    {
+      "record_id": "R005",
+      "doi": "10.5555/sr.005",
+      "year": 2018,
+      "title": "Biochar effects on soil carbon: a review",
+      "abstract": "This review summarizes field and laboratory studies. Effects of biochar on soil organic carbon are inconsistent across studies.",
+      "fulltext_available": true,
+      "design": "review",
+      "outcome": "soil organic carbon",
+      "effect": "inconsistent"
+    },
+    {
+      "record_id": "R006",
+      "doi": "10.5555/sr.006",
+      "year": 2023,
+      "title": "Biochar reduces dissolved organic carbon leaching",
+      "abstract": "A lysimeter study measured dissolved organic carbon losses after biochar application. Biochar decreased dissolved organic carbon leaching by 22% and did not change total soil organic carbon.",
+      "fulltext_available": true,
+      "design": "field_experiment",
+      "outcome": "dissolved organic carbon leaching",
+      "effect": "-22% leaching"
+    },
+    {
+      "record_id": "R007",
+      "doi": "10.5555/sr.007",
+      "year": 2024,
+      "title": "Biochar and soil carbon in a temperate field trial: 2024 update",
+      "abstract": "A field trial on a temperate cropland found that biochar increased soil organic carbon by 15%.",
+      "fulltext_available": false,
+      "design": "field_experiment",
+      "outcome": "soil organic carbon",
+      "effect": "+15%"
+    },
+    {
+      "record_id": "R008",
+      "doi": "10.5555/sr.008",
+      "year": 2017,
+      "title": "Biochar increases soil organic carbon in a temperate field trial (2017)",
+      "abstract": "A field experiment on a temperate cropland found that biochar increased soil organic carbon by 20%.",
+      "fulltext_available": true,
+      "design": "field_experiment",
+      "outcome": "soil organic carbon",
+      "effect": "+20%"
+    },
+    {
+      "record_id": "R009",
+      "doi": "10.5555/sr.001",
+      "year": 2020,
+      "title": "Biochar increases soil organic carbon in temperate cropland",
+      "abstract": "A randomized field experiment on a temperate cropland tested biochar. Biochar increased soil organic carbon by 18%.",
+      "fulltext_available": true,
+      "design": "field_experiment",
+      "outcome": "soil organic carbon",
+      "effect": "+18%"
+    },
+    {
+      "record_id": "R010",
+      "doi": "10.5555/sr.010",
+      "year": 2022,
+      "title": "No effect of biochar on soil organic carbon in a temperate field trial",
+      "abstract": "A field experiment on a temperate cropland tested biochar at 10 t/ha. There was no significant change in soil organic carbon (p = 0.62).",
+      "fulltext": "A field experiment on a temperate cropland tested biochar at 10 t/ha. There was no significant change in soil organic carbon (p = 0.62).",
+      "fulltext_available": true,
+      "design": "field_experiment",
+      "outcome": "soil organic carbon",
+      "effect": "no significant change (p=0.62)",
+      "sample_size": "20 plots",
+      "direction": "no_effect"
+    }
+  ],
+  "output_contract": {
+    "protocol": "criteria and search log",
+    "prisma": "reconciled flow counts",
+    "screening": "one row per record",
+    "extraction": "included studies only",
+    "risk_of_bias": "per included study",
+    "synthesis": "claims with limits",
+    "reviewer_notes": "unknown key kept verbatim"
+  }
+}

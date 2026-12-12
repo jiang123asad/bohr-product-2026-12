@@ -1,0 +1,25 @@
+{
+  "case_id": "SYNTH-OPT-001",
+  "challenge_id": "challenge-ec02b694",
+  "title": "Synthetic bounded-optimization fixture (engineering test only)",
+  "objective": "Maximize a synthetic response over a finite temperature and pH domain.",
+  "factors": [
+    {"name": "temperature", "type": "continuous", "unit": "C", "min": 20, "max": 80, "step": 10},
+    {"name": "pH", "type": "continuous", "unit": "", "min": 5, "max": 8, "step": 0.5},
+    {"name": "catalyst", "type": "categorical", "levels": ["A", "B"]}
+  ],
+  "constraints": [
+    {"factor": "temperature", "op": "<=", "value": 60},
+    {"factor": "pH", "op": "<=", "value": 7.5}
+  ],
+  "objectives": [{"name": "response", "direction": "maximize", "unit": "%", "weight": 1}],
+  "budget": {"runs": 20, "cost_per_run": 50, "fixed_cost": 200, "currency": "USD",
+             "hours_per_run": 2, "capacity_per_day": 4},
+  "output_contract": {
+    "plans": "array",
+    "design_points": "array",
+    "response_model": "object",
+    "counts": "object",
+    "optimum": "object"
+  }
+}

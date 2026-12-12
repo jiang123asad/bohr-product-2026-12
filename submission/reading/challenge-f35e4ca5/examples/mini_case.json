@@ -1,0 +1,25 @@
+{
+  "case_id": "SYNTHETIC-mini-figure-001",
+  "task": "SYNTHETIC EXAMPLE - NOT A FORMAL CASE ANSWER. Describe panels, axes, units, legend and statistics; separate visible from inferred; do not invent data points.",
+  "image": "mini_figure.png",
+  "page": 2,
+  "caption": "Figure 1. Synthetic two-panel schematic. Left: two illustrative signal traces versus time; the curves are drawn only to exercise the parser. Right: bar chart of a synthetic control and treatment. n = 8; mean \u00b1 SD; p = 0.04 (Mann\u2013Whitney test).",
+  "tables": [
+    {
+      "header": ["Group", "Mean (a.u.)", "SD (a.u.)", "n"],
+      "rows": [
+        ["control", "1.00", "0.10", "4"],
+        ["treated", "0.70", "0.08", "4"]
+      ],
+      "page": 2,
+      "notes": "Synthetic values for interface testing only."
+    }
+  ],
+  "output_contract": {
+    "caption": "string",
+    "panels": "list",
+    "statistics": "list",
+    "tables": "list",
+    "data_points": "list"
+  }
+}

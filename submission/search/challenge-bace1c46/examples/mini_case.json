@@ -1,0 +1,63 @@
+{
+  "case_id": "synthetic-quality-001",
+  "challenge_id": "challenge-bace1c46",
+  "note": "SYNTHETIC EXAMPLE - NOT A FORMAL CASE ANSWER. All studies, trial ids and quotes below are invented to exercise the appraisal pipeline.",
+  "research_question": "In adults with hypertension, does drug X compared with placebo reduce systolic blood pressure?",
+  "pico": {
+    "population": ["adults", "hypertension"],
+    "intervention": ["drug X"],
+    "comparator": ["placebo"],
+    "outcome": ["systolic blood pressure"],
+    "setting": ["outpatient"]
+  },
+  "output_contract": {
+    "case_id": "string",
+    "status": "ok | partial | empty | error",
+    "studies": "per-study design, domain judgments, evidence, confidence",
+    "domain_summary": "counts of low/some_concerns/high/not_reported/not_applicable",
+    "confidence_summary": "counts of overall confidence levels",
+    "not_reported": "items not reported (not high risk)",
+    "high_risk": "domains with explicit high-risk evidence",
+    "notes": "limitations and uncertainty"
+  },
+  "studies": [
+    {
+      "study_id": "s1",
+      "title": "Effect of drug X on systolic blood pressure in adults with hypertension: a randomized controlled trial",
+      "study_type": "randomized controlled trial",
+      "sections": {
+        "Abstract": "Adults with hypertension were randomly assigned to drug X or placebo. The trial evaluated systolic blood pressure at 12 weeks.",
+        "Methods": "Adults with hypertension were randomly assigned using a computer-generated sequence. Allocation was concealed with sequentially numbered opaque envelopes. Participants and outcome assessors were blinded. The primary outcome was systolic blood pressure at 12 weeks. The trial was pre-registered (SyntheticTrials NCT00000001). A sample size of 240 participants was planned. Inclusion criteria were age 18-75 and confirmed hypertension; exclusion criteria were secondary hypertension. Statistical analysis used a mixed model. Adverse events were recorded.",
+        "Results": "In total, 240 participants were analysed in an outpatient setting. Mean systolic blood pressure difference was -9.3 mmHg (95% CI -12.5 to -6.1, p<0.001). 5% were lost to follow-up; multiple imputation was used for missing outcome data.",
+        "Discussion": "Limitations: single-centre outpatient study. Funding: none. Conflict of interest: none declared."
+      }
+    },
+    {
+      "study_id": "s2",
+      "title": "Drug X and blood pressure in a retrospective cohort of adults with hypertension",
+      "study_type": "retrospective cohort",
+      "sections": {
+        "Abstract": "A retrospective cohort of 1,200 adults with hypertension examined drug X and systolic blood pressure.",
+        "Methods": "We conducted a retrospective cohort of 1,200 adults. Exposure was self-reported. Confounders were adjusted for using multivariable regression. Outcome was ascertained from medical records. 30% of participants had missing outcome data and were excluded from a complete-case analysis. The analysis was not pre-registered.",
+        "Results": "Drug X was associated with lower systolic blood pressure (mean difference -6.0 mmHg, 95% CI -9.0 to -3.0).",
+        "Discussion": "Limitations: residual confounding may remain. Funding: institutional grant."
+      }
+    },
+    {
+      "study_id": "s3",
+      "title": "A randomized trial of drug X for hypertension",
+      "abstract": "A randomized trial of drug X in 40 patients with hypertension reported a significant reduction in systolic blood pressure (p=0.04). No other methods were reported."
+    },
+    {
+      "study_id": "s4",
+      "title": "Drug X for hypertension: a systematic review and meta-analysis",
+      "study_type": "systematic review",
+      "sections": {
+        "Abstract": "We systematically reviewed randomized trials of drug X versus placebo in adults with hypertension and systolic blood pressure outcomes.",
+        "Methods": "The protocol was registered in PROSPERO. We searched PubMed, Embase and the Cochrane Library with a reproducible search strategy. Two reviewers independently screened studies and extracted data. Risk of bias was assessed with RoB 2. We pooled mean differences using a random-effects model and assessed heterogeneity with I2. Publication bias was assessed with a funnel plot and Egger test.",
+        "Results": "Eight trials were included. Pooled mean difference was -8.7 mmHg (95% CI -12.2 to -5.2), with moderate heterogeneity (I2=45%).",
+        "Discussion": "Limitations: few trials. Funding: none. Conflict of interest: none."
+      }
+    }
+  ]
+}

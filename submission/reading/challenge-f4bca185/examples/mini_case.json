@@ -1,0 +1,9 @@
+{
+  "case_id": "SYNTHETIC-mini-cleaning-001",
+  "task": "SYNTHETIC EXAMPLE - NOT A FORMAL CASE ANSWER. Clean and standardize the extraction table; preserve raw values and locators, and do not impute.",
+  "tables": ["mini_extraction.csv"],
+  "column_map": {"source": "source_id", "compound": "material"},
+  "synonyms": {"material": {"activated carbon": ["activated charcoal"]}},
+  "valid_ranges": {"removal efficiency": [0, 100]},
+  "output_contract": {"cleaned": "list", "schema": "object", "cleaning_log": "list", "issues": "list"}
+}

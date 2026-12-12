@@ -1,0 +1,83 @@
+{
+  "schema_version": "1.0",
+  "id": "org.bohrium.plugin.bib-hygiene",
+  "name": "Bib Hygiene",
+  "name_zh": "文献库清道夫",
+  "version": "1.0.0",
+  "description": "Audit and repair a personal BibTeX library against a manuscript: duplicate works, unsafe or colliding keys, missing required fields, invalid DOIs, unresolved citations, private fields and credential-like text. Produces a clean .bib, a patched manuscript copy, a key map and a reviewable report without network access or writes outside the declared workspace.",
+  "author": "Bohr Product 2026-12 plugin track submission",
+  "license": "MIT",
+  "entrypoint": {
+    "type": "python",
+    "command": ["python", "entrypoint.py"],
+    "protocol": "stdio-json-v1",
+    "request": "JSON object on stdin or via --request",
+    "response": "one JSON object on stdout",
+    "self_check": "python entrypoint.py --self-check"
+  },
+  "host": {
+    "product": "Bohrium Science Space",
+    "target_client": "2026.12 desktop, local task",
+    "surfaces": ["local-task", "cli"],
+    "protocol_note": "Portable local-task plugin protocol. The manifest is the install contract; SKILL.md is the agent-facing entrypoint. Client-internal DSH bundle packaging is described in plugin/README.md."
+  },
+  "install": {
+    "mode": "copy-directory",
+    "directory": "bib-hygiene",
+    "verify": "python entrypoint.py --self-check",
+    "files": ["manifest.json", "entrypoint.py", "bibhygiene.py", "README.md"]
+  },
+  "permissions": [
+    {
+      "name": "files.read",
+      "required": true,
+      "scope": ["${workspace}/**/*.bib", "${workspace}/**/*.tex"],
+      "reason": "read the declared BibTeX library and manuscript inside the workspace"
+    },
+    {
+      "name": "files.write",
+      "required": true,
+      "scope": ["${workspace}/output/**"],
+      "reason": "write the cleaned library and patched manuscript copy; never overwrites inputs"
+    }
+  ],
+  "network": {
+    "required": false,
+    "allowed_hosts": [],
+    "note": "No network code is imported or called. DOI values are normalised locally, never resolved online."
+  },
+  "dry_run": {
+    "supported": true,
+    "flag": "--dry-run",
+    "default": true,
+    "writes_workspace": false,
+    "note": "The plugin returns artifact content; the host may materialise it in its own output sandbox."
+  },
+  "inputs": {
+    "case_json": {
+      "workspace.root": "absolute path to the declared workspace",
+      "workspace.bib_file": "relative path to one .bib file (default library.bib)",
+      "workspace.manuscript_file": "relative path to one .tex file (default manuscript.tex)",
+      "workspace.output_dir": "relative output directory under the workspace (default output)",
+      "options.strip_fields": "optional list of BibTeX fields to remove (defaults: file, owner, timestamp, annote, mendeley-groups)",
+      "options.prune_uncited": "optional boolean, default false"
+    }
+  },
+  "outputs": {
+    "result": "result.json written by the host adapter",
+    "artifacts": ["library.clean.bib", "manuscript.patched.tex", "key_map.json", "hygiene_report.md", "hygiene_report.json"]
+  },
+  "limits": {
+    "max_file_bytes": 2000000,
+    "max_entries": 5000,
+    "timeout_seconds": 60,
+    "supported_read_extensions": [".bib", ".tex"],
+    "note": "One .bib and one .tex per run; no PDF, DOCX or compressed archives."
+  },
+  "privacy": {
+    "sensitive_files_denied": [".env", "credentials.json", "secrets.json", "id_rsa", "*.pem", "*.key"],
+    "strips_private_fields": true,
+    "redacts_credentials": true,
+    "rejects_paths_outside_workspace": true
+  }
+}

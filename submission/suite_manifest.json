@@ -1,0 +1,578 @@
+{
+  "suite": "Bohr Product 2026-12",
+  "generated": "2026-12-12",
+  "challenge_count": 57,
+  "all_selftests_pass": true,
+  "challenges": [
+    {
+      "id": "agent-6aefb2fd",
+      "title": "A Skill for Multistep Scientific Data Analysis",
+      "track": "analysis",
+      "package": "submission/analysis/agent-6aefb2fd",
+      "files": 16,
+      "bytes": 107092,
+      "selftest": "PASS",
+      "skill_sha256": "2b01475dc36907d77a81cd94ac15e33aad263235459598c20ac1d08b8c8cccf1"
+    },
+    {
+      "id": "challenge-9562cc8d",
+      "title": "Research Data Visualization",
+      "track": "analysis",
+      "package": "submission/analysis/challenge-9562cc8d",
+      "files": 15,
+      "bytes": 120027,
+      "selftest": "PASS",
+      "skill_sha256": "2cb1348cf49004e252b2fef98ff4aa454a173bff393c68ee240c51326f6d375f"
+    },
+    {
+      "id": "challenge-a0e888fa",
+      "title": "科研数据清洗与处理",
+      "track": "analysis",
+      "package": "submission/analysis/challenge-a0e888fa",
+      "files": 14,
+      "bytes": 134795,
+      "selftest": "PASS",
+      "skill_sha256": "635e29ad8adf692676a1ce89fb6711c53604b92eabe5b9c96ab3895b3aaaf57f"
+    },
+    {
+      "id": "challenge-c0e1e220",
+      "title": "统计分析与结果解读",
+      "track": "analysis",
+      "package": "submission/analysis/challenge-c0e1e220",
+      "files": 15,
+      "bytes": 124619,
+      "selftest": "PASS",
+      "skill_sha256": "30321d208e546ee7c0b133bfc08af77fbc71435ea5c0725f223e50ccda92f7ce"
+    },
+    {
+      "id": "challenge-2e2c5820",
+      "title": "A Skill for Assessing the Feasibility of Experimental Plans",
+      "track": "experiment",
+      "package": "submission/experiment/challenge-2e2c5820",
+      "files": 13,
+      "bytes": 116170,
+      "selftest": "PASS",
+      "skill_sha256": "7fb58d4e75058d3e5fcc2ba9d48e7769e09435d54f714eaedc33dd1721cc13cf"
+    },
+    {
+      "id": "challenge-8354c69a",
+      "title": "A Skill for Interpreting Experimental Results and Investigating Anomalies",
+      "track": "experiment",
+      "package": "submission/experiment/challenge-8354c69a",
+      "files": 14,
+      "bytes": 140426,
+      "selftest": "PASS",
+      "skill_sha256": "bfd71dd359c62dd0fe508794efb19e0762c7a1d577435fe3c0fe50a764e9ee16"
+    },
+    {
+      "id": "challenge-cf1995b5",
+      "title": "Generating and Refining Experimental Plans",
+      "track": "experiment",
+      "package": "submission/experiment/challenge-cf1995b5",
+      "files": 13,
+      "bytes": 131480,
+      "selftest": "PASS",
+      "skill_sha256": "bf2e0e0b293c6eeb7cd2e3db97ee7bbef651a18295964db6004fbef0e4fd166f"
+    },
+    {
+      "id": "challenge-ec02b694",
+      "title": "Constrained Optimization of Experimental Parameters",
+      "track": "experiment",
+      "package": "submission/experiment/challenge-ec02b694",
+      "files": 13,
+      "bytes": 117320,
+      "selftest": "PASS",
+      "skill_sha256": "81b10459c26777d45c0e1542874d056eba65ee6606b3729fa1012eb771c9a09d"
+    },
+    {
+      "id": "challenge-0000dcf9",
+      "title": "科研绘图·局部修改与连续版本保护",
+      "track": "graphics",
+      "package": "submission/graphics/challenge-0000dcf9",
+      "files": 13,
+      "bytes": 110169,
+      "selftest": "PASS",
+      "skill_sha256": "8ad0a2d261916006e028010468459bbc95074961abdef156ea050607b2333f4e"
+    },
+    {
+      "id": "challenge-1233bebf",
+      "title": "科研绘图·关系图的箭头校正与版面重排",
+      "track": "graphics",
+      "package": "submission/graphics/challenge-1233bebf",
+      "files": 13,
+      "bytes": 112445,
+      "selftest": "PASS",
+      "skill_sha256": "95dea66ff25d6dc3746c0fca8b3d0d0b9169f2239dc6dcdd18b5fc3b6fd7a7a7"
+    },
+    {
+      "id": "challenge-aa714625",
+      "title": "科研绘图·规范导出与文件检查",
+      "track": "graphics",
+      "package": "submission/graphics/challenge-aa714625",
+      "files": 14,
+      "bytes": 102649,
+      "selftest": "PASS",
+      "skill_sha256": "616ea7e4ef29e20a47e44fe3a114b8c1a05b8615de7c90be77f5e5871f17e7e0"
+    },
+    {
+      "id": "challenge-b4718418",
+      "title": "科研绘图·荧光显微组图与比例尺",
+      "track": "graphics",
+      "package": "submission/graphics/challenge-b4718418",
+      "files": 15,
+      "bytes": 106129,
+      "selftest": "PASS",
+      "skill_sha256": "d24c2c456a652f8da1781cfb167f9164cc4c7f7bc1acb2384aa7ad73ebed3219"
+    },
+    {
+      "id": "challenge-c429b75d",
+      "title": "科研绘图·曲线图片的数据恢复与可编辑重绘",
+      "track": "graphics",
+      "package": "submission/graphics/challenge-c429b75d",
+      "files": 16,
+      "bytes": 109396,
+      "selftest": "PASS",
+      "skill_sha256": "65e11096d66d456dfc79fdb016a139137ca414366ca05cac29b5a0e80bbc1e62"
+    },
+    {
+      "id": "challenge-c4f793cd",
+      "title": "科研绘图·生物实验样本计数与误差线",
+      "track": "graphics",
+      "package": "submission/graphics/challenge-c4f793cd",
+      "files": 15,
+      "bytes": 105771,
+      "selftest": "PASS",
+      "skill_sha256": "a04166284acc3d037dcf6a2e6ca228d9d61b9fe3918be24c27cd868ea330fe3d"
+    },
+    {
+      "id": "challenge-c6011c12",
+      "title": "科研绘图·系列图的素材与风格统一",
+      "track": "graphics",
+      "package": "submission/graphics/challenge-c6011c12",
+      "files": 14,
+      "bytes": 116956,
+      "selftest": "PASS",
+      "skill_sha256": "d044fc07187e71821b4fa74f3c726c471d994d5b1740b4e9b77d1995c6160be6"
+    },
+    {
+      "id": "challenge-c855eb23",
+      "title": "科研绘图·电池充放电与循环性能作图",
+      "track": "graphics",
+      "package": "submission/graphics/challenge-c855eb23",
+      "files": 15,
+      "bytes": 124119,
+      "selftest": "PASS",
+      "skill_sha256": "9269b850b1f5fece09ed558e924c735050b89b0dd3d74a7cd9535614c475af4c"
+    },
+    {
+      "id": "challenge-f2630d48",
+      "title": "科研绘图·文字修正与中英双语排版",
+      "track": "graphics",
+      "package": "submission/graphics/challenge-f2630d48",
+      "files": 13,
+      "bytes": 104231,
+      "selftest": "PASS",
+      "skill_sha256": "2f62d766b48cba6c3fd95be663b2aaf628df223134111a4f93a5c280df017b30"
+    },
+    {
+      "id": "xrd-60bd1981",
+      "title": "科研绘图·XRD 图稿自查与修复",
+      "track": "graphics",
+      "package": "submission/graphics/xrd-60bd1981",
+      "files": 15,
+      "bytes": 142904,
+      "selftest": "PASS",
+      "skill_sha256": "7025430b363f141291352ea8d93407046707e4e3ff2cfb9eff187d73f91dfebd"
+    },
+    {
+      "id": "challenge-2bfd9194",
+      "title": "A Skill for Research File Ingestion, Versioning, and Archiving",
+      "track": "library",
+      "package": "submission/library/challenge-2bfd9194",
+      "files": 21,
+      "bytes": 124333,
+      "selftest": "PASS",
+      "skill_sha256": "231691f1f28c71d4be1f4012df4b2faf980a224dddd9eb303e1089ff4cd07e4a"
+    },
+    {
+      "id": "challenge-666fefb0",
+      "title": "A Skill for Classifying, Naming, and Deduplicating Research Materials",
+      "track": "library",
+      "package": "submission/library/challenge-666fefb0",
+      "files": 17,
+      "bytes": 123929,
+      "selftest": "PASS",
+      "skill_sha256": "c1ffe8c111027c35bfe1b6785ec06e0a92d2922c7b4c67b55e86d8d5a6d6d273"
+    },
+    {
+      "id": "challenge-80dd5ddc",
+      "title": "A Skill for Source-Linked Question Answering over Research Libraries",
+      "track": "library",
+      "package": "submission/library/challenge-80dd5ddc",
+      "files": 18,
+      "bytes": 106283,
+      "selftest": "PASS",
+      "skill_sha256": "524f7650cd015fb36ed3849205077ef6182c9bf4474b32c4c95ec42eaebcc5cf"
+    },
+    {
+      "id": "challenge-c050aaed",
+      "title": "Organizing and Retrieving Literature Annotations",
+      "track": "library",
+      "package": "submission/library/challenge-c050aaed",
+      "files": 17,
+      "bytes": 113721,
+      "selftest": "PASS",
+      "skill_sha256": "d4090b19b1cf82aa15e19ca2f2660b9b7f4cd96de81489654761c03d2bcfc43c"
+    },
+    {
+      "id": "challenge-8dcf809c",
+      "title": "科研协作插件：改进课题组的科研协作流程",
+      "track": "plugins",
+      "package": "submission/plugins/challenge-8dcf809c",
+      "files": 21,
+      "bytes": 226041,
+      "selftest": "PASS",
+      "skill_sha256": "742dadcc6f51efb6b9ea7601b73828351020fe4bfe464160d9cb3f6444c57129"
+    },
+    {
+      "id": "challenge-cc48cba0",
+      "title": "个人科研插件：改进你自己的科研工作流程",
+      "track": "plugins",
+      "package": "submission/plugins/challenge-cc48cba0",
+      "files": 19,
+      "bytes": 213410,
+      "selftest": "PASS",
+      "skill_sha256": "3041537fde71791aebd2f9b59fbaae36871f7c39d493c253df622bd182e46c53"
+    },
+    {
+      "id": "challenge-7c37626c",
+      "title": "A Skill for Parsing, Explaining, and Checking Equations in Papers",
+      "track": "reading",
+      "package": "submission/reading/challenge-7c37626c",
+      "files": 14,
+      "bytes": 117895,
+      "selftest": "PASS",
+      "skill_sha256": "e4d48d852aca1ea443f8072598998eae780a1c3cad1c745087fb75d3fc99db49"
+    },
+    {
+      "id": "challenge-95061011",
+      "title": "Comparing and Synthesizing Multiple Research Papers",
+      "track": "reading",
+      "package": "submission/reading/challenge-95061011",
+      "files": 13,
+      "bytes": 121464,
+      "selftest": "PASS",
+      "skill_sha256": "137600df971eb223cb577c1aee651bde4abbbd3a3202a41fc027db57a8c14345"
+    },
+    {
+      "id": "challenge-da62e8d4",
+      "title": "Running and Validating Numerical Methods from Research Papers",
+      "track": "reading",
+      "package": "submission/reading/challenge-da62e8d4",
+      "files": 16,
+      "bytes": 109115,
+      "selftest": "PASS",
+      "skill_sha256": "cb58cdd2e52fe1ba863e58b49c8b6bf121c9829b0bf936f597987df0118c8c36"
+    },
+    {
+      "id": "challenge-f35e4ca5",
+      "title": "Research Reading 02: Interpreting Scientific Figures",
+      "track": "reading",
+      "package": "submission/reading/challenge-f35e4ca5",
+      "files": 14,
+      "bytes": 143745,
+      "selftest": "PASS",
+      "skill_sha256": "b3d4d9c29a30dff89d5bdaedca69a67493f8bce9af075fadf54810287758cb7b"
+    },
+    {
+      "id": "challenge-f4bca185",
+      "title": "Cleaning and Standardizing Data Extracted from Papers",
+      "track": "reading",
+      "package": "submission/reading/challenge-f4bca185",
+      "files": 14,
+      "bytes": 114123,
+      "selftest": "PASS",
+      "skill_sha256": "43c50dd3b2ed2885ec3dc60cd302530e814be06dd0ff0faa0a285fc5f25e3351"
+    },
+    {
+      "id": "product-arena-01-5a9928c1",
+      "title": "Reading 03 · Research Paper Translation",
+      "track": "reading",
+      "package": "submission/reading/product-arena-01-5a9928c1",
+      "files": 14,
+      "bytes": 121638,
+      "selftest": "PASS",
+      "skill_sha256": "41dfbbeb520a6c707e872b8e09a797460d5d23f83be9885d0de3ab385782e578"
+    },
+    {
+      "id": "product-arena-08-3027d350",
+      "title": "Reading 01 · Research PDF Parsing",
+      "track": "reading",
+      "package": "submission/reading/product-arena-08-3027d350",
+      "files": 13,
+      "bytes": 149372,
+      "selftest": "PASS",
+      "skill_sha256": "4f687dfda7b66d6f8f4f5c37a33af1e231f1b53695ae7f7b0d8835c3af29f405"
+    },
+    {
+      "id": "product-arena-09-0e8befd4",
+      "title": "Reading 14 · Nanopublications",
+      "track": "reading",
+      "package": "submission/reading/product-arena-09-0e8befd4",
+      "files": 15,
+      "bytes": 105684,
+      "selftest": "PASS",
+      "skill_sha256": "e9a36c75cfcff9d064410a1338f9b6fa528ec2938228fbbb27ce12c9e428c924"
+    },
+    {
+      "id": "product-arena-10-760d1a0b",
+      "title": "Reading 15 · Knowledge Graphs from Research Literature",
+      "track": "reading",
+      "package": "submission/reading/product-arena-10-760d1a0b",
+      "files": 15,
+      "bytes": 117240,
+      "selftest": "PASS",
+      "skill_sha256": "dae2273291ae2797cea2c808d0e8d86454ce61045ac213cc55699fa8a67796f0"
+    },
+    {
+      "id": "agent-f8fb8bda",
+      "title": "A Skill for Deep Research and Literature Evidence Synthesis",
+      "track": "research",
+      "package": "submission/research/agent-f8fb8bda",
+      "files": 19,
+      "bytes": 109075,
+      "selftest": "PASS",
+      "skill_sha256": "c66b2d1eb5743058adf779822634d473516abdc9b89a071bc888a637101eadd5"
+    },
+    {
+      "id": "challenge-041f89c5",
+      "title": "A Skill for Research Topic and Novelty Assessment",
+      "track": "research",
+      "package": "submission/research/challenge-041f89c5",
+      "files": 13,
+      "bytes": 101020,
+      "selftest": "PASS",
+      "skill_sha256": "33ece144599cb6ad3c2357284bf303904e147797f04e9e5afeb81ccbcf8232c1"
+    },
+    {
+      "id": "challenge-073af7d3",
+      "title": "A Skill for Research Frontier and Trend Analysis",
+      "track": "research",
+      "package": "submission/research/challenge-073af7d3",
+      "files": 13,
+      "bytes": 96157,
+      "selftest": "PASS",
+      "skill_sha256": "5d32f757f58eaeadd520762b2555a1a455f7c63b9451a0c6456935fd8ff41aa3"
+    },
+    {
+      "id": "challenge-51977f9b",
+      "title": "A Skill for Systematic Literature Reviews",
+      "track": "research",
+      "package": "submission/research/challenge-51977f9b",
+      "files": 13,
+      "bytes": 112739,
+      "selftest": "PASS",
+      "skill_sha256": "844cbd93030c23f8b643e1223d9f105dbefde5cf3b6cdf6f1741a2a89ace4d11"
+    },
+    {
+      "id": "challenge-16d4414d",
+      "title": "A Skill for Reviewing Arguments and Cross-Section Consistency in Papers",
+      "track": "review",
+      "package": "submission/review/challenge-16d4414d",
+      "files": 14,
+      "bytes": 96862,
+      "selftest": "PASS",
+      "skill_sha256": "a1c3019d4f0fdf88eea1206c6bff8d77b04cd5ed37c42f965fdc97b8dcf7c754"
+    },
+    {
+      "id": "challenge-9e7302fd",
+      "title": "Reviewing Research Methods and Statistics",
+      "track": "review",
+      "package": "submission/review/challenge-9e7302fd",
+      "files": 14,
+      "bytes": 97492,
+      "selftest": "PASS",
+      "skill_sha256": "a791cd9a714a8617639992504ff227869d78d4d2211ddf28bc85804b4000a5a8"
+    },
+    {
+      "id": "challenge-cbe96f01",
+      "title": "Checking Citations and Factual Claims in Research Papers",
+      "track": "review",
+      "package": "submission/review/challenge-cbe96f01",
+      "files": 19,
+      "bytes": 102963,
+      "selftest": "PASS",
+      "skill_sha256": "8931282299750db621a5bee1dfbdf7c45db78ff1c8586b60e8f3526334aaafea"
+    },
+    {
+      "id": "challenge-0467f5db",
+      "title": "检索覆盖率与遗漏分析",
+      "track": "search",
+      "package": "submission/search/challenge-0467f5db",
+      "files": 13,
+      "bytes": 154591,
+      "selftest": "PASS",
+      "skill_sha256": "3ca56c3b077126b7db3d54aa5d5c725b6a364907ccb838a16c51a51ab4381d03"
+    },
+    {
+      "id": "challenge-1e85736f",
+      "title": "最新文献发现与追踪",
+      "track": "search",
+      "package": "submission/search/challenge-1e85736f",
+      "files": 13,
+      "bytes": 149507,
+      "selftest": "PASS",
+      "skill_sha256": "0d06a0a1ce10eaf9e9318b4f86e85dcd868347da2cceb88d9c55890fc83c4585"
+    },
+    {
+      "id": "challenge-2dd1f64c",
+      "title": "文献筛选与智能排序",
+      "track": "search",
+      "package": "submission/search/challenge-2dd1f64c",
+      "files": 18,
+      "bytes": 160154,
+      "selftest": "PASS",
+      "skill_sha256": "d5f93ef4735faaf0f0845f9c83995064728dee23f9ac6649a68381e1c65ca996"
+    },
+    {
+      "id": "challenge-5c918ff0",
+      "title": "多数据库联合检索",
+      "track": "search",
+      "package": "submission/search/challenge-5c918ff0",
+      "files": 13,
+      "bytes": 133716,
+      "selftest": "PASS",
+      "skill_sha256": "af73f3b5a708866d24f845c31e0031a146936d3557eb9ae638d58dd2e8c6964c"
+    },
+    {
+      "id": "challenge-ad3e9357",
+      "title": "专利与技术文献检索",
+      "track": "search",
+      "package": "submission/search/challenge-ad3e9357",
+      "files": 13,
+      "bytes": 153440,
+      "selftest": "PASS",
+      "skill_sha256": "a3b8ff3ad0d963988b8f19ed108a7535bcd3336cfd4155f3932ffaa1d5eaf3c1"
+    },
+    {
+      "id": "challenge-bace1c46",
+      "title": "文献研究质量评价",
+      "track": "search",
+      "package": "submission/search/challenge-bace1c46",
+      "files": 14,
+      "bytes": 160958,
+      "selftest": "PASS",
+      "skill_sha256": "3877fcf86df5ab1749fe20e98b407321c39eb9f78bacf4b4f0a601138ba6a8bf"
+    },
+    {
+      "id": "ppt-6ad93034",
+      "title": "Academic Presentation Generation and Editing",
+      "track": "slides",
+      "package": "submission/slides/ppt-6ad93034",
+      "files": 15,
+      "bytes": 142115,
+      "selftest": "PASS",
+      "skill_sha256": "445300e5cf1acadf15f61110a63524bd4c228c7aa57fbcf87d58732fbd401390"
+    },
+    {
+      "id": "ppt-710fbc72",
+      "title": "Academic Presentation Template and Layout Adaptation",
+      "track": "slides",
+      "package": "submission/slides/ppt-710fbc72",
+      "files": 15,
+      "bytes": 139603,
+      "selftest": "PASS",
+      "skill_sha256": "8f9849ddc8c0fd6bc72e68c94f75eb1e5f0c66345fb24a42b4bd4af7bc33fde2"
+    },
+    {
+      "id": "ppt-c7b80f0d",
+      "title": "From Research Paper to Academic Presentation",
+      "track": "slides",
+      "package": "submission/slides/ppt-c7b80f0d",
+      "files": 15,
+      "bytes": 123346,
+      "selftest": "PASS",
+      "skill_sha256": "29acb4a705d7aca801bb209a1075d17e8b3c3b368a1146120e325ca402b13c57"
+    },
+    {
+      "id": "ai-53cb5f80",
+      "title": "科研写作｜语境判别：AI 特征是否构成编辑问题",
+      "track": "writing",
+      "package": "submission/writing/ai-53cb5f80",
+      "files": 15,
+      "bytes": 116581,
+      "selftest": "PASS",
+      "skill_sha256": "d6567f8350a9ed3ad7e1981f592b1112619ccebc98d759659e2c57c969fb1067"
+    },
+    {
+      "id": "ai-e194e609",
+      "title": "科研写作｜保真改写：AI 特征如何改得更好",
+      "track": "writing",
+      "package": "submission/writing/ai-e194e609",
+      "files": 15,
+      "bytes": 118358,
+      "selftest": "PASS",
+      "skill_sha256": "baecce13397cb5310c1090c33f27a939d1ddf0cef960f6c9ae60d5c89563bb17"
+    },
+    {
+      "id": "challenge-308a6fdc",
+      "title": "A Skill for Writing Scientific Papers from Research Materials",
+      "track": "writing",
+      "package": "submission/writing/challenge-308a6fdc",
+      "files": 14,
+      "bytes": 114402,
+      "selftest": "PASS",
+      "skill_sha256": "52156e74e34479475b8375de6dba830f2040d701908488797cb2711cb7e464a7"
+    },
+    {
+      "id": "challenge-44dab433",
+      "title": "科研写作·去除稿件中的冗余防御性表达",
+      "track": "writing",
+      "package": "submission/writing/challenge-44dab433",
+      "files": 15,
+      "bytes": 106357,
+      "selftest": "PASS",
+      "skill_sha256": "27b93cbe88e3e999b8b7f2d6f1a0e4c4a0d01a31720d4a05384fe148a748b06f"
+    },
+    {
+      "id": "challenge-4ca18f1d",
+      "title": "科研写作｜专业领域中英术语库建设",
+      "track": "writing",
+      "package": "submission/writing/challenge-4ca18f1d",
+      "files": 15,
+      "bytes": 104427,
+      "selftest": "PASS",
+      "skill_sha256": "3af38c36f1676c766613fb8ead2023b8ff24ea1ed179a88bcea5c6e91ab4e493"
+    },
+    {
+      "id": "challenge-7817b701",
+      "title": "科研写作｜边界识别与任务切换",
+      "track": "writing",
+      "package": "submission/writing/challenge-7817b701",
+      "files": 15,
+      "bytes": 123785,
+      "selftest": "PASS",
+      "skill_sha256": "805d8e90b2464106e37877fdb07be4469b992d240be1c09caa6a04917b461e1a"
+    },
+    {
+      "id": "challenge-b54a152b",
+      "title": "科研写作｜讨论起草中的冗余防御性表达预防",
+      "track": "writing",
+      "package": "submission/writing/challenge-b54a152b",
+      "files": 15,
+      "bytes": 112582,
+      "selftest": "PASS",
+      "skill_sha256": "ffcf99ef9c2704035190f6ec8e983ed30e0637c2b752449ff093f225bd2433fe"
+    },
+    {
+      "id": "product-arena-07-865de7e4",
+      "title": "Writing 13 · LaTeX Authoring and Compilation",
+      "track": "writing",
+      "package": "submission/writing/product-arena-07-865de7e4",
+      "files": 15,
+      "bytes": 108761,
+      "selftest": "PASS",
+      "skill_sha256": "0b3e95c1bd0c8aa15f16bb6e63cf3bbc4e4e7145bd30faaee7d467538a793518"
+    }
+  ]
+}
