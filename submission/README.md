@@ -101,19 +101,19 @@ are **not** official case answers and do not predict platform scores. No package
 claims an official score, a base-agent comparison, or a human review that was not
 performed.
 
-## GitHub link (required for the 5 bonus points)
+## GitHub link (5 bonus points)
 
-Every package contains `GITHUB_URL.txt` with `TBD`. There was no GitHub
-credential in the build environment, so the repository was not published. Before
-submitting:
+The suite is published at
+<https://github.com/jiang123asad/bohr-product-2026-12>. Every package's
+`GITHUB_URL.txt` points to its own public directory, for example
+`https://github.com/jiang123asad/bohr-product-2026-12/tree/main/submission/search/challenge-2dd1f64c`.
+All 57 links were checked with an anonymous HTTP request (200) after publication.
 
-1. Push this repository to a public GitHub repository.
-2. Replace each `GITHUB_URL.txt` first line with the public URL of that package's
-   directory, for example
-   `https://github.com/<owner>/<repo>/tree/main/submission/search/challenge-2dd1f64c`.
-3. Open the URL in a logged-out browser and confirm it is visible.
-4. Submit the package directory (with the updated `GITHUB_URL.txt`) to the
-   corresponding challenge.
+If the repository is moved or renamed, update the links with:
+
+```bash
+python set_github_urls.py --base https://github.com/<owner>/<repo>/tree/main
+```
 
 An invalid or missing link scores 0 for that item; the rest of the package is
 unaffected.

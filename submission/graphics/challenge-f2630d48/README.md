@@ -42,6 +42,6 @@ Python 3.10+；fontTools（字体 cmap）；Pillow（栅格降级）。字体发
 
 ## 说明
 
-- `GITHUB_URL.txt` 当前为 `TBD`，仓库地址待发布后填写。
+- 公开作品链接：https://github.com/jiang123asad/bohr-product-2026-12/tree/main/submission/graphics/challenge-f2630d48
 - 合成示例只用于自测，不是官方 case 的答案；不要据此声称官方分数。
 - 本包不包含 PNG/PDF/TIFF 等二进制样例；预览在运行/自测时从 SVG 生成。

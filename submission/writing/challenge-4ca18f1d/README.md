@@ -30,7 +30,7 @@ The scripts also accept local paths for development.
 
 - `SKILL.md` - entry point and frontmatter
 - `SUBMISSION.md` - task, design and honest effect statement
-- `GITHUB_URL.txt` - public repository link; first line is `TBD` until published
+- Public repository link: https://github.com/jiang123asad/bohr-product-2026-12/tree/main/submission/writing/challenge-4ca18f1d
 - `scripts/run.py` - main deterministic entry point
 - `scripts/core.py` - shared document, text and result helpers; CSV/JSON writers
 - `scripts/validate.py` - independent structural checks

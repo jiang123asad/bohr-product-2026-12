@@ -1,8 +1,12 @@
 # Publishing and submitting
 
-The build environment had no GitHub credential, so every `GITHUB_URL.txt` still
-contains `TBD`. The 5-point GitHub item requires a public link that a logged-out
-browser can open. Follow these steps once, before submitting.
+Published: <https://github.com/jiang123asad/bohr-product-2026-12> (public).
+Every package's `GITHUB_URL.txt` points to its own directory, and all 57 links
+were checked with an anonymous HTTP request (200) after publication.
+
+The steps below record how the repository was published and how to update the
+links if it is moved or renamed. The 5-point GitHub item requires a public link
+that a logged-out browser can open.
 
 ## 1. Create and push the repository
 
@@ -68,5 +72,6 @@ official score.
 | GitHub URL 404 | Check the branch (`main` vs `master`) and the path case; GitHub paths are case-sensitive |
 | Private repository | Change visibility to public; a logged-out check must pass |
 | `GITHUB_URL.txt` still `TBD` | Run `set_github_urls.py` after the push, then commit and push again |
+| Repository moved | Run `set_github_urls.py --base <new-url>/tree/main`, commit and push |
 | Package over a limit | Check `check_suite.py`; the current packages are within 50 files / 500 KB / 2 MB |
 | Binary file in package | Remove it; runtime artifacts belong in `/app/output`, not the submission |

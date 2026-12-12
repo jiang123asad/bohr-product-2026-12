@@ -242,5 +242,4 @@ scripts/selftest.py         合成端到端测试
 - 插件不验证“票确实是某个成员投的”；身份由宿主/账号层保证。
 - 无官方分数、无真实合作者研究、无“已用于某篇论文”的声称。
 
-`GITHUB_URL.txt` 当前为 `TBD`：本地没有可用的 GitHub 发布凭据。提交前必须替换为
-公开仓库/目录链接，并用未登录浏览器确认可打开；否则该项按规则得 0 分。
+公开作品链接已写入 `GITHUB_URL.txt`：https://github.com/jiang123asad/bohr-product-2026-12/tree/main/submission/plugins/challenge-8dcf809c

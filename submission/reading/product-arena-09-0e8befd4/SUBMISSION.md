@@ -98,5 +98,4 @@ python /skills/weekly-skill/scripts/validate.py --input /input --result /app/out
 
 不含账号、令牌、API Key；不依赖作者个人文件或手工步骤。
 
-`GITHUB_URL.txt` 当前为 `TBD`：本地没有可用的 GitHub 发布凭据。提交前必须替换为公开
-仓库/目录链接，并用未登录浏览器确认可打开；否则该项按规则得 0 分。
+公开作品链接已写入 `GITHUB_URL.txt`：https://github.com/jiang123asad/bohr-product-2026-12/tree/main/submission/reading/product-arena-09-0e8befd4

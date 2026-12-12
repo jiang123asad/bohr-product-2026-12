@@ -38,11 +38,8 @@ Read the package's `SKILL.md` for its exact workflow, rubric and limits.
 
 ## GitHub link
 
-`GITHUB_URL.txt` in every package currently contains `TBD` because no GitHub
-credential was available in the build environment. After publishing, run:
-
-```bash
-python set_github_urls.py --base https://github.com/<owner>/<repo>/tree/main
-```
-
-and commit the updated files. See [`PUBLISHING.md`](PUBLISHING.md).
+The suite is public at
+<https://github.com/jiang123asad/bohr-product-2026-12>. Each package's
+`GITHUB_URL.txt` points to its own directory; all 57 links were checked
+anonymously after publication. See [`PUBLISHING.md`](PUBLISHING.md) for the
+record and for how to update links if the repository moves.
