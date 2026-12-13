@@ -12,12 +12,12 @@ retrieval results.** Every other failure follows from that.
 | Empty reference list | `status=empty`; no coverage claim | `status` |
 | Reference set is a dict with `references` | Extracted; metadata (`source`, `frozen_at`) copied | `reference_set` |
 | Reference set (including nested `reference_set.references`) is a list of title strings | Treated as title-only references; likely `identifier_gap` if missed | `references` |
-| Duplicate DOI | Merged; raw count preserved; group listed | `reference_set.duplicate_groups` |
+| Duplicate DOI | Merged; complementary metadata/authors, raw count, merge provenance and variants preserved | `reference_set.duplicate_groups`, `references[*].metadata_merged_from/metadata_variants` |
 | Duplicate title with punctuation difference | Merged when title similarity ≥0.97 + author + year, unless non-empty DOIs differ (including via a title-only bridge) | same |
 | Retracted reference | `ineligible`; excluded from eligible/matchable; reason recorded | `reference_set.ineligible` |
 | Duplicate group contains a retracted member | Member flag retained even when an eligible member is the representative | `duplicate_groups[*].retracted/member_flags` |
 | `included: false` | Same as retracted | `ineligible_reason` |
-| No title and no identifier | `unmatchable`; stays in `eligible`, excluded from `matchable` | `unmatchable`, `missing` |
+| No title and no identifier | `unmatchable`; stays in `eligible`, excluded from `matchable`, and explicitly retained in baseline/final omissions | `unmatchable`, `missed`, `baseline_missed`, `miss_analysis`, `missing` |
 | Reference year missing | No time-window attribution; other categories still apply | `miss_analysis` |
 | Reference `source_db` missing | No source-gap attribution; category may be query/field/unknown | `miss_analysis` |
 
@@ -75,6 +75,9 @@ retrieval results.** Every other failure follows from that.
 | `output_contract` absent | `null`; `contract_compliance.present=false` |
 | Contract key `coverage` | Filled from `coverage` |
 | Contract key `notes` | Filled from `summary` |
+| Contract key `records` / `match` | Explicit raw-record projection / canonical per-reference match rows; content and declared type independently checked |
+| Contract declares `array`/`object`/scalar type | Safe adaptation recorded in `contract_compliance.types`; incompatible values produce `type_errors` |
+| Output injects a record or substitutes an unrelated match | Rejected by rebuilding `records_index` and match decisions from raw `case.json` |
 | Unknown contract key | `null` + `unmapped` |
 | Output dir missing | Created |
 | Output dir not writable | Exception surfaces; no success claim |
@@ -88,7 +91,10 @@ retrieval results.** Every other failure follows from that.
 | `coverage numerator ... but N references are hit` | a hit row was added/removed after coverage | fix `references` and `coverage` together |
 | `coverage_matchable ... numerator/denominator gives ...` | coverage ratio was edited or uses the wrong denominator | recompute every ratio from the frozen denominator |
 | `hit has empty or invalid matched_record_ids` | status/method alone is being used as unsupported hit evidence | retain at least one real retrieved record id |
-| `matched record ... not in retrieval index` | invented record id | match only supplied records |
+| `matched record ... not in raw retrieval records` | invented record id | match only supplied records |
+| `records_index raw-input mismatch` | output record index was edited or is stale | rerun; never inject a record to support a hit |
+| `... does not match raw-input matching` | match status/method/IDs were edited or point to an unrelated record | restore the raw-input match result |
+| `missed mismatch` / `miss_analysis coverage mismatch` | an eligible unmatchable or other non-hit was dropped | restore every eligible baseline/final omission |
 | `baseline misses without analysis` | attribution skipped | rerun the baseline pass |
 | `miss is not tied to a query/field/source/window` | category without locator | add evidence or use `not_retrieved_unknown` with “no query log” |
 | `supplemental new hits do not match resolved references` | per-query bookkeeping drift | recompute `evaluate_supplemental` |

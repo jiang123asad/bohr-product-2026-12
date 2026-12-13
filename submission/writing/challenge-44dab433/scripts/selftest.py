@@ -38,7 +38,7 @@ def main():
     tmp = Path(tempfile.mkdtemp(prefix="defensive-edit-selftest-"))
     mini = json.loads(CASE.read_text(encoding="utf-8"))
 
-    def run_case(name, case, task_text=None, validate=True):
+    def run_case(name, case, task_text=None, validate=True, edits=None):
         case_dir = tmp / name / "input"
         case_dir.mkdir(parents=True, exist_ok=True)
         case_path = case_dir / "case.json"
@@ -49,10 +49,17 @@ def main():
             task_path = case_dir / "task.md"
             task_path.write_text(task_text, encoding="utf-8", newline="")
         out = tmp / name / "out"
-        code, stdout, stderr = call([
+        command = [
             sys.executable, "-B", str(RUN), "--input", str(case_path),
             "--task", str(task_path), "--out", str(out), "--work", str(tmp / name / "work"),
-        ])
+        ]
+        edits_path = None
+        if edits is not None:
+            edits_path = tmp / name / "agent-edit.md"
+            with edits_path.open("w", encoding="utf-8", newline="") as handle:
+                handle.write(edits)
+            command.extend(["--edits", str(edits_path)])
+        code, stdout, stderr = call(command)
         if code != 0:
             failures.append(f"{name}: run.py failed: {stderr[-800:] or stdout[-800:]}")
             return {"code": code, "out": out, "case_path": case_path, "task_path": task_path}
@@ -64,7 +71,7 @@ def main():
         else:
             text = None
         payload = {"code": code, "out": out, "case_path": case_path, "task_path": task_path,
-                   "result": result, "text": text}
+                   "edits_path": edits_path, "result": result, "text": text}
         if validate:
             vcode, vstdout, vstderr = call([
                 sys.executable, "-B", str(VALIDATE), "--input", str(case_path),
@@ -213,6 +220,24 @@ def main():
         if any("not found verbatim" in item for item in task_lock["result"].get("uncertainties", [])):
             failures.append("task.md inline-code lock was parsed with backticks as source text")
 
+    narrative_lock_text = "The study used a single center."
+    narrative_lock = run_case("task_lock_narrative", {
+        "case_id": "synthetic-task-lock-narrative-001",
+        "manuscript": narrative_lock_text, "materials": [],
+    }, task_text=f"# Locked text\n- Keep `{narrative_lock_text}` unchanged.\n")
+    if "result" in narrative_lock:
+        if narrative_lock["text"] != narrative_lock_text or narrative_lock["result"].get("status") != "ok":
+            failures.append("task.md narrative around an inline-code lock changed the text or status")
+        if any("not found verbatim" in item for item in narrative_lock["result"].get("uncertainties", [])):
+            failures.append("task.md instructional bullet was misread as an additional literal lock")
+
+    agent_task_lock = run_case("agent_task_lock", {
+        "case_id": "synthetic-agent-task-lock-001", "manuscript": task_locked_text, "materials": [],
+    }, task_text=f"# Locked text\n- `{task_locked_text}`\n", edits="")
+    if "result" in agent_task_lock:
+        if agent_task_lock["text"] != task_locked_text or not agent_task_lock["result"].get("edits_rejected"):
+            failures.append("--edits bypassed a task.md verbatim lock")
+
     section_source = ("# Discussion\n\nFurther research is needed to validate section scope."
                       "\n\n# Other\n\nKeep this section byte-for-byte.")
     section = run_case("task_section", {
@@ -241,6 +266,60 @@ def main():
     if direct_cites["citations"]["lost"] != ["[1]"]:
         failures.append(f"citation multiset delta is wrong: {direct_cites['citations']}")
 
+    # P0: --edits must describe the final response, not merely carry baseline
+    # counts.  No-op/truncating/necessary-limitation-deleting candidates are
+    # rejected, leaving a complete deterministic revision and truthful rows.
+    agent_source = "Treatment improved outcomes. Further research is needed to validate the mechanism."
+    agent_noop = run_case("agent_noop", {
+        "case_id": "synthetic-agent-noop-001", "manuscript": agent_source, "materials": [],
+    }, edits=agent_source)
+    if "result" in agent_noop:
+        result = agent_noop["result"]
+        if ("Further research is needed" in (agent_noop["text"] or "")
+                or "Treatment improved outcomes." not in (agent_noop["text"] or "")):
+            failures.append("a no-op --edits candidate replaced the complete deterministic revision")
+        if result.get("status") != "partial" or not result.get("edits_rejected"):
+            failures.append("a no-op --edits candidate was not visibly rejected")
+        if result.get("counts", {}).get("remove") != 1:
+            failures.append("counts do not describe the retained deterministic final response")
+
+    agent_truncated = run_case("agent_truncated", {
+        "case_id": "synthetic-agent-truncated-001", "manuscript": agent_source, "materials": [],
+    }, edits="")
+    if "result" in agent_truncated:
+        if (not agent_truncated["text"] or "Treatment improved outcomes." not in agent_truncated["text"]
+                or not agent_truncated["result"].get("edits_rejected")):
+            failures.append("an empty --edits candidate erased non-target findings")
+
+    necessary_agent_source = agent_source + " The study used a single center."
+    agent_necessary = run_case("agent_necessary", {
+        "case_id": "synthetic-agent-necessary-001", "manuscript": necessary_agent_source, "materials": [],
+    }, edits="Treatment improved outcomes.")
+    if "result" in agent_necessary:
+        if ("The study used a single center." not in (agent_necessary["text"] or "")
+                or not agent_necessary["result"].get("edits_rejected")
+                or not agent_necessary["result"].get("fidelity", {}).get("ok")):
+            failures.append("--edits deleted a necessary design boundary instead of using the safe revision")
+
+    agent_rewrite_source = ("Further research is needed to validate the mechanism. "
+                            "The treatment may potentially reduce membrane life.")
+    agent_rewrite_text = "The treatment might reduce membrane life."
+    agent_valid = run_case("agent_valid", {
+        "case_id": "synthetic-agent-valid-001", "manuscript": agent_rewrite_source, "materials": [
+            {"id": "M01", "text": "The treatment might reduce membrane life."}],
+    }, edits=agent_rewrite_text)
+    if "result" in agent_valid:
+        result = agent_valid["result"]
+        if agent_valid["text"] != agent_rewrite_text or not result.get("edits_source"):
+            failures.append("a safe in-target agent revision was not accepted")
+        if result.get("counts", {}).get("remove") != 1 or result.get("counts", {}).get("rewrite") != 1:
+            failures.append("accepted --edits counts do not match final actions")
+        rewrite_rows = [row for row in result.get("rationale", []) if row.get("proposed_action") == "rewrite"]
+        if (len(rewrite_rows) != 1 or rewrite_rows[0].get("action") != "rewrite"
+                or rewrite_rows[0].get("replacement") != agent_rewrite_text
+                or rewrite_rows[0].get("replacement_scope") != "sentence"):
+            failures.append("accepted --edits rewrite lacks the complete final-response sentence")
+
     # The validator must reject a tampered original rather than trusting result.json.
     if "result" in first:
         tampered = dict(first["result"])
@@ -253,6 +332,42 @@ def main():
         ])
         if code == 0 or "does not match the manuscript re-read" not in stdout:
             failures.append("validator trusted result.original_manuscript instead of the case source")
+
+        # A truncated main_result used to pass even when text/revised.md were
+        # complete.  All public full-response views must carry identical text.
+        alias_tampered = json.loads(json.dumps(first["result"]))
+        alias_tampered["main_result"] = "truncated"
+        alias_path = first["out"] / "tampered_main_result.json"
+        alias_path.write_text(json.dumps(alias_tampered, ensure_ascii=False), encoding="utf-8")
+        code, stdout, stderr = call([
+            sys.executable, "-B", str(VALIDATE), "--input", str(first["case_path"]),
+            "--task", str(first["task_path"]), "--result", str(alias_path),
+        ])
+        if code == 0 or "main_result" not in stdout:
+            failures.append("validator accepted a truncated final main_result")
+
+    # Forge a superficially consistent no-op result: aliases, file bytes, diff,
+    # counts and self-reported fidelity all look plausible.  Independent source
+    # offsets must still catch the unapplied removal (no validator green wash).
+    if "result" in agent_noop:
+        forged = json.loads(json.dumps(agent_noop["result"]))
+        for key in ("text", "manuscript", "revised_manuscript", "main_result"):
+            forged[key] = agent_source
+        forged["status"] = "ok"
+        forged["diff_text"] = ""
+        forged["artifacts"] = []
+        forged["uncertainty"] = []
+        forged["uncertainties"] = []
+        forged_path = agent_noop["out"] / "forged_noop_result.json"
+        forged_path.write_text(json.dumps(forged, ensure_ascii=False), encoding="utf-8")
+        with (agent_noop["out"] / "revised.md").open("w", encoding="utf-8", newline="") as handle:
+            handle.write(agent_source)
+        code, stdout, stderr = call([
+            sys.executable, "-B", str(VALIDATE), "--input", str(agent_noop["case_path"]),
+            "--task", str(agent_noop["task_path"]), "--result", str(forged_path),
+        ])
+        if code == 0 or "leaves proposed remove target unchanged" not in stdout:
+            failures.append("validator gave a green result to a no-op response with removal counts")
 
     # Empty and missing inputs remain honest, structured results.
     empty = run_case("empty", {"case_id": "synthetic-empty-001", "manuscript": "", "materials": []},

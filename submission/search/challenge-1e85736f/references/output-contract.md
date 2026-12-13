@@ -9,13 +9,13 @@ allowed.
 |---|---|---|
 | `case_id` | string | From the input; `unknown-case` if absent |
 | `challenge_id` | string | `challenge-1e85736f` |
-| `skill_version` | string | `1.0.0` |
+| `skill_version` | string | `1.1.0` |
 | `status` | `ok`/`partial`/`empty`/`error` | See status rules |
 | `output_contract` | any | Verbatim `case.json.output_contract` |
 | `summary` | string | Counts and main caveats |
 | `subscription` | object | Normalised subscription |
 | `window` | object | `start`, `end`, `timezone`, `boundary_rule`, `provided`, `valid`, precision |
-| `snapshots` | object | Source shape, previous/current record counts, SHA-256, metadata |
+| `snapshots` | object | Source shape, previous/current `provided` presence flags, record counts, SHA-256, metadata |
 | `counts` | object | See counts |
 | `changes` | array | One entry per work cluster |
 | `new_records` | array of work keys | `change_type == new` |
@@ -27,7 +27,7 @@ allowed.
 | `duplicates` | array | Works with more than one current record |
 | `alerts` | object | Policy, `to_send`, `suppressed`, counts |
 | `delivery_state` | object | Delivered ids and recent alert count that were read |
-| `evidence` | array | Claim / source / locator per change and alert |
+| `evidence` | array | Claim / source / locator per change and alert; change items include exact record-level provenance |
 | `uncertainty` | array of strings | Honest limits |
 | `missing` | array of strings | Missing fields, snapshots, window |
 | `sources` | array | Input path, SHA-256, status |
@@ -93,6 +93,18 @@ Allowed `reason` values: `missing_event_date`, `outside_window`,
 `newly_indexed_old_literature`, `already_delivered`, `insufficient_metadata`,
 `version_updates_disabled`, `cooldown`, `budget_exceeded`.
 
+## `evidence[*]`
+
+Change evidence has `kind="change"`, `work_key`, `claim`, `source`, `locator`
+and `records`. `records` covers every previous/current member exactly once. Each
+entry includes `record_id`, `snapshot`, `snapshot_index`, `title`, optional
+`source`/`source_field` and `url`, normalized `identifiers` (`doi`, `arxiv_id`,
+`pmid`), and `status` (`field`, `raw`, `normalized`). Its `dates.entry`,
+`dates.update` and `dates.publication` objects each contain the original `field`,
+unmodified JSON `raw` value, and timezone-aware `parsed` ISO value (empty when
+unparseable). Alert and suppressed-alert evidence use `kind="alert"` and
+`kind="suppressed_alert"` respectively and include `alert_id` and `work_key`.
+
 ## `window`
 
 `label`, `start_raw`, `end_raw`, `start`, `end`, `timezone`,
@@ -117,7 +129,7 @@ offset. `start_raw`/`end_raw` preserve exactly what the case supplied.
 | Status | Condition |
 |---|---|
 | `ok` | both snapshots, valid window, no undated changes, no timezone fallback |
-| `partial` | non-empty but no previous snapshot, no window, undated change, timezone fallback, or invalid window |
+| `partial` | non-empty but no previous snapshot, current snapshot missing (not explicitly empty), no window, undated change, timezone fallback, or invalid window |
 | `empty` | zero records in both snapshots |
 | `error` | case missing/unparseable |
 
@@ -137,6 +149,13 @@ offset. `start_raw`/`end_raw` preserve exactly what the case supplied.
 12. Every change DOI exists in the input.
 13. `output_contract` is preserved verbatim.
 14. Source and artifact hashes match.
+15. Every change has exactly one replay-evidence item covering all and only its
+    member records; evidence indices, identifiers and raw/parsed dates match the
+    normalized input.
+16. A missing current snapshot cannot yield `status=ok`; an explicitly empty
+    current snapshot is distinguished by `snapshots.current.provided=true`.
+17. An invalid input window is echoed with `valid=false` and has no sent alerts;
+    it is a partial run, not a validator structural failure.
 
 ## Contract adapter
 

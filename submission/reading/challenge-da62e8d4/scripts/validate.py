@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -15,6 +16,15 @@ import reading_common as rc  # noqa: E402
 CHALLENGE_ID = "challenge-da62e8d4"
 RUN_STATUS = {"ran", "ran_no_metrics", "failed", "timeout", "not_attempted"}
 CLASSES = {"reproduced", "partially_reproduced", "not_reproduced", "not_attempted"}
+
+
+def is_number(value):
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value))
+
+
+def close(actual, expected):
+    return math.isclose(actual, expected, rel_tol=1e-9, abs_tol=1e-12)
 
 
 def main(argv=None):
@@ -29,6 +39,9 @@ def main(argv=None):
         print('{"ok": false, "errors": ["result.json missing"]}')
         return 1
     result = rc.load_json(rp, {})
+    if not isinstance(result, dict):
+        print(json.dumps({"ok": False, "errors": ["result.json is not a JSON object"], "warnings": []}, indent=2))
+        return 1
     inp = Path(args.input)
     case = rc.load_json(inp, {}) or {} if inp.is_file() and inp.suffix.lower() == ".json" else rc.find_case(args.input)[0]
     ce, cw = rc.check_core(result, case, rp.parent, CHALLENGE_ID)
@@ -38,15 +51,16 @@ def main(argv=None):
     for r in refs:
         if r.get("metric") in (None, ""):
             errors.append("reference value without metric")
-        if not isinstance(r.get("value"), (int, float)):
-            errors.append(f"reference {r.get('metric')}: value is not numeric")
-        if not isinstance(r.get("tolerance"), (int, float)) or r["tolerance"] < 0:
+        if not is_number(r.get("value")):
+            errors.append(f"reference {r.get('metric')}: value is not finite numeric")
+        if not is_number(r.get("tolerance")) or r["tolerance"] < 0:
             errors.append(f"reference {r.get('metric')}: invalid tolerance")
         if r.get("tolerance_type") not in ("relative", "absolute"):
             errors.append(f"reference {r.get('metric')}: invalid tolerance_type")
 
     candidates = result.get("candidates") or []
     cids = set()
+    candidate_by_id = {}
     for c in candidates:
         cid = c.get("candidate_id")
         if not cid:
@@ -55,14 +69,18 @@ def main(argv=None):
         if cid in cids:
             errors.append(f"duplicate candidate_id: {cid}")
         cids.add(cid)
+        candidate_by_id[cid] = c
         if c.get("status") not in RUN_STATUS:
             errors.append(f"{cid}: invalid run status {c.get('status')}")
-        if c.get("timeout_s") is not None and not isinstance(c["timeout_s"], (int, float)):
-            errors.append(f"{cid}: timeout_s is not numeric")
+        if c.get("timeout_s") is not None and (not is_number(c["timeout_s"]) or c["timeout_s"] <= 0):
+            errors.append(f"{cid}: timeout_s is not a positive finite number")
         if c.get("status") in ("ran", "ran_no_metrics") and c.get("exit_code") != 0:
             warnings.append(f"{cid}: ran status with non-zero exit")
         if c.get("status") == "ran" and not c.get("metrics"):
             warnings.append(f"{cid}: ran without parsed metrics")
+        for metric, value in (c.get("metrics") or {}).items():
+            if not is_number(value):
+                errors.append(f"{cid}: metric {metric} is not finite numeric")
         for a in c.get("attribution") or []:
             if not a.get("code"):
                 errors.append(f"{cid}: attribution without code")
@@ -76,17 +94,40 @@ def main(argv=None):
         comp_keys.add(key)
         if c.get("candidate_id") not in cids:
             errors.append(f"comparison references unknown candidate: {c.get('candidate_id')}")
-        if c.get("status") not in ("pass", "fail", "not_reported"):
-            errors.append(f"comparison {key}: invalid status {c.get('status')}")
-        if not isinstance(c.get("reference"), (int, float)):
-            errors.append(f"comparison {key}: reference not numeric")
-        if c.get("status") in ("pass", "fail") and not isinstance(c.get("observed"), (int, float)):
-            errors.append(f"comparison {key}: observed not numeric")
-        if c.get("status") == "pass" and c.get("abs_error") is not None and c.get("tolerance") is not None:
-            limit = (c["tolerance"] * abs(c["reference"]) if c.get("tolerance_type", "relative") == "relative"
-                     else c["tolerance"])
-            if c["abs_error"] > limit + 1e-9:
-                errors.append(f"comparison {key}: pass but abs_error > tolerance")
+        state = c.get("status")
+        if state not in ("pass", "fail", "not_reported"):
+            errors.append(f"comparison {key}: invalid status {state}")
+        if not is_number(c.get("reference")):
+            errors.append(f"comparison {key}: reference not finite numeric")
+        if c.get("tolerance_type") not in ("relative", "absolute"):
+            errors.append(f"comparison {key}: invalid tolerance_type")
+        if not is_number(c.get("tolerance")) or c.get("tolerance", -1) < 0:
+            errors.append(f"comparison {key}: invalid tolerance")
+        if state == "not_reported" and c.get("observed") is not None:
+            errors.append(f"comparison {key}: not_reported must have null observed")
+        if state in ("pass", "fail"):
+            run = candidate_by_id.get(c.get("candidate_id")) or {}
+            if run.get("status") != "ran":
+                errors.append(f"comparison {key}: {state} from non-successful run {run.get('status')}")
+            if not is_number(c.get("observed")):
+                errors.append(f"comparison {key}: observed not finite numeric")
+            numeric = all(is_number(c.get(k)) for k in ("reference", "observed", "tolerance"))
+            if numeric and c.get("tolerance_type") in ("relative", "absolute"):
+                expected_abs = abs(c["observed"] - c["reference"])
+                expected_rel = expected_abs / max(1e-12, abs(c["reference"]))
+                limit = (c["tolerance"] * abs(c["reference"])
+                         if c["tolerance_type"] == "relative" else c["tolerance"])
+                if not is_number(c.get("abs_error")) or not close(c["abs_error"], expected_abs):
+                    errors.append(f"comparison {key}: abs_error does not match observed/reference")
+                if not is_number(c.get("rel_error")) or not close(c["rel_error"], expected_rel):
+                    errors.append(f"comparison {key}: rel_error does not match observed/reference")
+                if c.get("limit") is not None and (not is_number(c["limit"]) or not close(c["limit"], limit)):
+                    errors.append(f"comparison {key}: limit does not match tolerance")
+                expected_state = "pass" if expected_abs <= limit else "fail"
+                if state != expected_state:
+                    errors.append(f"comparison {key}: status {state} != {expected_state} at declared tolerance")
+                if c.get("within_tolerance") is not (expected_state == "pass"):
+                    errors.append(f"comparison {key}: within_tolerance inconsistent with status")
 
     counts = result.get("counts") or {}
     expected = {
@@ -108,6 +149,15 @@ def main(argv=None):
     if cls not in CLASSES:
         errors.append(f"invalid reproducibility classification: {cls}")
     passes = expected["pass"]; fails = expected["fail"]; missing = expected["not_reported"]
+    successful = any(c.get("status") in ("ran", "ran_no_metrics") for c in candidates)
+    expected_all_pass = (bool(refs) and bool(candidates) and bool(comparison) and passes == len(comparison)
+                         and all(c.get("status") == "ran" for c in candidates))
+    if rep.get("all_pass") is not expected_all_pass:
+        errors.append("reproducibility.all_pass inconsistent with runs/comparisons")
+    if rep.get("any_pass") is not bool(passes):
+        errors.append("reproducibility.any_pass inconsistent with comparisons")
+    if cls in ("reproduced", "partially_reproduced", "not_reproduced") and not successful:
+        errors.append(f"classification {cls} but no candidate completed successfully")
     if cls == "reproduced":
         if not refs or passes == 0 or fails or missing:
             errors.append("classification reproduced but not every reference metric passed")
@@ -142,6 +192,9 @@ def main(argv=None):
                           "comparisons": len(comparison), "classification": cls,
                           "status": result.get("status"),
                           "contract_preserved": (result.get("output_contract") == case.get("output_contract")) if isinstance(case, dict) else None}}
+    # Keep the machine-readable result self-contained as well as printing/reporting.
+    result["validation"] = report
+    rc.dump_json(result, rp)
     print(json.dumps(report, ensure_ascii=False, indent=2))
     if args.report:
         rc.dump_json(report, args.report)

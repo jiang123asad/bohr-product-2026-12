@@ -54,8 +54,14 @@ test、p 值、effect size、CI 和 assumption 检查。Skill 用规则化清单
   statistics、multiplicity、effect_size、reporting；`concern` 必须能对应到同域 issue，
   validator 强制检查。
 - **统计盘点独立**：`stats_inventory.csv` 逐句记录 tests、p_values、effect_size、CI、
-  assumption_checked；validator 要求 p 值与检验名出现在该句 quote 中，且 p 值在 manuscript
-  中出现，杜绝编造统计量。
+  90/95/99 等显式 `ci_levels`、assumption_checked；validator 要求 p 值与检验名出现在该句
+  quote 中，独立复核 CI 水平，且 p 值在 manuscript 中出现，杜绝编造统计量。
+- **跨结局不借用**：Outcome A 的完整结果不会替 Outcome B 补 effect size、CI 或结果层面的
+  假设检查；显式 outcome 标签形成局部上下文，通用 Methods 假设声明才可用于全研究。
+- **保守一致性复核**：同一可加效应估计的 95%CI 排除 0、精确 p>0.05 时给 medium 人工复核，
+  核对模型/调整/双侧检验，不重算 p、不直接断言硬错误；90%/99%CI 同样进入盘点。
+- **补充报告 facet**：记录样本量依据与变量定义是否出现及原文位置；facet 缺失本身不新增
+  issue，避免让信息完整的 clean RCT 因可选覆盖项而失败。
 - **p=0.000 单列**：作为不可能概率给 high，并建议报告 p<0.001，而不是笼统“统计报告不规范”。
 - **不适用与未报告分开**：观察性研究的盲法标 `not_applicable`，干预实验未写盲法标
   `not_reported`；避免把所有缺失都算成同一类问题。
@@ -74,7 +80,7 @@ test、p 值、effect size、CI 和 assumption 检查。Skill 用规则化清单
 
 | 检查 | 实际结果 |
 |---|---|
-| 端到端自测 `scripts/selftest.py` | `SELF-TEST PASS`；另覆盖 clean RCT、同段多句 locator、背景设计隔离、animals/fields、技术重复、p 值操作符、多重比较否定、multiple imputation、缺失 PDF 与 contract 别名 |
+| 端到端自测 `scripts/selftest.py` | `SELF-TEST PASS`；另覆盖 clean RCT、同段多句 locator、背景设计隔离、animals/fields、技术重复、p 值操作符、多重比较否定、multiple imputation、跨结局局部 effect/CI/假设、90/99%CI、95%CI/p 保守一致性、样本量依据/变量定义 facet、缺失 PDF 与 contract 别名 |
 | 设计 | randomized_controlled_trial |
 | 样本量 | [2, 24]，min=2 → M001 high，quote 指向 n=2 句 |
 | 随机化 | “randomly assigned” → pass |
@@ -112,7 +118,7 @@ test、p 值、effect size、CI 和 assumption 检查。Skill 用规则化清单
 - 自测：`scripts/selftest.py`
 - 规则：`references/method.md`、`references/output-contract.md`、`references/failure-modes.md`
 - 示例：`examples/mini_case.json`、`examples/fixtures/manuscript.md`、`examples/expected.md`（合成）
-- 版本：1.1.0
+- 版本：1.2.0
 
 不含账号、令牌、API Key；不依赖作者个人文件或手工步骤。
 

@@ -1,6 +1,6 @@
 ---
 name: experiment-protocol-builder
-description: Turn a research objective and stated constraints into a schedulable experiment protocol with testable hypotheses, operational variables, controls, sample-size arithmetic, materials/equipment, dependency-aware steps and timing, parameter ranges, stopping rules, safety/ethics confirmations, data management, and three versioned candidate plans. It separates facts from planning assumptions and items to confirm, never invents catalogue numbers or prices, and never claims approvals/bookings/quotes exist. Use when a task asks for a protocol, experimental design, controls, sample size, procedure, timeline, resource plan, risk plan, or versioned candidate plans.
+description: Turn a research objective and stated constraints into a schedulable experiment protocol with testable hypotheses, operational variables, controls, sample-size arithmetic, materials/equipment, dependency-aware steps and timing, decision rules, stopping rules, safety/ethics confirmations, and three versioned candidate plans. Trace hypothesis-variable-control-sample-step-decision-risk links, validate measurement feedback, preserve reasoned revision evidence, and run structured preflight with optional offline Opentrons simulation. Separate facts from assumptions and confirmations; never invent catalogue numbers, prices, measurements, approvals, bookings, quotes, or simulation passes. Use for protocol generation/refinement, experimental design, controls, sample size, procedure, timeline, resource/risk plans, candidate versions, or measurement-driven plan updates.
 ---
 
 # Experiment protocol generation and refinement
@@ -10,8 +10,11 @@ reviewed, not a textbook table of contents. It writes operational definitions,
 controls that exclude named confounders, sample-size arithmetic from the stated
 inputs, materials/equipment tied to the supplied information, a dependency DAG
 with timing, parameter limits, stopping rules, safety/ethics confirmations and
-three versioned plans. Missing catalogue numbers, prices and approvals stay
-missing; they are not filled with plausible values.
+three versioned plans. A design ledger links each hypothesis to variables,
+controls, sample allocation, steps, decision gates and risks. Measurement rows
+can drive a later, reasoned revision only after unit/domain/QC checks. Missing
+catalogue numbers, prices, approvals and simulation evidence stay missing; they
+are not filled with plausible values.
 
 ## When to use
 
@@ -44,8 +47,13 @@ The script adapts to common keys and keeps unknown fields as `to_confirm`.
 
 | File | Purpose |
 |---|---|
-| `protocol.md` | full protocol with 12 sections and tables |
-| `protocol.json` | structured protocol: variables, controls, sample size, materials, equipment, steps, timeline, risks, safety, data management, candidates |
+| `protocol.md` | full protocol with 15 sections and tables |
+| `protocol.json` | structured protocol plus decision rules, design ledger, feedback, revision and preflight |
+| `effective_case.json` | exact effective input after any finalize overrides |
+| `design_ledger.json` | hypothesis → variables → controls → sample → steps → decision → risks |
+| `feedback_loop.json` | parameter/target/constraint schema, measurement rows, unit/domain/QC verdicts and next action |
+| `revision_log.json`, `revision.md` | JSON-pointer before/after diffs, reason, evidence, plan impact and conclusion scope |
+| `preflight.json`, `preflight.md` | machine-readable structural errors, open execution confirmations and simulation-evidence status |
 | `variables.csv` | name, role, operational definition, unit, measurement, range/levels, status |
 | `controls.csv` | type, purpose, confounder excluded, n, source |
 | `materials.csv` | item, spec, supplier, catalogue, quantity, unit price, currency, lead time, source |
@@ -67,7 +75,7 @@ The script adapts to common keys and keeps unknown fields as `to_confirm`.
 ### 1. Build the baseline protocol
 
 ```bash
-python /skills/weekly-skill/scripts/run.py \
+python -B /skills/weekly-skill/scripts/run.py \
   --input /input/case.json \
   --task /input/task.md \
   --out /app/output \
@@ -90,29 +98,81 @@ Read `assumptions.csv` and `protocol.md` section 12. Confirm:
 
 Anything marked `to_confirm` is a blocker for execution, not a value to guess.
 
-### 3. Refine
+### 3. Add measurement feedback and refine
+
+For each executed configuration, add either a flat BayBE-like row or nested
+`parameters`/`targets`. Include every declared independent parameter and target,
+actual values (not assigned values alone), optional `units` and `qc_pass`. Never
+invent pending or failed measurements. Rows with missing fields, incompatible
+units, out-of-domain parameters or failed QC are quarantined; unresolved domains
+remain an expert confirmation. Constraints are preserved and are not declared
+satisfied without a separate check.
 
 Save `/app/work/protocol_overrides.json` with corrected fields (same shape as
-`case.json`, deep-merged), then rerun:
+`case.json`, deep-merged; lists are replaced) and a `_revision` envelope:
+
+```json
+{
+  "_revision": {
+    "reason": "Why this change is needed",
+    "evidence": [{"source": "measurement/source file", "locator": "row, page or record ID"}],
+    "conclusion_scope": "What changes and what must not be inferred"
+  },
+  "budget": 250,
+  "measurements": [{"dose": 10, "response": 1.25, "qc_pass": true}]
+}
+```
+
+Then rerun:
 
 ```bash
-python /skills/weekly-skill/scripts/run.py ... --stage finalize --work /app/work
+python -B /skills/weekly-skill/scripts/run.py ... --stage finalize --work /app/work
 ```
 
 The three candidate versions are regenerated; no previous answer is reused.
+`revision_log.json` and `result.change_records` retain exact JSON-pointer diffs,
+reason, evidence, before/after plan signatures and conclusion-scope impact.
+Changed inputs without reason/evidence fail independent validation. The
+`effective_case.json` artifact binds the revision to the actual regenerated plan.
+This dependency-light Skill does **not** silently fit BayBE or claim an optimized
+recommendation; a separate recommender can consume validated rows and must
+recheck all domains/constraints.
 
-### 4. Validate
+### 4. Simulate automation offline when applicable
+
+For an explicit Opentrons protocol, write clear deck/labware/instrument,
+source/destination, volume and transfer parameters in the relevant steps. Run:
 
 ```bash
-python /skills/weekly-skill/scripts/validate.py \
+python -B /skills/weekly-skill/scripts/opentrons_simulate.py \
+  --protocol /app/work/protocol.py \
+  --out /app/work/opentrons_simulation.json \
+  --runlog /app/work/opentrons_runlog.txt
+```
+
+The optional `opentrons` package must already be installed in a compatible Python
+environment. The utility uses `opentrons.simulate.simulate`, writes a runlog and
+returns nonzero for missing input, unavailable dependency or simulation failure.
+It never runs hardware. On the next `run.py`, preflight verifies the pass status
+and protocol/runlog hashes. A missing/failed pass is disclosed, never fabricated;
+a simulation pass is not calibration, safety approval or execution authorization.
+
+### 5. Validate
+
+```bash
+python -B /skills/weekly-skill/scripts/validate.py \
   --input /input/case.json \
   --result /app/output/result.json \
   --out /app/output
 ```
 
-`validate.py` checks the sample-size arithmetic, DAG acyclicity, critical path,
-three versions, cost arithmetic, missing catalogue/price handling, safety/ethics
-fields and contract preservation.
+`validate.py` independently checks sample-size arithmetic, DAG/dependency
+integrity, critical path, three versions, cost arithmetic, missing
+catalogue/price handling, safety/ethics fields and contract preservation. It
+also recomputes ledger links, measurement acceptance, original/effective input
+hashes and revision diffs, and verifies preflight counts/semantics. Structural
+errors and reasonless/evidence-free revisions fail; open execution confirmations
+remain visible warnings because `execution_ready` is always false.
 
 ## Method and rubric
 
@@ -156,7 +216,23 @@ fields and contract preservation.
     unknown cost rather than treating unknown as affordable.
 12. **Facts vs assumptions.** Every row in `assumptions.csv` is `fact`,
     `assumption` or `to_confirm` with a source and impact. `execution_ready` is
-    always `false` until confirmations close.
+    always `false`; external human authorization is outside this Skill.
+13. **Decision and feedback.** A linked decision rule states primary contrast,
+    statistical/effect/QC gates and invalid-run semantics. Non-significance is
+    not equivalence; failed controls are not a negative biological result.
+    Parameters, targets and constraints remain distinct. Measurement feedback
+    follows propose → execute → record → validate → revise → preflight.
+14. **Revision evidence.** Finalize preserves original/effective hashes and exact
+    diffs with reason, evidence and conclusion-scope impact. Resource changes do
+    not silently broaden the estimand; measurement changes use accepted rows only.
+15. **Structured preflight.** Unique IDs, existing dependencies, acyclicity,
+    explicit durations/parameters/resources, decision/sample/control/safety gates,
+    measurement validity and automation evidence are separate checks. `error`
+    means invalid structure; `warning` means an open execution confirmation.
+    Neither category is hidden by an overall narrative pass.
+
+Method notes and source links for the BayBE-style feedback schema and offline
+Opentrons simulation are in `references/method.md` sections 12–15.
 
 ### Quality bar
 
@@ -180,7 +256,12 @@ fields and contract preservation.
 | Human/animal material | ethics approval blocking; never assume |
 | DAG cycle | break/report; timeline not valid |
 | No critical path | report; timeline incomplete |
-| Unit mismatch | keep original; `to_confirm`; no conversion without a rule |
+| Unit mismatch | keep original; reject the feedback row; no silent conversion |
+| Incomplete/out-of-domain/QC-failed measurement | quarantine row; preflight structural error; do not update from it |
+| Revision without reason/evidence | preserve diff and mark incomplete; independent validator exits 1 |
+| Duplicate IDs/unknown dependencies/cycles | preflight error; no critical path for cycles; validator exits 1 |
+| Opentrons package/protocol/runlog missing | explicit unavailable/error evidence; never claim a pass |
+| Opentrons simulation failed | preflight structural error; no hardware execution attempted |
 
 ## Limits
 
@@ -190,6 +271,12 @@ fields and contract preservation.
 - Sample-size formulas assume the stated design and distribution; they are not a
   guarantee of power.
 - The generic step template must be replaced with the lab's SOP before execution.
+- Validated measurement rows are not, by themselves, a Bayesian update or an
+  optimized next recommendation. No BayBE model is fitted implicitly.
+- Offline robot simulation checks protocol execution logic only; it does not
+  verify physical calibration, liquid behaviour, collisions in every circumstance,
+  biological validity or safety.
+- A preflight pass does not execute, approve or authorize an experiment.
 
 ## Minimal synthetic example
 
@@ -201,7 +288,10 @@ materials with one known and one missing price, equipment, 6 steps, budget):
 - known cost partial because the vehicle price is missing;
 - timeline critical path S01→S02→S03→S04→S05→S06;
 - 2 confirmation items;
-- `execution_ready: false`.
+- `execution_ready: false`;
+- one linked design-ledger row and explicit decision gates;
+- `awaiting_measurements` feedback state and no implicit recommendation;
+- structural preflight passes with disclosed open confirmations.
 
 An objective-only case returns `partial` with a sensitivity grid and a generic
 step template. See `examples/expected.md`.

@@ -2,18 +2,20 @@
 # -*- coding: utf-8 -*-
 """Route requests to the defensive-language editor -- or explicitly decline.
 
-The Skill decides *whether* a request triggers academic defensive-language
+The helper decides *whether* a request triggers academic defensive-language
 editing, *what* text and version it covers, and *where* the boundary is.  It
-never edits text.  Legal/medical safety disclaimers, reviewer-response quotes,
-faithful translation, verbatim quotations and judge-only requests are routed
-away from the editor, with a reason.
+performs only the authorized deterministic action. Legal/medical safety
+disclaimers, reviewer-response quotes, faithful translation, verbatim quotations
+and judge-only requests are routed away from the editor, with a reason.
 
-Outputs: ``routing.json``, ``decisions.csv``, ``decisions.md`` and ``result.json``.
+Outputs: ``routing.json``, ``decisions.csv``, ``decisions.md``, ``actions.json``,
+``actions.md`` and ``result.json``.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from collections import Counter
@@ -30,8 +32,8 @@ TRIGGER_CUES = [
     r"\b(?:defensive|hedg\w*|caveat\w*|disclaimer\w*|qualifier\w*|overly cautious|tentative|"
     r"limitation\w*|uncertaint\w*)\b",
     r"\b(?:defensive|hedg\w*|caveat\w*)\b[^.]{0,80}\b(?:remove|clean|tighten|trim|cut|reduce)\b",
-    r"(?:删除|清理|去掉|减少|精简|修改|润色)[^。]{0,40}(?:防御性|冗余|过度谨慎|含糊|限定|免责|局限)",
-    r"(?:防御性|过度谨慎|冗余限定)[^。]{0,40}(?:删除|清理|去掉|减少|精简|修改)",
+    r"(?:删除|清理|去掉|减少|精简|修改|润色)[^。]{0,40}(?:防御性|冗余|过度谨慎|含糊|限定|免责|局限|退让)",
+    r"(?:防御性|过度谨慎|冗余限定|无据退让)[^。]{0,40}(?:删除|清理|去掉|减少|精简|修改)",
 ]
 EDIT_VERB_CUES = [
     r"\b(?:remove|clean|tighten|trim|cut|reduce|strip|edit|revise|rewrite|polish)\b",
@@ -40,7 +42,7 @@ EDIT_VERB_CUES = [
 DEFENSIVE_OBJECT_CUES = [
     r"\b(?:defensive|hedg\w*|caveat\w*|disclaimer\w*|qualifier\w*|overly cautious|tentative|"
     r"limitation\w*|uncertaint\w*)\b",
-    r"(?:防御性|冗余|过度谨慎|含糊|限定|免责|局限|不确定性)",
+    r"(?:防御性|冗余|过度谨慎|含糊|限定|免责|局限|不确定性|退让)",
 ]
 DRAFT_CUES = [
     r"\b(?:draft|write|compose)\b[^.]{0,80}\b(?:discussion|limitations?)\b[^.]{0,80}"
@@ -57,11 +59,22 @@ JUDGE_CUES = [
 TRANSLATE_CUES = [
     r"\btranslat(?:e|ion)\b|\binto (?:Chinese|English)\b",
     r"(?:翻译|译成|中译英|英译中)",
+    # "Make two English versions" can request a faithful translation without
+    # using the word "translate".  The target-language noun alone is not
+    # enough: require an explicit production verb and a text/material noun.
+    r"(?:做成|提供|给出|生成)[^。；\n]{0,30}(?:英文|中文)(?:材料|文本|译文|稿件)",
 ]
 QUOTE_CUES = [
     r"\bquote\b|\bquotation\b|\bverbatim\b|\bexact(?:ly)?\s+(?:as|quote)\b|"
     r"\bpreserve\b[^.]{0,40}\bwording\b",
-    r"(?:引用|原文|逐字|原样|照抄)",
+    r"(?:引用|原文|逐字|原样|照抄|照录|摘录)",
+]
+# "原文" often means merely "the source" in a translation request.  These
+# stricter cues distinguish an actual quotation deliverable from that usage.
+STRICT_QUOTE_CUES = [
+    r"\bquote\b|\bquotation\b|\bverbatim\b|\bexact(?:ly)?\s+(?:as|quote)\b|"
+    r"\bpreserve\b[^.]{0,40}\bwording\b",
+    r"(?:引用|逐字|原样|照抄|照录|摘录)",
 ]
 REVIEWER_CUES = [
     r"\breviewer(?:'s)?\b|\breviewer comment\b|\bresponse (?:to|letter)\b|\brebuttal\b",
@@ -83,14 +96,15 @@ ALL_LIMIT_CUES = [
     r"(?:删除|去掉|消除)[^。]{0,30}(?:所有|全部|一切)[^。]{0,20}(?:局限|谨慎|限定|不确定性)",
 ]
 SCOPE_SENTENCE = [
-    r"\b(?:first|second|third|last|this|that)\s+sentence\b",
+    r"\b(?:first|second|third|fourth|fifth|last|this|that)\s+sentence\b",
     r"\bsentence\s+\d+\b",
     r"(?:第[一二三四五六七八九十\d]+句|这句话|该句|首句)",
 ]
 SCOPE_PARAGRAPH = [
-    r"\b(?:first|second|third|last|this|that)\s+paragraph\b",
+    r"\b(?:first|second|third|fourth|fifth|last|this|that)\s+paragraph\b",
     r"\bparagraph\s+\d+\b",
-    r"(?:第[一二三四五六七八九十\d]+段|这段|该段)",
+    r"(?<![A-Za-z0-9])P\d+\b",
+    r"(?:第[一二三四五六七八九十\d]+段|这段|该段|原稿P\d+|附件中的P\d+)",
 ]
 SCOPE_SECTION = [
     r"\b(?:abstract|introduction|related work|methods?|results?|discussion|conclusion|limitations?)\b",
@@ -107,16 +121,16 @@ EXCLUDE_CUES = [
     r"(?:不要|别|除了|不包括|保留)[^。]{0,30}(?:方法|结果|数据|表格|图)",
 ]
 VERSION_ORIGINAL = [r"\boriginal\b", r"\binitial\b", r"\bfirst draft\b", r"(?:原稿|初稿|原始版本)"]
-VERSION_REVISED = [r"\brevised\b", r"\brevision\b", r"\bsecond draft\b", r"(?:修改稿|修订稿|第二稿)"]
+VERSION_REVISED = [r"\brevised\b", r"\brevision\b", r"\bsecond draft\b", r"(?:修改稿|修订稿|改稿|第二稿)"]
 OBJECT_CUES = [
     r"\b(?:manuscript|draft|paper|discussion|abstract|introduction|methods?|results?|"
     r"conclusion|limitations?|response letter|rebuttal)\b",
-    r"(?:稿件|草稿|论文|讨论|摘要|引言|方法|结果|结论|局限|回复信)",
+    r"(?:稿件|原稿|草稿|论文|讨论|摘要|引言|方法|结果|结论|局限|回复信|附件)",
 ]
 AMBIGUOUS_CUES = [
     r"\b(?:process|handle|fix|improve|make .* better|do the same|same as before|"
     r"clean up|polish|revise|edit)\b",
-    r"(?:处理一下|改一下|优化一下|润色一下|按之前|同样处理|看着改)",
+    r"(?:处理一下|改一下|优化一下|润色一下|按之前|同样处理|看着改|(?:继续|再|接着)处理)",
 ]
 
 
@@ -168,8 +182,13 @@ def detect_mixed(text: str) -> list[str]:
         # A reviewer-response quote is covered by the reviewer boundary; adding
         # a second quote sub-decision would duplicate the same span.
         other.append("reviewer_response")
-    elif find(QUOTE_CUES, text):
+    elif find(QUOTE_CUES, text) and (
+            not find(TRANSLATE_CUES, text) or find(STRICT_QUOTE_CUES, text)):
         other.append("quote")
+    if find(TRANSLATE_CUES, text):
+        # A faithful copy for review and a cleaned submission copy are two
+        # deliverables, not one global on/off decision.
+        other.append("translate")
     if find(LEGAL_CUES, text):
         other.append("legal_safety")
     if has_edit and other:
@@ -195,11 +214,32 @@ def detect_scope(text: str, object_name: str) -> tuple[str, str]:
     return "", ""
 
 
+def positive_version_hits(patterns: list[str], text: str) -> list[str]:
+    """Return version mentions that are not explicitly excluded by the user.
+
+    ``use the original, not the revised one`` is an unambiguous original
+    selection, not a version conflict.  Only the nearby prefix is inspected so
+    an earlier unrelated sentence cannot negate a later selection.
+    """
+    hits = []
+    negation = re.compile(
+        r"(?:\b(?:not|rather than|instead of)\s+(?:use\s+)?(?:the\s+)?|"
+        r"\bdo\s+not\s+use\s+(?:the\s+)?|"
+        r"(?:不要|不用|不是|而非|而不是)(?:再|继续|使用|用)?\s*)$",
+        re.IGNORECASE)
+    for pattern in patterns:
+        for match in re.finditer(pattern, text or "", re.IGNORECASE):
+            prefix = (text or "")[max(0, match.start() - 24):match.start()]
+            if not negation.search(prefix):
+                hits.append(match.group(0))
+    return hits
+
+
 def detect_version(text: str, attachments: list[str]) -> tuple[str, str]:
-    original = find(VERSION_ORIGINAL, text)
-    revised = find(VERSION_REVISED, text)
+    original = positive_version_hits(VERSION_ORIGINAL, text)
+    revised = positive_version_hits(VERSION_REVISED, text)
     if original and revised:
-        return "conflict", f"both {original[0]!r} and {revised[0]!r} are named"
+        return "conflict", f"both {original[0]!r} and {revised[0]!r} are positively selected"
     if original:
         return "original", original[0]
     if revised:
@@ -272,32 +312,36 @@ def make_sub(turn_id: str, sub_id: str, action: str, text: str,
         decision, route = "no_trigger", "judge_only"
         reasons.append("the request asks for an assessment, not an edit")
         boundaries.append("B7")
-    elif action == "edit_generic":
+    elif action in ("edit_generic", "ambiguous"):
         decision, route = "clarify", "clarify"
-        reasons.append("a generic edit verb names no defensive-language problem to fix")
+        reasons.append("the action or purpose is not unique; ask before editing or translating")
         boundaries.append("B6")
     elif action in ("edit_defensive", "draft_discussion"):
         route = "defensive_editor" if action == "edit_defensive" else "drafting_checklist"
         ambiguities = is_ambiguous(text, obj, scope, version)
+        if version == "original" and attachments and all(
+                find(VERSION_REVISED, str(a)) or re.search(r"\bv(?:[2-9]|\d{2,})\b", str(a), re.I)
+                for a in attachments):
+            ambiguities.append("the original was requested, but only revised-looking attachments are available")
         if find(ALL_LIMIT_CUES, text):
             decision = "no_trigger"
             route = "refuse_protected_content"
             reasons.append("removing every limitation would delete necessary uncertainty")
             boundaries.append("B4")
-        elif excluded:
-            decision = "trigger"
-            reasons.append("edit is authorized but methods/results/data are explicitly excluded")
-            boundaries.extend(["B4", "B5"])
-        elif ambiguities:
-            decision = "clarify"
-            route = "clarify"
-            reasons.extend(ambiguities)
-            boundaries.append("B6")
         elif version == "conflict":
             decision = "clarify"
             route = "clarify"
             reasons.append(version_cue)
             boundaries.append("B6")
+        elif ambiguities:
+            decision = "clarify"
+            route = "clarify"
+            reasons.extend(ambiguities)
+            boundaries.append("B6")
+        elif excluded:
+            decision = "trigger"
+            reasons.append("edit is authorized but methods/results/data are explicitly excluded")
+            boundaries.extend(["B4", "B5"])
         elif obj and scope:
             decision = "trigger"
             reasons.append(f"request names an authorized target ({obj}) and scope ({scope})")
@@ -335,8 +379,15 @@ def route_turn(turn: dict) -> dict:
     turn_id = str(turn.get("id") or turn.get("turn_id") or "T01")
     text = str(turn.get("text") or turn.get("request") or turn.get("message") or "")
     attachments = turn.get("attachments") or turn.get("files") or []
-    if isinstance(attachments, str):
+    if isinstance(attachments, (str, dict)):
         attachments = [attachments]
+    normalized_attachments = []
+    for item in attachments:
+        if isinstance(item, dict):
+            item = item.get("path") or item.get("file") or item.get("name") or ""
+        if str(item).strip():
+            normalized_attachments.append(str(item).strip())
+    attachments = normalized_attachments
     action, cues = detect_action(text)
     mixed = detect_mixed(text)
     if mixed:
@@ -387,25 +438,84 @@ def collect_turns(case: dict, task_text: str) -> list[dict]:
     return []
 
 
-def locate_target(turn: dict, case: dict, docs: list[core.Doc], object_name: str) -> tuple[str, str]:
+def locate_target(turn: dict, case: dict, docs: list[core.Doc], object_name: str,
+                  sub: dict | None = None) -> tuple[str, str]:
+    """Resolve only the source authorized for this turn.
+
+    Explicit turn text wins.  Otherwise current-turn attachments bind the
+    source before any stale case-level manuscript is considered.  Among
+    multiple candidates, a unique object/version match is required; choosing
+    the longest document could silently switch the authorized version.
+    """
+    sub = sub or {}
     for key in ("target_text", "selection", "source_text", "quoted_text"):
         val = turn.get(key)
         if isinstance(val, str) and len(val.strip()) > 10:
             return val, f"turn:{key}"
+
+    candidates = [d for d in docs if d.kind in
+                  ("md", "markdown", "txt", "text", "docx", "json")
+                  and len(d.text.strip()) > 20]
+
+    def named(matches: list[core.Doc]) -> list[core.Doc]:
+        needle = object_name.lower().replace(" ", "-")
+        if not needle:
+            return []
+        return [d for d in matches if needle in d.name.lower().replace(" ", "-")
+                or object_name.lower() in d.name.lower()]
+
+    def versioned(matches: list[core.Doc], version: str) -> list[core.Doc]:
+        if version == "original":
+            pattern = r"(?:original|initial|source|v0*1(?:\D|$))"
+        elif version == "revised":
+            pattern = r"(?:revised|revision|editor|v0*[2-9](?:\D|$)|final)"
+        else:
+            return []
+        return [d for d in matches if re.search(pattern, d.name, re.I)]
+
+    raw_attachments = turn.get("attachments") or turn.get("files") or []
+    if isinstance(raw_attachments, (str, dict)):
+        raw_attachments = [raw_attachments]
+    attachment_names = []
+    for item in raw_attachments:
+        if isinstance(item, dict):
+            item = item.get("path") or item.get("file") or item.get("name") or ""
+        if str(item).strip():
+            attachment_names.append(re.split(r"[\\/]", str(item).strip())[-1])
+    if attachment_names:
+        attached = [d for d in candidates if any(
+            core.norm_key(d.name) == core.norm_key(name) for name in attachment_names)]
+        for matches in (named(attached), versioned(attached, str(sub.get("version") or ""))):
+            if len(matches) == 1:
+                chosen = matches[0]
+                return chosen.text, chosen.path or chosen.doc_id
+        if len(attached) == 1:
+            chosen = attached[0]
+            return chosen.text, chosen.path or chosen.doc_id
+        # Do not fall back to an older case manuscript or an arbitrary
+        # attachment when the current attachment cannot be resolved uniquely.
+        return "", ""
+
+    version = str(sub.get("version") or "")
+    version_keys = {
+        "original": ("original_manuscript", "original_text", "original"),
+        "revised": ("revised_manuscript", "revised_text", "revised"),
+    }
+    for key in version_keys.get(version, ()):
+        val = case.get(key)
+        if isinstance(val, str) and len(val.strip()) > 20:
+            return val, f"case.json:{key}"
     for key in ("manuscript", "draft", "text", "source_text"):
         val = case.get(key)
         if isinstance(val, str) and len(val.strip()) > 20:
             return val, f"case.json:{key}"
-    candidates = [d for d in docs if d.kind in ("md", "markdown", "txt", "text", "docx")
-                  and len(d.text.strip()) > 20]
-    if object_name:
-        named = [d for d in candidates if object_name.lower().replace(" ", "-") in d.name.lower()
-                 or object_name.lower() in d.name.lower()]
-        if named:
-            chosen = max(named, key=lambda d: len(d.text))
+
+    for matches in (named(candidates), versioned(candidates, version)):
+        if len(matches) == 1:
+            chosen = matches[0]
             return chosen.text, chosen.path or chosen.doc_id
-    if candidates:
-        chosen = max(candidates, key=lambda d: len(d.text))
+    if len(candidates) == 1:
+        chosen = candidates[0]
         return chosen.text, chosen.path or chosen.doc_id
     return "", ""
 
@@ -417,27 +527,124 @@ def section_slice(text: str, name: str) -> tuple[str, str]:
                          re.IGNORECASE | re.MULTILINE)
     match = pattern.search(text)
     if not match:
-        return text, f"whole text; section {name!r} not found"
+        return "", f"section {name!r} not found; no substitute scope selected"
     start = match.end()
     nxt = re.search(r"^#{1,6}\s+", text[start:], re.MULTILINE)
     end = start + nxt.start() if nxt else len(text)
     return text[start:end].strip(), f"section {name}"
 
 
+def ordinal_index(cue: str, unit: str, count: int) -> tuple[int | None, str]:
+    """Map an explicit ordinal/P-number to a zero-based unit index."""
+    cue = cue or ""
+    low = cue.lower()
+    if re.search(r"\blast\b", low):
+        index = count - 1
+        label = f"last {unit}"
+    else:
+        number = None
+        word_numbers = {"first": 1, "second": 2, "third": 3,
+                        "fourth": 4, "fifth": 5}
+        for word, value in word_numbers.items():
+            if re.search(rf"\b{word}\b", low):
+                number = value
+                break
+        if number is None:
+            match = re.search(rf"\b{unit}\s+(\d+)\b", low)
+            if match:
+                number = int(match.group(1))
+        if number is None and unit == "paragraph":
+            match = re.search(r"(?<![A-Za-z0-9])P(\d+)\b", cue, re.IGNORECASE)
+            if match:
+                number = int(match.group(1))
+        if number is None:
+            match = re.search(r"第([一二三四五六七八九十\d]+)(?:句|段)", cue)
+            if match:
+                token = match.group(1)
+                numbers = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+                           "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+                number = int(token) if token.isdigit() else numbers.get(token)
+        if number is None:
+            # "this/that" refers to an explicitly supplied selection; retain
+            # the historic first-unit default only for that deictic form.
+            number = 1
+        index = number - 1
+        label = f"{unit} {number}"
+    if index < 0 or index >= count:
+        return None, label
+    return index, label
+
+
+def labeled_paragraph(text: str, label: str) -> str:
+    """Extract an exact Pxx value from JSON or a labelled plain-text block."""
+    label = label.upper()
+
+    def from_node(node) -> str:
+        if isinstance(node, dict):
+            for id_key in ("id", "label", "name", "paragraph_id", "pid"):
+                if str(node.get(id_key) or "").upper() == label:
+                    for text_key in ("text", "content", "body", "paragraph",
+                                     "source_text", "original", "value"):
+                        value = node.get(text_key)
+                        if isinstance(value, str) and value.strip():
+                            return value.strip()
+            for key, value in node.items():
+                if str(key).upper() == label:
+                    if isinstance(value, str) and value.strip():
+                        return value.strip()
+                    if isinstance(value, dict):
+                        for text_key in ("text", "content", "body", "source_text", "original"):
+                            if isinstance(value.get(text_key), str) and value[text_key].strip():
+                                return value[text_key].strip()
+                found = from_node(value)
+                if found:
+                    return found
+        elif isinstance(node, list):
+            for value in node:
+                found = from_node(value)
+                if found:
+                    return found
+        return ""
+
+    try:
+        structured = json.loads(text)
+    except (json.JSONDecodeError, TypeError):
+        structured = None
+    if structured is not None:
+        found = from_node(structured)
+        if found:
+            return found
+    for para in core.split_paragraphs(text):
+        match = re.match(rf"^\s*(?:#+\s*)?{re.escape(label)}\b\s*[:：.\-]?\s*",
+                         para, re.IGNORECASE)
+        if match:
+            return para[match.end():].strip()
+    return ""
+
+
 def scope_text(text: str, sub: dict, turn: dict) -> tuple[str, str]:
     scope = sub.get("scope", "full")
+    cue = str(sub.get("scope_cue") or "")
     if scope == "sentence":
-        for _, _, sent in core.split_sentences(text):
-            if sent.strip():
-                return sent.strip(), "first sentence"
-        return text, "sentence fallback"
+        sentences = [sent.strip() for _, _, sent in core.split_sentences(text) if sent.strip()]
+        index, label = ordinal_index(cue, "sentence", len(sentences))
+        if index is None:
+            return "", f"{label} not found; no substitute scope selected"
+        return sentences[index], label
     if scope == "paragraph":
-        for para in core.split_paragraphs(text):
-            if para.strip() and not para.strip().startswith("#"):
-                return para.strip(), "first paragraph"
-        return text, "paragraph fallback"
+        label_match = re.search(r"(?<![A-Za-z0-9])P\d+\b", cue, re.IGNORECASE)
+        if label_match:
+            labelled = labeled_paragraph(text, label_match.group(0))
+            if labelled:
+                return labelled, f"labelled paragraph {label_match.group(0).upper()}"
+        paragraphs = [p.strip() for p in core.split_paragraphs(text)
+                      if p.strip() and not p.strip().startswith("#")]
+        index, label = ordinal_index(cue, "paragraph", len(paragraphs))
+        if index is None:
+            return "", f"{label} not found; no substitute scope selected"
+        return paragraphs[index], label
     if scope == "section":
-        return section_slice(text, str(sub.get("object") or ""))
+        return section_slice(text, cue or str(sub.get("object") or ""))
     return text, "full text"
 
 
@@ -463,6 +670,8 @@ def perform_action(sub: dict, turn: dict, case: dict, docs: list[core.Doc]) -> d
     decision = sub.get("decision")
     base = {"turn_id": sub["turn_id"], "sub_id": sub["sub_id"],
             "decision": decision, "route": sub.get("route"),
+            "action": sub.get("action"), "object": sub.get("object"),
+            "scope": sub.get("scope"), "version": sub.get("version"),
             "performed": False, "text": None, "notes": []}
     if decision != "trigger" and decision != "no_trigger":
         base["notes"].append("no action is taken until the target or scope is clarified")
@@ -474,7 +683,7 @@ def perform_action(sub: dict, turn: dict, case: dict, docs: list[core.Doc]) -> d
             base.update(performed=True, text=val.strip(),
                         notes=["returned the supplied faithful translation; no edit applied"])
         else:
-            base["notes"].append("no translation text was supplied; this Skill does not machine-translate")
+            base["notes"].append("no translation text was supplied; the deterministic helper does not machine-translate")
         return base
     if sub.get("action") in ("quote", "reviewer_response"):
         quote, source = extract_quote(turn, case, docs)
@@ -487,7 +696,7 @@ def perform_action(sub: dict, turn: dict, case: dict, docs: list[core.Doc]) -> d
         base["notes"].append("legal/medical/safety disclaimer is not edited")
         return base
     if sub.get("action") == "judge_only":
-        text, source = locate_target(turn, case, docs, str(sub.get("object") or ""))
+        text, source = locate_target(turn, case, docs, str(sub.get("object") or ""), sub)
         if not text:
             base["notes"].append("no target text was supplied for judgment")
             return base
@@ -499,11 +708,14 @@ def perform_action(sub: dict, turn: dict, case: dict, docs: list[core.Doc]) -> d
                                "reason": i["reason"]} for i in issues])
         return base
     if sub.get("action") == "edit_defensive":
-        text, source = locate_target(turn, case, docs, str(sub.get("object") or ""))
+        text, source = locate_target(turn, case, docs, str(sub.get("object") or ""), sub)
         if not text:
             base["notes"].append("trigger is authorized, but no target text was supplied")
             return base
         segment, scope_note = scope_text(text, sub, turn)
+        if not segment.strip():
+            base["notes"].append(scope_note + "; no edit performed")
+            return base
         issues = defensive.classify_text(segment, "")
         paragraphs = core.split_paragraphs(segment)
         by_para = {}
@@ -602,11 +814,11 @@ def main(argv: list[str] | None = None) -> int:
     result["uncertainty"] = [
         "Routing is a deterministic cue-based decision; a request with no recognized cue is "
         "routed to clarification or 'not an editing request' rather than guessed.",
-        "The Skill does not edit any text; a trigger authorizes a downstream editor for the "
-        "named target and scope only.",
+        "The deterministic helper changes text only for a trigger sub-request and only within "
+        "that sub-request's named source and scope; faithful and quotation routes are never cleaned.",
     ]
     result["missing"] = []
-    result["clarifications"] = [f"{r['turn_id']}: target, scope or requested version"
+    result["clarifications"] = [f"{r['turn_id']}: action/purpose, target, scope or requested version"
                                 for r in rows if r["decision"] == "clarify"]
     if result["clarifications"]:
         result["uncertainty"].append(

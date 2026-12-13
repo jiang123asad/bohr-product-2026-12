@@ -47,8 +47,14 @@ python scripts/validate.py --input examples/mini_case.json --result /tmp/trackin
 - **Stable work key**: arXiv root > earliest DOI > PMID > title+author+year hash.
 - **Absence is not retraction.** Only an explicit retraction status/flag yields
   `retracted`.
-- **Newly indexed old papers** are a separate subtype and are suppressed by
-  default; they are not presented as new science.
+- **Newly indexed old papers** require `publication_date < window.start` and an
+  actual entry/index date inside the window; a future publication or an
+  `updated_at` timestamp cannot trigger this subtype. They are suppressed by default.
+- **Missing current retrieval is not an empty result.** Previous-only records
+  are `absent`, `status=partial`, and `missing` names the current snapshot. An
+  explicitly empty current snapshot remains a valid observation.
+- **Replay evidence is record-level.** Each change links its exact input record
+  ids, indices, identifiers, source/url, and raw plus parsed date fields.
 - **Alert ids are deterministic**, so reruns do not duplicate alerts even
   without `--state`.
 - **Suppression reasons** are machine-readable: `missing_event_date`,
@@ -86,7 +92,10 @@ or one list tagged with `snapshot`. A snapshot can be a bare list or a dict with
 `scripts/selftest.py` covers 5 previous + 11 current synthetic records, timezone
 boundary cases, retraction vs absence, preprint → published, newly indexed old,
 missing dates, cooldown, alert budget, delivery-state replay, determinism, empty
-and missing input. Current status: `SELF-TEST PASS`.
+and missing input. Added regressions cover future publication dates, entry vs
+update timestamps, unambiguous and ambiguous title relations, conflicting
+identifiers, record-level provenance, missing vs explicitly empty current
+snapshots, and invalid-window validation. Current status: `SELF-TEST PASS`.
 
 ## Maintenance
 

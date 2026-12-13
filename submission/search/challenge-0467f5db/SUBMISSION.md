@@ -102,6 +102,6 @@ python "/skills/weekly-skill/scripts/validate.py" --input /input/case.json \
 - `references/method.md`、`output-contract.md`、`failure-modes.md`
 - `examples/mini_case.json`、`expected.md`（合成，明确标注）
 
-版本 1.1.0。不含账号、令牌、API Key；不依赖作者个人文件或手工步骤。
+版本 1.2.0。不含账号、令牌、API Key；不依赖作者个人文件或手工步骤。
 
 公开作品链接已写入 `GITHUB_URL.txt`：https://github.com/jiang123asad/bohr-product-2026-12/tree/main/submission/search/challenge-0467f5db

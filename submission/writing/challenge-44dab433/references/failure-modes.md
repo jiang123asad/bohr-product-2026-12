@@ -9,6 +9,9 @@ challenge-44dab433
 | 3 | A caveat contains a number or citation: block the deletion and keep the sentence; list the block in `rationale.csv`. |
 | 4 | A repeated limitation appears twice: keep the first, remove the later duplicate, and record both locators. |
 | 5 | A span is ambiguous: keep it and mark `flag`; do not guess that it is redundant. |
+| 6 | `--edits` is a no-op, truncates unrelated findings, leaves any proposed edit unapplied, or deletes a necessary limitation: reject it and return the complete deterministic revision with `partial` and `edits_rejected`. |
+| 7 | An accepted agent rewrite differs from the deterministic wording: report final counts and the complete final sentence, not a stale baseline replacement or character-diff fragment. |
+| 8 | A lock-section bullet says "Keep `exact text` unchanged": only the inline-code source excerpt is locked; the instructional prose is not a second missing lock. |
 
 ## General rules
 

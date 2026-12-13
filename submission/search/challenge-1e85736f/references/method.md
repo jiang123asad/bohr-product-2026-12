@@ -34,6 +34,13 @@ If only one snapshot is supplied, it is treated as **current**, and the previous
 snapshot is empty. This is reported in `missing`, `uncertainty` and
 `status=partial`; the Skill never silently pretends it has a baseline.
 
+Snapshot presence is tracked separately from record count in
+`snapshots.previous.provided` and `snapshots.current.provided`. If previous
+records exist but no current snapshot was supplied, they are `absent`, no alerts
+are sent, and the result is `partial` with `current snapshot` in `missing`. An
+explicitly empty current list/dict is a provided empty retrieval, not a missing
+snapshot.
+
 If no snapshot is supplied but `records` carry a `snapshot` tag
 (`previous`/`current`), the list is split by that tag.
 
@@ -65,6 +72,12 @@ Publication type values: `journal_article`, `review`, `systematic_review`,
 with prefix `10.1101/`, `10.21203/`, `10.48550/` or `10.2139/` is treated as a
 preprint when the type is missing.
 
+For provenance, normalization also retains record `source`/`database`/
+`provider` and `source_url`/`landing_page`/`url`/`link` when present. Structured
+evidence keeps the original field names and raw values for entry, update and
+publication dates alongside their parsed timezone-aware values; no source or
+date is invented when absent.
+
 ## 4. Work identity
 
 ### 4.1 Per-record keys
@@ -76,22 +89,27 @@ pmid:<digits>
 title:<normalised title>|<first-author last name>|<year>
 ```
 
-The title key is only a **fallback** identity. It is never used to merge two
-records in the same snapshot without an exact identifier or an explicit
-relation.
+The title key is only a **fallback** identity. Fuzzy title similarity never
+merges records inside one snapshot. An exact normalized title+author+year match
+can collapse apparent same-snapshot duplicates only when their DOI/arXiv/PMID
+values do not conflict; two different non-empty identifiers of the same kind
+keep the records separate.
 
 ### 4.2 Clustering
 
 1. Union all records sharing an exact identifier.
 2. Union records whose explicit relation reference resolves to another record's
    identifier. References are normalised: DOI (`10.…`), arXiv (`arxiv:…` or
-   `NNNN.NNNNN`), PMID (digits), or title text.
+   `NNNN.NNNNN`), PMID (digits), or title text. A title-valued relation is used
+   only when it resolves to one other work cluster; an ambiguous title shared by
+   multiple clusters is left unmerged.
 3. Cross-snapshot fuzzy match: title similarity ≥ 0.95, first-author last name
    equal when both exist, absolute year difference ≤ 2. This links a preprint
    to its published version when the DOI changed and no explicit relation is
    present.
-4. No same-snapshot fuzzy matching; two papers on the same topic remain two
-   works unless an identifier/relation says otherwise.
+4. No same-snapshot fuzzy matching. Exact title-fallback deduplication is also
+   blocked by conflicting same-kind persistent identifiers; two papers on the
+   same topic therefore remain separate unless trustworthy evidence links them.
 
 ### 4.3 Stable work key
 
@@ -151,8 +169,10 @@ Dates are excluded, so re-indexing a record does not create an `updated`.
 
 `new` subtypes:
 
-- `newly_indexed_old` — publication date < window start and entry date inside
-  the window;
+- `newly_indexed_old` — publication date is strictly before `window.start` and
+  the actual `entry_date` is inside the window. This test does not use
+  `event_date`, because that may be an `updated_at` value. Publication at/after
+  the window end does not qualify as old;
 - `new_publication` — otherwise (including missing publication date).
 
 `absent` is never retraction. A disappearing record can be a database outage, a
@@ -259,7 +279,12 @@ event_date, event_field, in_window, date_missing
 Together with `snapshots.previous.sha256` and `snapshots.current.sha256`, a
 reviewer can recompute the diff: find the record indices, recompute the
 signature, compare the key sets, and reproduce the classification. The
-`evidence` array provides one claim/locator per change and per alert.
+`evidence` array provides one claim/locator per change and per alert. Every
+`kind=change` item additionally has `work_key` and a `records` array covering
+exactly the change members. Each record entry contains `record_id`, snapshot and
+index, title, optional source/url, normalized identifiers, status field/raw/
+normalized values, and `{field, raw, parsed}` for entry, update and publication
+dates. `validate.py` independently compares those values with the input records.
 
 ## 11. Non-goals
 

@@ -7,6 +7,7 @@ December 2026 edition, one per challenge across 11 tracks.
 - Shared design, verification and submission notes: [`submission/README.md`](submission/README.md)
 - Suite status and integrity hashes: [`submission/SUITE_STATUS.md`](submission/SUITE_STATUS.md), [`submission/suite_manifest.json`](submission/suite_manifest.json)
 - Award-priority portfolio: [`submission/AWARD_PORTFOLIO.md`](submission/AWARD_PORTFOLIO.md)
+- Top-10 GitHub reference and optimization review: [`submission/TOP10_GITHUB_OPTIMIZATION.md`](submission/TOP10_GITHUB_OPTIMIZATION.md)
 - Score/rank snapshot: [`submission/SCORE_RANK_REPORT.md`](submission/SCORE_RANK_REPORT.md)
 - Publishing steps: [`PUBLISHING.md`](PUBLISHING.md)
 

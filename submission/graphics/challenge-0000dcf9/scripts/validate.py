@@ -154,18 +154,22 @@ def raster_counts(base, final, edit_boxes, regions):
         a, b = a0.convert("RGBA"), b0.convert("RGBA")
         width = a.width
         outside = protected = changed = 0
+        minx, miny, maxx, maxy = a.width, a.height, -1, -1
         boxes = [tuple(int(v) for v in box) for box in edit_boxes]
         rboxes = [box for box in (region_tuple(r) for r in regions) if box]
-        for index, (pa, pb) in enumerate(zip(a.getdata(), b.getdata())):
+        for index, (pa, pb) in enumerate(zip(fk.pixel_data(a), fk.pixel_data(b))):
             if pa == pb:
                 continue
             y, x = divmod(index, width)
             changed += 1
+            minx, miny = min(minx, x), min(miny, y)
+            maxx, maxy = max(maxx, x), max(maxy, y)
             if not any(x0 <= x < x1 and y0 <= y < y1 for x0, y0, x1, y1 in boxes):
                 outside += 1
             if any(x0 <= x < x1 and y0 <= y < y1 for x0, y0, x1, y1 in rboxes):
                 protected += 1
-        return {"changed": changed, "outside": outside, "protected": protected}
+        return {"changed": changed, "outside": outside, "protected": protected,
+                "changed_bbox": None if maxx < 0 else [minx, miny, maxx + 1, maxy + 1]}
 
 
 def main(argv=None):
@@ -317,6 +321,64 @@ def main(argv=None):
                       f"{counts['protected']} protected pixels changed")
         except Exception as exc:  # noqa: BLE001
             val.check("raster-independent-check", False, str(exc))
+
+    # Verify the advertised visual comparison against the actual decoded or
+    # rendered images, not merely against paths recorded by the runner.
+    if base and os.path.isfile(final):
+        comparison_path = os.path.join(out, "comparison.json")
+        comparison = fk.read_json(comparison_path, {}) or {}
+        val.check("comparison-report", bool(comparison), "comparison.json missing/invalid")
+        before_png = os.path.join(out, "before.png")
+        comparison_png = os.path.join(out, "comparison.png")
+        after_png = os.path.join(out, "figure.png") if is_svg else final
+        val.check("comparison-before-present", os.path.isfile(before_png), "before.png missing")
+        val.check("comparison-sheet-present", os.path.isfile(comparison_png), "comparison.png missing")
+        if comparison:
+            val.check("comparison-source-hashes",
+                      (comparison.get("before") or {}).get("source_sha256") == fk.sha256(base) and
+                      (comparison.get("after") or {}).get("source_sha256") == fk.sha256(after_png),
+                      "comparison provenance does not match actual base/final images")
+            val.check("comparison-image-hashes",
+                      (comparison.get("before") or {}).get("png_sha256") == fk.sha256(before_png)
+                      if os.path.isfile(before_png) else False, "before.png hash mismatch")
+            val.check("comparison-sheet-hash",
+                      (comparison.get("comparison") or {}).get("sha256") == fk.sha256(comparison_png)
+                      if os.path.isfile(comparison_png) else False, "comparison.png hash mismatch")
+        if os.path.isfile(before_png) and os.path.isfile(after_png):
+            try:
+                before_info, after_info = fk.png_info(before_png), fk.png_info(after_png)
+                same_layout = (before_info.get("width"), before_info.get("height")) == \
+                              (after_info.get("width"), after_info.get("height"))
+                pixel = comparison.get("pixel_diff") or {}
+                if same_layout:
+                    counts = raster_counts(before_png, after_png, [], [])
+                    val.check("comparison-pixel-count",
+                              pixel.get("comparable") is True and
+                              pixel.get("pixels_changed") == counts["changed"] and
+                              pixel.get("changed_bbox") == counts["changed_bbox"],
+                              f"report {pixel.get('pixels_changed')}/{pixel.get('changed_bbox')} vs "
+                              f"independent {counts['changed']}/{counts['changed_bbox']}")
+                    pixel_diff = os.path.join(out, "pixel_diff.png")
+                    val.check("comparison-diff-present", os.path.isfile(pixel_diff), "pixel_diff.png missing")
+                    if os.path.isfile(pixel_diff):
+                        from PIL import Image  # type: ignore
+                        with Image.open(pixel_diff) as diff_image:
+                            rgba = diff_image.convert("RGBA")
+                            magenta = sum(1 for p in fk.pixel_data(rgba) if p == (255, 0, 128, 255))
+                            val.check("comparison-diff-pixels",
+                                      rgba.size == (before_info["width"], before_info["height"]) and
+                                      magenta == counts["changed"],
+                                      f"magenta pixels {magenta} vs independent changes {counts['changed']}")
+                else:
+                    val.check("comparison-layout-honesty", pixel.get("comparable") is False and
+                              pixel.get("pixels_changed") is None,
+                              "different layouts must not claim a resized pixel diff")
+                sheet_info = fk.png_info(comparison_png) if os.path.isfile(comparison_png) else {}
+                val.check("comparison-sheet-readable", sheet_info.get("format") == "PNG" and
+                          sheet_info.get("width", 0) > 0 and sheet_info.get("height", 0) > 0,
+                          str(sheet_info))
+            except Exception as exc:  # noqa: BLE001
+                val.check("comparison-independent-check", False, str(exc))
 
     diff = os.path.join(out, "diff.patch")
     val.check("diff-present", os.path.isfile(diff), "diff.patch missing")

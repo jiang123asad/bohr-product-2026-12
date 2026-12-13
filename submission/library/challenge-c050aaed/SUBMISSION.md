@@ -29,19 +29,31 @@
 ### 关键设计
 
 - **页码锚点优先**：`locator = <doc>#p<page>/a<id>`；缺页码时 `page: null`、
-  `anchor_status: unlocated`、`flags: ["page_missing"]`，绝不按正文猜页码。
+  `anchor_status: unlocated`、`flags: ["page_missing"]`，绝不按正文猜页码。兼容 Zotero
+  `pageLabel`、零基 `pageIndex`、`position` 与 `sortIndex`，显示页和物理位置分别保存。
+- **原文证据不丢失**：`quote_original`/`note_original` 保留导出原字符串；若能读取文献正文，
+  另存实际匹配的 `evidence.source_excerpt`。仅允许大小写/空白差异，找不到或页码冲突会标记，
+  不用相似句子冒充原文。
 - **副本 vs 版本**：SHA-256 相同的文档视为同一物理副本，批注归一到 canonical copy；
-  同一 `document_id` 但不同 hash/version 的文档保持独立锚点，v2 批注不会并到 v1。
-- **标签归一**：NFKC → 小写 → 空格/下划线转连字符 → 去噪 → 单数化 → 同义词表
-  （`ML`/`machine learning`/`机器学习` → `machine-learning`；`统计` → `statistics`）。
+  同一 `document_id` 的重复声明不静默覆盖：保留最后声明，并在 `document_conflicts` 记录被覆盖/
+  保留的元数据和恢复方法；不同版本应使用独立 id（如 `paper1_v2`），不按标题相似度合并。
+- **标签归一**：兼容字符串和 Zotero `{"tag": ...}` 对象；NFKC → 小写 → 空格/下划线转
+  连字符 → 去噪 → 完整形式同义词查找 → 必要时再单数化（避免 `statistics` 被误截断）。
+  `ML`/`machine learning`/`机器学习` → `machine-learning`；`统计` → `statistics`。
   每个 raw tag 都保留在 `tag-map.csv`。
-- **保守去重**：必须同 canonical 文档副本、同页、同类型，且 quote hash 相同（无 quote 时
-  note hash 相同）或文本相似度 ≥ 0.97。高亮与页边批注即使同一句也不合并；跨页绝不合并。
+- **保守去重**：必须同 canonical 文档副本、同非空页码、同类型且内容非空，且 quote hash
+  相同（无 quote 时 note hash 相同）或文本相似度 ≥ 0.97。缺页/空内容记录绝不互并；
+  高亮与页边批注即使同一句也不合并；跨页绝不合并。
 - **可解释索引**：`by_tag`、`by_document`、`by_page`、`by_type`、`tokens`、`concepts`；
-  concept 是标签共现的连通分量（Jaccard ≥ 0.34），标签取最高频，明确声明不是本体。
-- **检索有理由**：tag 精确 3 分、部分 1.5；concept 2.5；text 按覆盖率与命中词数计分；
-  命中带 `match_reason` 和原始 page/locator；无结果输出 `no_match`，不返回“最接近”的假证据。
+  concept 是标签共现的连通分量（Jaccard ≥ 0.34），标签取最高频，并在 `relation_basis`
+  逐边保留共现次数和 Jaccard，明确声明不是本体。
+- **检索有理由**：tag 精确 3 分、部分 1.5；concept 2.5；text 按覆盖率与命中词数计分，
+  连续精确短语再加 1.5，避免“同词但散落”与原文证据同分；多标签过滤采用 AND。
+  无 id 查询稳定编号为 Q001/Q002…；命中带 `match_reason`、原始 page/locator 与原文证据；
+  无结果输出 `no_match`，不返回“最接近”的假证据。
 - **重复不删除**：重复批注保留 id 与 `duplicate_of`，只是不进索引/不参与检索。
+- **完整空状态**：即使没有批注，也输出全部六个工件；给定查询保留为带原因的 `no_match`，
+  不让“未运行/无输入”看起来像缺失结果。
 
 ### 适用条件
 
@@ -63,14 +75,20 @@
 | 同页同文去重 | `A007 -> A006`（相同 note） |
 | 跨类型保护 | A003 高亮与 A004 页边批注同句但不合并 |
 | 版本保护 | A009 保持 `paper1_v2` p2，不与 v1 的 A001 合并 |
+| 文档冲突 | 重复 document_id 明确标 `partial`，保留 overridden/kept 元数据与修复方法，并通过校验 |
 | 缺页码 | A008 `page: null`、`page_missing`，未伪造页码 |
 | 标签归一 | `Soil Carbon`/`ML` → `soil-carbon`/`machine-learning`；`统计` → `statistics` |
+| 主题关联依据 | 每个 concept 均带标签对、共现次数和 Jaccard，独立校验拒绝无依据主题 |
 | 检索 | Q1 tag→A001/A003；Q2 text→A003/A004；Q3 concept→A001/A003；Q5 page 4→A005/A006 |
 | no_match | Q4 返回空命中与原因，不编造结果 |
 | 独立校验 `validate.py` | `ok: true`，0 errors |
 | 重复运行 | 命中顺序与 locator 完全一致 |
 | CSV 输入 | 10 条批注、2 个重复组，与 JSON 输入等价 |
-| 空输入 | `status: empty` |
+| Zotero/Pyzotero 合成回归 | `data` 解包、key、tag 对象、position/sortIndex 与原字符串均保留 |
+| 安全去重回归 | 两条同文缺页批注不合并；两条空内容批注不合并；near-text 组通过独立校验 |
+| 证据定位回归 | 实际 source excerpt 与页内原文匹配；罗马页签 `ii` 与 pageIndex→2 分开保存；不可读 PDF 标 `source_unavailable`，不误报原文不匹配 |
+| 检索回归 | 精确短语排在散落同词之前；多标签 AND 仅返回完全满足项；无 id 查询为 Q001/Q002 |
+| 空输入 | `status: empty`，六个工件齐全，查询保留为 `no_match`，独立校验通过 |
 | 缺失 case | `status: error`，退出码 2 |
 | Contract | `reviewer_notes` 保留并列入 `unmapped` |
 
@@ -86,13 +104,13 @@
 ## 文件与复现
 
 - 入口：`SKILL.md`
-- 引擎：`scripts/run.py`（Python 3.10+，仅标准库）
+- 引擎：`scripts/run.py`（Python 3.10+，标准库即可；环境已有 `pypdf` 时可辅助核对 PDF 正文）
 - 校验：`scripts/validate.py`
 - 自测：`scripts/selftest.py`
 - 词表：`assets/tag-synonyms.json`
 - 规则：`references/method.md`、`references/output-contract.md`、`references/failure-modes.md`
 - 示例：`examples/mini_case.json`、`examples/fixtures/`、`examples/expected.md`（合成）
-- 版本：1.0.0
+- 版本：1.1.0
 
 不含账号、令牌、API Key；不依赖作者个人文件或手工步骤。
 

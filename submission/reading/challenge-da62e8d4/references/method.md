@@ -25,10 +25,11 @@ subprocess.run(cmd, cwd=run_dir, env=env, capture_output=True,
 ```
 
 - `cmd` is a list; no shell.
-- `cwd` is `run-NN-<id>/` under `/app/work`.
+- `cwd` is a freshly recreated `run-NN-<id>/` under `/app/work`, so reused work
+  directories cannot contribute stale JSON/CSV metrics.
 - `PYTHONPATH` = `/input` + run dir + existing `PYTHONPATH`.
 - `PYTHONHASHSEED=0`, `OMP_NUM_THREADS=1`, `MKL_NUM_THREADS=1`.
-- Candidate `env` entries override.
+- Candidate `env` entries override; selected effective values and timeout are recorded.
 - Default timeout 120 s; case `timeout` or `--timeout` overrides.
 
 Recorded per candidate: command, path, status, exit code, duration, timeout,
@@ -54,8 +55,10 @@ Status vocabulary:
    `value`/`result`/`reproduced` columns.
 
 First occurrence wins (stdout before JSON before CSV; `setdefault` inside each
-source). A metric is matched by exact normalized name, suffix after a dot, or
-substring; exact wins.
+source). Non-finite values are ignored. A metric is matched by exact normalized
+name or a unique dotted/underscored suffix; ambiguous suffixes return
+`not_reported`. Arbitrary substring matching is not used because it can silently
+select `train_rmse` when the reference intends `test_rmse` (or vice versa).
 
 If a candidate writes decimals with units (`0.35 ms`), only the number is kept;
 the unit must be declared in the reference if it matters.
@@ -65,7 +68,8 @@ the unit must be declared in the reference if it matters.
 Sources:
 
 1. `case.reference_values` / `references` / `paper_values` (list or dict);
-2. `*.csv` rows with metric/value columns;
+2. `*.csv` rows with metric/value columns; optional tolerance, tolerance_type,
+   unit and provenance columns are preserved;
 3. text patterns `RMSE|MAE|MSE|accuracy|R2|AUC|F1|error|loss` followed by a
    number in `.txt/.md` (task.md excluded).
 
@@ -76,7 +80,10 @@ Every reference gets:
 - `tolerance_type` (`relative` default, `absolute`);
 - optional `unit`, `source`, `page`, `paragraph_id`, `quote`.
 
-A per-candidate `reference` overrides the global list for that candidate.
+A per-candidate `reference` overrides the global list for that candidate. Its
+list/dict entries use the same normalization as global references, and effective
+candidate-scoped values are included in the result's reference catalog even when
+no global reference list exists.
 
 **Pre-declared:** tolerance must exist before the run; the Skill never widens it
 after seeing a deviation.
@@ -93,7 +100,10 @@ status    = pass if abs_error <= limit else fail
 ```
 
 `comparison` is one object per candidate x reference. A metric absent from the
-candidate is `not_reported`, never zero.
+candidate is `not_reported`, never zero. The computed `limit`, tolerance type and
+`within_tolerance` are explicit. Metrics recovered after a non-zero exit/timeout
+remain in the diagnostic run log but are compared as `not_reported`, so a crashed
+process cannot be classified as reproduced.
 
 ## 6. Attribution
 

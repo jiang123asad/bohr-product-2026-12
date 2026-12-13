@@ -994,6 +994,12 @@ def _set_png_dpi(png_path: str, dpi: int):
         pass
 
 
+def pixel_data(image):
+    """Return per-pixel tuples across Pillow's getdata API transition."""
+    flattened = getattr(image, "get_flattened_data", None)
+    return flattened() if callable(flattened) else image.getdata()
+
+
 def png_info(path):
     """Return width, height, dpi, mode, has_alpha, nonwhite_fraction."""
     try:
@@ -1004,7 +1010,7 @@ def png_info(path):
             info["has_alpha"] = im.mode in ("RGBA", "LA") or "transparency" in im.info
             rgb = im.convert("RGB")
             small = rgb.resize((min(200, im.width), min(200, im.height)))
-            px = list(small.getdata())
+            px = list(pixel_data(small))
             nonwhite = sum(1 for r, g, b in px if r < 245 or g < 245 or b < 245)
             info["nonwhite_fraction"] = nonwhite / max(1, len(px))
             return info
@@ -1216,6 +1222,26 @@ def contract_compliance(contract, result):
                         .endswith("diff.patch")), None)
             if hit:
                 return str(hit["path"])
+        # Semantic image fields must be resolved before generic extension
+        # matching; otherwise before_after_png incorrectly becomes figure.png.
+        semantic = []
+        if "comparisonreport" in nk:
+            semantic.append("comparison.json")
+        if "comparison" in nk or "beforeafter" in nk or "sidebyside" in nk:
+            semantic.append("comparison.png")
+        if "pixeldiff" in nk or "diffimage" in nk:
+            semantic.append("pixel_diff.png")
+        if nk.startswith("before") or "basepreview" in nk:
+            semantic.append("before.png")
+        if nk.startswith("after") or "finalpreview" in nk:
+            semantic.append("figure.png")
+        for filename in semantic:
+            hit = next((a for a in arts if str(a.get("path", "")).replace("\\", "/")
+                        .lower().endswith(filename)), None)
+            if hit:
+                return str(hit["path"])
+        if semantic:
+            return None
         for token, ext in extmap:
             if token in nk:
                 hit = next((a for a in arts if str(a.get("path", "")).lower().endswith(ext)), None)

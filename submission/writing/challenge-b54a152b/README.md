@@ -16,11 +16,11 @@ Copy this directory to `/skills/weekly-skill` (the evaluator's mount point), or
 run it in place:
 
 ```bash
-python scripts/run.py --input /input/case.json --task /input/task.md \
+python -B scripts/run.py --input /input/case.json --task /input/task.md \
   --out /app/output --work /app/work
-python scripts/validate.py --input /input/case.json \
+python -B scripts/validate.py --input /input/case.json \
   --result /app/output/result.json --report /app/output/validation.json
-python scripts/selftest.py
+python -B scripts/selftest.py
 ```
 
 If `/input/task.md` is absent, pass `--task examples/none.md` or omit `--task`.
@@ -46,7 +46,21 @@ The scripts also accept local paths for development.
 
 `result.json` preserves `case.json.output_contract` verbatim, fills recognized
 keys, sets unknown keys to `null` and lists them in
-`contract_compliance.unmapped`. See `references/output-contract.md`.
+`contract_compliance.unmapped`. Every non-empty claim has a direct `evidence`
+quote and locator; `validate.py` resolves these against the re-read input.
+Explicit `language: zh` localizes the fixed discussion headings. Optional agent
+edits pass through an atomic pre-entry gate: rejected prose never replaces the
+safe baseline, and `edit_gate` plus `blocked_before_entry` rows explain the
+`partial` status. See `references/output-contract.md`.
+
+## Regression coverage
+
+`python -B scripts/selftest.py` covers the English demo, accepted and rejected
+agent passes, clause-level caveat prevention, numeric/citation preservation,
+Chinese rule parity and necessary-caution/named-gap exceptions, localized
+headings, direct evidence mapping, and empty/error validation. The test sets
+`PYTHONDONTWRITEBYTECODE=1` for child processes; the package must not retain
+`__pycache__` or `.pyc` files.
 
 ## Limits
 

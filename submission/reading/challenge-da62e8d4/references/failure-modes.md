@@ -48,6 +48,7 @@ A failed candidate does not stop the others. Its stdout/stderr is retained.
 | Table printed as prose | not parsed; metric not reported |
 | Units attached | number kept; unit must be in reference |
 | Multiple values for one key | first wins; not averaged |
+| Ambiguous `train_rmse`/`test_rmse` for reference `rmse` | `not_reported`; no order-dependent guess |
 | Scientific notation | parsed |
 | NaN/inf string | not parsed as float; metric not reported |
 
@@ -64,7 +65,9 @@ No zero imputation.
 | Reference zero with relative tolerance | limit 0; any nonzero difference fails |
 | All candidates fail identically | `shared_deviation_from_reference`; no proof of cause |
 | One candidate fails, one passes | `implementation_or_parameter_difference` hypothesis |
-| Metric names differ slightly | suffix/substring match; otherwise not reported |
+| Metric names differ slightly | exact or unique suffix match; otherwise not reported |
+| Work directory reused | candidate run directory is recreated; stale metrics are excluded |
+| Failed process prints target metric | diagnostic only; comparison `not_reported`, never a pass |
 
 ## Environment / reproducibility
 

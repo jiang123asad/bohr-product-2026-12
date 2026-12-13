@@ -16,6 +16,7 @@ import argparse
 import difflib
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -27,9 +28,262 @@ import figurekit as fk  # noqa: E402
 
 CHALLENGE_ID = "challenge-0000dcf9"
 ATTR_EDIT_KEYS = ("attribute", "attr", "property", "prop", "key")
-PRESENTATION_PROPS = {"fill", "stroke", "stroke-width", "stroke-dasharray", "opacity",
-                      "fill-opacity", "stroke-opacity", "font-size", "font-family",
-                      "font-weight", "font-style", "text-anchor", "visibility", "display"}
+# Deliberately narrower than SVG-Edit's sanitizer: this is an edit allowlist,
+# not a promise to sanitize an untrusted document.  Unknown/event attributes
+# are rejected instead of being spliced into an otherwise trusted figure.
+PRESENTATION_PROPS = {
+    "fill", "stroke", "color", "stop-color", "flood-color", "lighting-color",
+    "stroke-width", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap",
+    "stroke-linejoin", "stroke-miterlimit", "opacity", "fill-opacity",
+    "stroke-opacity", "stop-opacity", "flood-opacity", "fill-rule", "clip-rule",
+    "font-size", "font-family", "font-weight", "font-style", "text-anchor",
+    "letter-spacing", "word-spacing", "text-decoration", "dominant-baseline",
+    "alignment-baseline", "visibility", "display", "overflow", "paint-order",
+    "vector-effect", "shape-rendering", "image-rendering", "text-rendering",
+    "clip-path", "mask", "filter", "marker-start", "marker-mid", "marker-end",
+}
+TAG_GEOMETRY_ATTRS = {
+    "rect": {"x", "y", "width", "height", "rx", "ry"},
+    "circle": {"cx", "cy", "r"}, "ellipse": {"cx", "cy", "rx", "ry"},
+    "line": {"x1", "x2", "y1", "y2"}, "path": {"d"},
+    "polygon": {"points"}, "polyline": {"points"},
+    "image": {"x", "y", "width", "height", "preserveAspectRatio"},
+    "use": {"x", "y", "width", "height", "href", "xlink:href"},
+    "text": {"x", "y", "dx", "dy", "rotate", "textLength", "lengthAdjust"},
+    "tspan": {"x", "y", "dx", "dy", "rotate", "textLength", "lengthAdjust"},
+    "svg": {"x", "y", "width", "height", "viewBox", "preserveAspectRatio"},
+    "symbol": {"viewBox", "preserveAspectRatio"}, "marker": {"viewBox", "preserveAspectRatio"},
+    "pattern": {"x", "y", "width", "height", "viewBox"},
+    "stop": {"offset"}, "linearGradient": {"x1", "x2", "y1", "y2"},
+    "radialGradient": {"cx", "cy", "r", "fx", "fy"},
+}
+PAINT_ATTRS = {"fill", "stroke", "color", "stop-color", "flood-color", "lighting-color"}
+OPACITY_ATTRS = {"opacity", "fill-opacity", "stroke-opacity", "stop-opacity",
+                 "flood-opacity", "offset"}
+NONNEGATIVE_LENGTH_ATTRS = {"width", "height", "r", "rx", "ry", "stroke-width",
+                            "font-size", "textLength", "stroke-miterlimit"}
+LENGTH_ATTRS = NONNEGATIVE_LENGTH_ATTRS | {
+    "x", "y", "x1", "x2", "y1", "y2", "cx", "cy", "fx", "fy", "dx", "dy",
+    "stroke-dashoffset", "letter-spacing", "word-spacing",
+}
+LOCAL_IRI_ONLY_ATTRS = {"clip-path", "mask", "filter", "marker-start", "marker-mid",
+                        "marker-end", "href", "xlink:href"}
+NUMBER = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+LENGTH_VALUE_RE = re.compile(rf"^{NUMBER}(?:px|pt|pc|mm|cm|in|em|ex|%)?$", re.I)
+NUMBER_TOKEN_RE = re.compile(NUMBER)
+PATH_TOKEN_RE = re.compile(r"[AaCcHhLlMmQqSsTtVvZz]|" + NUMBER)
+TRANSFORM_RE = re.compile(r"(matrix|translate|scale|rotate|skewX|skewY)\s*\(([^)]*)\)")
+
+
+def _covered_tokens(text, token_re):
+    """Tokenize numeric/path syntax and reject every uncovered character."""
+    tokens, pos = [], 0
+    for match in token_re.finditer(text):
+        if not re.fullmatch(r"[\s,]*", text[pos:match.start()]):
+            return None
+        tokens.append(match.group(0))
+        pos = match.end()
+    if not re.fullmatch(r"[\s,]*", text[pos:]):
+        return None
+    for token in tokens:
+        if token[0].isalpha():
+            continue
+        try:
+            if not math.isfinite(float(token)):
+                return None
+        except ValueError:
+            return None
+    return tokens
+
+
+def _valid_length_list(value, allow_empty=False):
+    parts = [p for p in re.split(r"[\s,]+", value.strip()) if p]
+    if not parts:
+        return allow_empty
+    return all(LENGTH_VALUE_RE.fullmatch(p) for p in parts)
+
+
+def _valid_number_list(value):
+    tokens = _covered_tokens(value, NUMBER_TOKEN_RE)
+    return bool(tokens) and all(not t[0].isalpha() for t in tokens)
+
+
+def _valid_path_data(value):
+    if not value.strip():
+        return True
+    tokens = _covered_tokens(value, PATH_TOKEN_RE)
+    if not tokens or not tokens[0][0].isalpha():
+        return False
+    segments, current = [], None
+    for token in tokens:
+        if token[0].isalpha():
+            if current is not None:
+                segments.append(current)
+            current = [token, []]
+        else:
+            current[1].append(token)
+    segments.append(current)
+    arity = {"M": 2, "L": 2, "H": 1, "V": 1, "C": 6, "S": 4,
+             "Q": 4, "T": 2, "A": 7}
+    for command, nums in segments:
+        op = command.upper()
+        if op == "Z":
+            if nums:
+                return False
+            continue
+        n = arity.get(op)
+        if n is None or not nums or len(nums) % n:
+            return False
+        if op == "A" and any(nums[i + 3] not in ("0", "1") or nums[i + 4] not in ("0", "1")
+                             for i in range(0, len(nums), 7)):
+            return False
+    return True
+
+
+def _valid_transform(value):
+    transforms, pos = [], 0
+    for match in TRANSFORM_RE.finditer(value):
+        if not re.fullmatch(r"[\s,]*", value[pos:match.start()]):
+            return False
+        args = _covered_tokens(match.group(2), NUMBER_TOKEN_RE)
+        if args is None:
+            return False
+        transforms.append((match.group(1), args))
+        pos = match.end()
+    if not transforms or not re.fullmatch(r"[\s,]*", value[pos:]):
+        return False
+    for name, args in transforms:
+        valid_counts = {"matrix": (6,), "translate": (1, 2), "scale": (1, 2),
+                        "rotate": (1, 3), "skewX": (1,), "skewY": (1,)}
+        if len(args) not in valid_counts[name]:
+            return False
+    return True
+
+
+def _local_iris_only(value):
+    urls = list(re.finditer(r"url\s*\(\s*([^\s)]+)\s*\)", value, re.I))
+    if not urls or len(urls) != len(re.findall(r"url\s*\(", value, re.I)):
+        return False
+    return all(re.fullmatch(r"#[\w:.-]+", m.group(1)) for m in urls)
+
+
+def validate_svg_attribute(tag_name, attr, value):
+    """Validate an explicitly supported SVG edit without rewriting the document.
+
+    This intentionally validates only the requested replacement value.  It does
+    not claim that the rest of an untrusted SVG has been sanitized.
+    """
+    value = str(value)
+    stripped = value.strip()
+    if attr != "transform" and attr not in PRESENTATION_PROPS and \
+            attr not in TAG_GEOMETRY_ATTRS.get(tag_name, set()):
+        raise ValueError(f"attribute {attr!r} is not allowed on <{tag_name}>")
+    if not stripped or len(value) > 1_000_000 or any(ord(c) < 32 and c not in "\t\n\r" for c in value):
+        raise ValueError(f"attribute {attr!r} has an empty, oversized, or control-character value")
+    if any(c in value for c in "<>&\"'") or any(c in value for c in ";{}"):
+        raise ValueError(f"attribute {attr!r} contains markup/CSS delimiters")
+    if re.search(r"(?:javascript|vbscript|data)\s*:", value, re.I):
+        raise ValueError(f"attribute {attr!r} contains an active/external URI scheme")
+    if "url(" in value.lower() and not _local_iris_only(value):
+        raise ValueError(f"attribute {attr!r} permits only local url(#id) references")
+    if attr in LOCAL_IRI_ONLY_ATTRS:
+        if attr in ("href", "xlink:href"):
+            if not re.fullmatch(r"#[\w:.-]+", stripped):
+                raise ValueError(f"{attr} replacement must be a local #id reference")
+        elif stripped != "none" and not re.fullmatch(r"url\(\s*#[\w:.-]+\s*\)", stripped, re.I):
+            raise ValueError(f"{attr} must be none or one local url(#id) reference")
+    elif attr in PAINT_ATTRS:
+        hex_paint = r"#[0-9A-Fa-f]{3}(?:[0-9A-Fa-f]|[0-9A-Fa-f]{3}(?:[0-9A-Fa-f]{2})?)?"
+        paint = rf"(?:none|transparent|currentColor|context-fill|context-stroke|inherit|{hex_paint}|[A-Za-z]+)"
+        if not re.fullmatch(paint, stripped) and not re.fullmatch(
+                rf"url\(\s*#[\w:.-]+\s*\)(?:\s+{paint})?", stripped, re.I):
+            try:
+                parsed = fk.parse_color(stripped)[0] if re.fullmatch(r"rgba?\([^)]*\)", stripped, re.I) else None
+            except (ValueError, TypeError):
+                parsed = None
+            if parsed is None:
+                raise ValueError(f"unsupported/non-deterministic paint value for {attr}: {stripped!r}")
+    elif attr in OPACITY_ATTRS:
+        try:
+            number = float(stripped[:-1]) / 100 if stripped.endswith("%") else float(stripped)
+        except ValueError:
+            raise ValueError(f"{attr} must be a number from 0 to 1 (or percentage)")
+        if not math.isfinite(number) or not 0 <= number <= 1:
+            raise ValueError(f"{attr} must be a number from 0 to 1 (or percentage)")
+    elif attr == "d":
+        if not _valid_path_data(stripped):
+            raise ValueError("path d has invalid commands, coordinates, or arc flags")
+    elif attr == "points":
+        if not _valid_number_list(stripped) or len(_covered_tokens(stripped, NUMBER_TOKEN_RE)) % 2:
+            raise ValueError("points must contain numeric x/y pairs")
+    elif attr == "viewBox":
+        nums = _covered_tokens(stripped, NUMBER_TOKEN_RE)
+        if not nums or len(nums) != 4 or float(nums[2]) <= 0 or float(nums[3]) <= 0:
+            raise ValueError("viewBox must be four finite numbers with positive width/height")
+    elif attr == "transform":
+        if not _valid_transform(stripped):
+            raise ValueError("unsupported or malformed SVG transform")
+    elif attr in LENGTH_ATTRS:
+        if attr in {"letter-spacing", "word-spacing"} and stripped == "normal":
+            valid = True
+        elif attr in {"x", "y", "dx", "dy"} and tag_name in {"text", "tspan"}:
+            valid = _valid_length_list(stripped, allow_empty=False)
+        else:
+            valid = LENGTH_VALUE_RE.fullmatch(stripped) is not None
+        if not valid:
+            raise ValueError(f"{attr} must be a finite SVG length")
+        if attr in NONNEGATIVE_LENGTH_ATTRS:
+            number = float(re.match(NUMBER, stripped).group(0))
+            if number < 0 or (attr == "stroke-miterlimit" and number < 1):
+                raise ValueError(f"{attr} is outside its non-negative SVG range")
+    elif attr in {"rotate"}:
+        if not _valid_number_list(stripped):
+            raise ValueError("rotate must be a finite number list")
+    elif attr == "stroke-dasharray":
+        if stripped != "none" and not _valid_length_list(stripped):
+            raise ValueError("stroke-dasharray must be none or a list of SVG lengths")
+        if stripped != "none" and any(float(re.match(NUMBER, p).group(0)) < 0
+                                      for p in re.split(r"[\s,]+", stripped) if p):
+            raise ValueError("stroke-dasharray lengths must be non-negative")
+    elif attr == "preserveAspectRatio":
+        align = r"(?:none|xMinYMin|xMidYMin|xMaxYMin|xMinYMid|xMidYMid|xMaxYMid|xMinYMax|xMidYMax|xMaxYMax)"
+        if not re.fullmatch(rf"(?:defer\s+)?{align}(?:\s+(?:meet|slice))?", stripped):
+            raise ValueError("invalid preserveAspectRatio value")
+    elif attr == "lengthAdjust":
+        if stripped not in ("spacing", "spacingAndGlyphs"):
+            raise ValueError("lengthAdjust must be spacing or spacingAndGlyphs")
+    elif attr == "font-family":
+        if not re.fullmatch(r"[^\x00-\x1f;<>{}\[\]()]+", stripped):
+            raise ValueError("font-family contains unsupported CSS syntax")
+    elif attr == "font-weight":
+        if stripped not in ("normal", "bold", "bolder", "lighter") and not re.fullmatch(r"[1-9]\d{0,2}", stripped):
+            raise ValueError("font-weight must be a named weight or 1..999")
+    elif attr == "font-style":
+        if stripped not in ("normal", "italic", "oblique"):
+            raise ValueError("font-style must be normal, italic, or oblique")
+    elif attr == "fill-rule" or attr == "clip-rule":
+        if stripped not in ("nonzero", "evenodd"):
+            raise ValueError(f"{attr} must be nonzero or evenodd")
+    elif attr == "stroke-linecap":
+        if stripped not in ("butt", "round", "square"):
+            raise ValueError("invalid stroke-linecap")
+    elif attr == "stroke-linejoin":
+        if stripped not in ("miter", "round", "bevel", "arcs", "miter-clip"):
+            raise ValueError("invalid stroke-linejoin")
+    elif attr == "text-anchor":
+        if stripped not in ("start", "middle", "end"):
+            raise ValueError("invalid text-anchor")
+    elif attr == "visibility":
+        if stripped not in ("visible", "hidden", "collapse"):
+            raise ValueError("invalid visibility")
+    elif attr == "vector-effect":
+        if stripped not in ("none", "non-scaling-stroke", "non-scaling-size", "non-rotation", "fixed-position"):
+            raise ValueError("invalid vector-effect")
+    elif attr in {"shape-rendering", "image-rendering", "text-rendering", "display", "overflow",
+                  "text-decoration", "dominant-baseline", "alignment-baseline", "paint-order"}:
+        if not re.fullmatch(r"[A-Za-z][A-Za-z -]*", stripped):
+            raise ValueError(f"{attr} must use plain CSS keywords")
+    return attr
 
 
 def replace_style_in_tag(tag_text, prop, value):
@@ -331,9 +585,18 @@ def apply_svg_edit(html, edit):
         value = edit.get("to", edit.get("new"))
     if value is None:
         raise ValueError("attribute edit has no value")
-    new_tag = (replace_style_in_tag(tag_text, attr, str(value))
-               if attr in PRESENTATION_PROPS else
-               fk.replace_or_insert_attr(tag_text, attr, str(value)))
+    tag_match = re.match(r"<(?:[A-Za-z_][\w.-]*:)?([A-Za-z_][\w.-]*)\b", tag_text)
+    if not tag_match:
+        raise ValueError("target start tag has no resolvable SVG element name")
+    validate_svg_attribute(tag_match.group(1), attr, str(value))
+    # Presentation attributes are real SVG attributes, not merely a JSON claim.
+    # Some renderer chains (notably lightweight SVG importers) do not honour a
+    # newly added inline style reliably.  Write the presentation attribute and,
+    # only when an inline declaration already exists, synchronize that too.
+    new_tag = fk.replace_or_insert_attr(tag_text, attr, str(value))
+    style_match = re.search(r"(\sstyle\s*=\s*)(['\"])(.*?)\2", tag_text, re.S)
+    if attr in PRESENTATION_PROPS and style_match and attr in fk.parse_style(style_match.group(3)):
+        new_tag = replace_style_in_tag(new_tag, attr, str(value))
     before = html[span[0]:span[1]]
     new_html = html[:span[0]] + new_tag + html[span[1]:]
     record.update({"before": before, "after": new_tag, "attribute": attr,
@@ -432,7 +695,7 @@ def pixel_difference_proof(before, after, edit_boxes=(), protected_regions=()):
     protected_regions = [tuple(int(float(v)) for v in box) for box in (protected_regions or [])]
     changed = outside = protected = 0
     minx, miny, maxx, maxy = width, height, -1, -1
-    for index, (pa, pb) in enumerate(zip(a.getdata(), b.getdata())):
+    for index, (pa, pb) in enumerate(zip(fk.pixel_data(a), fk.pixel_data(b))):
         if pa == pb:
             continue
         y, x = divmod(index, width)
@@ -448,6 +711,125 @@ def pixel_difference_proof(before, after, edit_boxes=(), protected_regions=()):
             "pixels_changed": changed,
             "pixels_changed_outside_target": outside,
             "pixels_changed_in_protected": protected}
+
+
+def create_visual_comparison(base, final, out_dir, is_svg, after_render_info=None):
+    """Create real before/after/diff images and independently checkable metrics.
+
+    SVG inputs are rendered through the same declared renderer chain as the
+    final preview.  Raster inputs are compared after decoding, so JPEG codec
+    drift remains visible instead of being hidden by a byte-only statement.
+    """
+    from PIL import Image, ImageDraw  # type: ignore
+
+    out_dir = Path(out_dir)
+    before_png = out_dir / "before.png"
+    comparison_png = out_dir / "comparison.png"
+    pixel_diff_png = out_dir / "pixel_diff.png"
+    # Reusing --out must never leave a stale diff that looks like this run's.
+    for generated in (before_png, comparison_png, pixel_diff_png, out_dir / "comparison.json"):
+        discard_file(generated)
+    if is_svg:
+        before_render_info = fk.render_svg_to_png(str(base), str(before_png), dpi=300)
+    else:
+        with Image.open(base) as source:
+            source_info = {"format": source.format, "size": list(source.size)}
+            source.convert("RGBA").save(before_png, "PNG", optimize=False)
+        before_render_info = {"renderer": "Pillow decode", **source_info}
+    with Image.open(before_png) as image:
+        before = image.convert("RGBA")
+        before.load()
+    with Image.open(final) as image:
+        after_format = image.format
+        after = image.convert("RGBA")
+        after.load()
+
+    same_layout = before.size == after.size
+    diff_image = None
+    if same_layout:
+        proof = pixel_difference_proof(before, after)
+        diff_image = Image.new("RGBA", before.size)
+        pixels = []
+        for old, new in zip(fk.pixel_data(before), fk.pixel_data(after)):
+            if old != new:
+                pixels.append((255, 0, 128, 255))
+            else:
+                r, g, b, a = new
+                grey = round((0.2126 * r + 0.7152 * g + 0.0722 * b) * (a / 255) +
+                             255 * (1 - a / 255))
+                shade = max(190, min(250, 190 + round(grey * 0.235)))
+                pixels.append((shade, shade, shade, 255))
+        diff_image.putdata(pixels)
+        diff_image.save(pixel_diff_png, "PNG", optimize=False)
+        pixel_report = {
+            "comparable": True, "path": fk.rel(pixel_diff_png, out_dir),
+            "sha256": fk.sha256(pixel_diff_png), "method": "exact RGBA channel equality",
+            "pixels_changed": proof["pixels_changed"], "changed_bbox": proof["changed_bbox"],
+            "total_pixels": before.width * before.height,
+            "fraction_changed": proof["pixels_changed"] / max(1, before.width * before.height),
+        }
+    else:
+        pixel_report = {
+            "comparable": False, "path": None, "pixels_changed": None, "changed_bbox": None,
+            "reason": f"layout differs: before {before.size}, after {after.size}; no resized fake diff",
+        }
+
+    panels = [before, after]
+    labels = ["BEFORE", "AFTER"]
+    footers = [f"decoded/rendered {before.width} x {before.height} px",
+               f"decoded/rendered {after.width} x {after.height} px"]
+    if diff_image is not None:
+        panels.append(diff_image)
+        labels.append("EXACT RGBA DIFF")
+        footers.append(f"{pixel_report['pixels_changed']} changed pixel(s); magenta = changed")
+    else:
+        placeholder = Image.new("RGBA", (max(before.width, after.width),
+                                        max(before.height, after.height)), (250, 250, 250, 255))
+        ImageDraw.Draw(placeholder).multiline_text((12, 12), "LAYOUT DIFFERENT\nPIXEL DIFF N/A\n(no resizing)",
+                                                  fill=(120, 30, 30, 255), spacing=8)
+        panels.append(placeholder)
+        labels.append("DIFF UNAVAILABLE")
+        footers.append("source dimensions differ; no pixel count claimed")
+
+    # Only the contact-sheet panels are scaled; before.png and pixel_diff.png
+    # retain their original decoded/rendered dimensions for independent checks.
+    cell_w = min(900, max(320, *(im.width for im in panels)))
+    cell_h = min(640, max(200, *(im.height for im in panels)))
+    margin, label_h, footer_h = 12, 28, 28
+    sheet = Image.new("RGB", (margin + 3 * (cell_w + margin), label_h + cell_h + footer_h + 2 * margin),
+                      (242, 244, 247))
+    draw = ImageDraw.Draw(sheet)
+    resampling = getattr(Image, "Resampling", Image).LANCZOS
+    for index, (image, label, footer) in enumerate(zip(panels, labels, footers)):
+        thumb = Image.new("RGBA", image.size, (255, 255, 255, 255))
+        thumb.alpha_composite(image)
+        thumb.thumbnail((cell_w, cell_h), resampling)
+        x0 = margin + index * (cell_w + margin)
+        y0 = margin + label_h
+        draw.text((x0 + 6, margin + 7), label, fill=(20, 25, 35))
+        px = x0 + (cell_w - thumb.width) // 2
+        py = y0 + (cell_h - thumb.height) // 2
+        sheet.paste(thumb.convert("RGB"), (px, py))
+        draw.rectangle((x0, y0, x0 + cell_w - 1, y0 + cell_h - 1), outline=(190, 195, 205))
+        draw.text((x0 + 6, y0 + cell_h + 7), footer, fill=(45, 50, 60))
+    sheet.save(comparison_png, "PNG", optimize=False)
+
+    report = {
+        "schema": "bohrium-graphics/visual-comparison@1",
+        "before": {"source": str(base).replace("\\", "/"), "source_sha256": fk.sha256(base),
+                   "png": fk.rel(before_png, out_dir), "png_sha256": fk.sha256(before_png),
+                   "size": list(before.size)},
+        "after": {"source": str(final).replace("\\", "/"), "source_sha256": fk.sha256(final),
+                  "png": fk.rel(final, out_dir), "png_sha256": fk.sha256(final),
+                  "size": list(after.size), "decoded_format": after_format},
+        "comparison": {"path": fk.rel(comparison_png, out_dir), "sha256": fk.sha256(comparison_png),
+                       "size": list(sheet.size), "display": "BEFORE | AFTER | EXACT RGBA DIFF"},
+        "pixel_diff": pixel_report,
+        "rendering": {"before": before_render_info, "after": after_render_info},
+        "legend": "Contact-sheet panels may be rescaled for viewing; magenta pixels in pixel_diff.png mark exact RGBA changes at source resolution.",
+    }
+    fk.write_json(out_dir / "comparison.json", report)
+    return report
 
 
 def _raster_output_image(im, output_format):
@@ -901,6 +1283,7 @@ def main(argv=None):
     artifacts = [fk.artifact_entry(final_path, output_kind, "locally edited figure"),
                  fk.artifact_entry(os.path.join(out_dir, "changes.json"), "json"),
                  fk.artifact_entry(os.path.join(out_dir, "diff.patch"), "diff")]
+    render_info = None
     if is_svg:
         try:
             render_info = fk.render_svg_to_png(final_path, os.path.join(out_dir, "figure.png"), dpi=300)
@@ -913,9 +1296,33 @@ def main(argv=None):
         artifacts.append(fk.artifact_entry(os.path.join(out_dir, "figure.png"), "png", "preview"))
     else:
         info = fk.png_info(final_path)
+        render_info = {"renderer": "Pillow decode", "file": info}
         expected = "JPEG" if output_ext == ".jpg" else "PNG"
         val.check("raster-render", "error" not in info and info.get("format") == expected,
                   str(info))
+
+    comparison_after = os.path.join(out_dir, "figure.png") if is_svg else final_path
+    try:
+        if is_svg and not os.path.isfile(comparison_after):
+            raise fk.RenderError("cannot create before/after comparison without the final rendered PNG")
+        comparison = create_visual_comparison(base, comparison_after, out_dir, is_svg, render_info)
+        result["visual_comparison"] = {
+            "before": "before.png", "comparison": "comparison.png", "report": "comparison.json",
+            "pixel_diff": comparison["pixel_diff"].get("path"),
+            "pixels_changed": comparison["pixel_diff"].get("pixels_changed"),
+        }
+        for name, kind, description in (
+                ("before.png", "png", "actual base render/decode used for comparison"),
+                ("comparison.png", "png", "real before/after/exact-diff contact sheet"),
+                ("pixel_diff.png", "png", "source-resolution exact RGBA difference"),
+                ("comparison.json", "json", "comparison provenance, dimensions and pixel counts")):
+            artifacts.append(fk.artifact_entry(os.path.join(out_dir, name), kind, description))
+        val.check("comparison:pixel-proof", comparison["pixel_diff"].get("comparable") is True,
+                  comparison["pixel_diff"].get("reason", "exact RGBA comparison available"),
+                  severity="warning" if not comparison["pixel_diff"].get("comparable") else "error")
+    except Exception as exc:  # noqa: BLE001
+        result["uncertainty"].append(f"Before/after comparison failed: {exc}")
+        val.check("comparison:outputs", False, str(exc))
     for version in manifest["versions"]:
         artifacts.append(fk.artifact_entry(version.get("path"), output_kind,
                                            f"version {version.get('id')}"))

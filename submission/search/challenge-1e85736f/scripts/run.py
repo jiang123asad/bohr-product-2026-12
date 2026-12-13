@@ -24,7 +24,7 @@ from pathlib import Path
 from urllib.parse import unquote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 CHALLENGE_ID = "challenge-1e85736f"
 
 TITLE_KEYS = ("title", "article_title", "paper_title", "document_title", "display_name")
@@ -417,28 +417,39 @@ def snapshot_records(value):
 
 
 def extract_snapshots(case):
-    """Return (previous_records, previous_meta, current_records, current_meta, tags)."""
+    """Return records/metadata plus source and explicit snapshot-presence tags.
+
+    Presence is deliberately independent of record count: an explicitly empty
+    current snapshot is a successful empty retrieval, whereas a missing current
+    snapshot is a retrieval failure and must not produce ``status=ok``.
+    """
     prev, cur, prev_meta, cur_meta = [], [], {}, {}
-    tags = {"source": ""}
+    tags = {"source": "", "previous_present": False, "current_present": False}
     if isinstance(case, dict):
         snap = case.get("snapshots") or case.get("snapshot_pair") or case.get("incremental")
         if isinstance(snap, dict):
             prev, prev_meta = snapshot_records(snap.get("previous") or snap.get("prev") or snap.get("before"))
             cur, cur_meta = snapshot_records(snap.get("current") or snap.get("curr") or snap.get("after"))
             tags["source"] = "snapshots"
+            tags["previous_present"] = any(k in snap and snap.get(k) is not None for k in ("previous", "prev", "before"))
+            tags["current_present"] = any(k in snap and snap.get(k) is not None for k in ("current", "curr", "after"))
         elif isinstance(snap, list) and len(snap) >= 2:
             prev, prev_meta = snapshot_records(snap[0])
             cur, cur_meta = snapshot_records(snap[1])
             tags["source"] = "snapshots-list"
+            tags["previous_present"] = snap[0] is not None
+            tags["current_present"] = snap[1] is not None
         if not prev and not cur:
             for key in ("previous_snapshot", "previous_records", "snapshot_previous", "previous"):
                 if key in case:
                     prev, prev_meta = snapshot_records(case.get(key))
+                    tags["previous_present"] = case.get(key) is not None
                     tags["source"] = key
                     break
             for key in ("current_snapshot", "current_records", "snapshot_current", "current"):
                 if key in case:
                     cur, cur_meta = snapshot_records(case.get(key))
+                    tags["current_present"] = case.get(key) is not None
                     tags["source"] = (tags["source"] + "+" + key).strip("+")
                     break
         if not prev and not cur:
@@ -450,20 +461,26 @@ def extract_snapshots(case):
                     role = norm_space(pick(r, ("snapshot", "snapshot_role", "batch"))[0]).lower()
                     if role in ("previous", "prev", "before"):
                         prev.append(r)
+                        tags["previous_present"] = True
                     else:
                         cur.append(r)
+                        tags["current_present"] = True
                 tags["source"] = "snapshot-tagged-records"
-            elif raw:
+            elif raw or any(k in case and case.get(k) is not None for k in ("records", "items")):
                 cur = raw
+                tags["current_present"] = True
                 tags["source"] = "single-snapshot"
     elif isinstance(case, list):
         if len(case) == 2 and all(looks_like_records(x) for x in case):
             prev, _ = snapshot_records(case[0])
             cur, _ = snapshot_records(case[1])
             tags["source"] = "two-lists"
+            tags["previous_present"] = True
+            tags["current_present"] = True
         else:
             cur, _ = snapshot_records(case)
             tags["source"] = "list"
+            tags["current_present"] = True
     return prev, prev_meta, cur, cur_meta, tags
 
 
@@ -567,6 +584,16 @@ def normalize_record(raw: dict, snapshot: str, index: int, tz) -> dict:
     if status == "unknown":
         status = "preprint" if pub_type == "preprint" else "published"
 
+    source_raw, source_key = pick(raw, ("source", "source_name", "database", "provider"))
+    if isinstance(source_raw, dict):
+        source_name = norm_space(pick(source_raw, ("name", "display_name", "id"))[0])
+    else:
+        source_name = norm_space(source_raw)
+    url_raw, url_key = pick(raw, ("source_url", "landing_page", "url", "link"))
+    if isinstance(url_raw, dict):
+        url_raw = pick(url_raw, ("href", "url", "value"))[0]
+    source_url = norm_space(url_raw)
+
     entry_raw, entry_key = pick(raw, ENTRY_DATE_KEYS)
     update_raw, update_key = pick(raw, UPDATE_DATE_KEYS)
     pub_raw, pub_key = pick(raw, PUB_DATE_KEYS)
@@ -616,6 +643,11 @@ def normalize_record(raw: dict, snapshot: str, index: int, tz) -> dict:
         "publication_type_raw": norm_space(ptype_raw),
         "status": status,
         "status_raw": norm_space(status_raw),
+        "status_field": status_key or "",
+        "source_name": source_name,
+        "source_field": source_key or "",
+        "source_url": source_url,
+        "source_url_field": url_key or "",
         "version": norm_space(version),
         "entry_date": entry_dt,
         "entry_date_raw": entry_raw,
@@ -634,6 +666,37 @@ def normalize_record(raw: dict, snapshot: str, index: int, tz) -> dict:
                                               ("doi", doi), ("venue", venue), ("date", event_dt)) if not v],
     }
     return record
+
+
+def record_evidence(rec: dict) -> dict:
+    """Replayable, non-invented provenance for one normalized input record."""
+    return {
+        "record_id": rec["id"],
+        "snapshot": rec["snapshot"],
+        "snapshot_index": rec["snapshot_index"],
+        "title": rec.get("title", ""),
+        "source": rec.get("source_name", ""),
+        "source_field": rec.get("source_field", ""),
+        "url": rec.get("source_url", ""),
+        "identifiers": {
+            "doi": rec.get("doi", ""),
+            "arxiv_id": rec.get("arxiv_id", ""),
+            "pmid": rec.get("pmid", ""),
+        },
+        "dates": {
+            role: {
+                "field": rec.get(f"{role}_field", ""),
+                "raw": rec.get(f"{role}_date_raw"),
+                "parsed": iso(rec.get(f"{role}_date")),
+            }
+            for role in ("entry", "update", "publication")
+        },
+        "status": {
+            "field": rec.get("status_field", ""),
+            "raw": rec.get("status_raw", ""),
+            "normalized": rec.get("status", ""),
+        },
+    }
 
 
 def assign_unique_ids(records):
@@ -753,10 +816,24 @@ class UnionFind:
 def cluster_records(records):
     uf = UnionFind(len(records))
     key_map = {}
+    title_map = {}
     for i, rec in enumerate(records):
+        if rec.get("title_key"):
+            title_map.setdefault(rec["title_key"], []).append(i)
         for key in record_keys(rec):
             if key in key_map:
-                uf.union(i, key_map[key])
+                other = key_map[key]
+                # A normalized title fallback may collapse exact duplicates,
+                # but it must never override conflicting persistent identifiers
+                # on two records from the same snapshot.
+                other_rec = records[other]
+                title_id_conflict = (
+                    key.startswith("title:") and rec["snapshot"] == other_rec["snapshot"]
+                    and any(rec.get(field) and other_rec.get(field) and rec[field] != other_rec[field]
+                            for field in ("doi", "arxiv_id", "pmid"))
+                )
+                if not title_id_conflict:
+                    uf.union(i, other)
             else:
                 key_map[key] = i
 
@@ -778,6 +855,13 @@ def cluster_records(records):
             for key in matches:
                 if key in key_map and key_map[key] != i:
                     uf.union(i, key_map[key])
+            # Title-valued relations are explicit evidence, but an ambiguous
+            # title shared by multiple work clusters must not merge them all.
+            title = norm_title(ref)
+            candidates = [j for j in title_map.get(title, []) if uf.find(j) != uf.find(i)] if title else []
+            candidate_roots = {uf.find(j) for j in candidates}
+            if len(candidate_roots) == 1:
+                uf.union(i, candidates[0])
 
     # fuzzy cross-snapshot matching (preprint -> published, title variants)
     prev_idx = [i for i, r in enumerate(records) if r["snapshot"] == "previous"]
@@ -966,9 +1050,16 @@ def change_subtype(prev, cur, change_type, window):
             return "new_version"
         return "metadata_update"
     if change_type == "new":
-        pub_in = in_window(cur.get("publication_date"), window) if cur.get("publication_date") else None
-        entry_in = in_window(cur.get("event_date"), window)
-        if pub_in is False and entry_in is True:
+        # Publication, indexing and update timestamps answer different
+        # questions. Only publication *before start* plus an actual entry/index
+        # event inside the window is late-indexed old literature. In particular,
+        # a future publication is not "old", and updated_at cannot impersonate
+        # the record's entry date.
+        pub_dt = cur.get("publication_date")
+        pub_before_start = bool(pub_dt and window.get("start_dt") and pub_dt < window["start_dt"])
+        entry_dt = cur.get("entry_date")
+        entry_in = in_window(entry_dt, window) if entry_dt else None
+        if pub_before_start and entry_in is True:
             return "newly_indexed_old"
         return "new_publication"
     return ""
@@ -1351,6 +1442,8 @@ def run(case_path: Path, task_path: Path, out_dir: Path, state_path: Path | None
         failures.append("window end is not after window start")
     if not prev_raw:
         failures.append("previous snapshot is empty or absent; every current work is reported as new")
+    if prev_raw and not snapshot_source.get("current_present"):
+        failures.append("current snapshot is absent; previous-only works are reported as absent, not as a successful empty retrieval")
     undated = [c["work_key"] for c in changes if c["date_missing"]]
     if undated:
         failures.append(f"{len(undated)} change(s) have no usable date and are not alerted")
@@ -1366,19 +1459,29 @@ def run(case_path: Path, task_path: Path, out_dir: Path, state_path: Path | None
 
     evidence = []
     for change in changes:
+        member_ids = change["previous_record_ids"] + change["current_record_ids"]
         evidence.append({
+            "kind": "change",
+            "work_key": change["work_key"],
             "claim": f"{change['work_key']} -> {change['change_type']} ({change['change_subtype'] or 'n/a'})",
             "source": str(case_path),
             "locator": f"previous={change['snapshot_indices']['previous']} current={change['snapshot_indices']['current']} key={change['key_derivation']['stable_key']}",
+            "records": [record_evidence(by_id[rid]) for rid in member_ids],
         })
     for alert in alerts["to_send"]:
         evidence.append({
+            "kind": "alert",
+            "work_key": alert["work_key"],
+            "alert_id": alert["alert_id"],
             "claim": f"alert {alert['alert_id']} sent for {alert['work_key']} ({alert['severity']})",
             "source": "derived:alerts",
             "locator": alert["evidence_locator"],
         })
     for item in alerts["suppressed"]:
         evidence.append({
+            "kind": "suppressed_alert",
+            "work_key": item["work_key"],
+            "alert_id": item["alert_id"],
             "claim": f"alert {item['alert_id']} suppressed: {item['reason']}",
             "source": "derived:alerts",
             "locator": item["work_key"],
@@ -1391,6 +1494,8 @@ def run(case_path: Path, task_path: Path, out_dir: Path, state_path: Path | None
             missing.append(f"{field}: missing on {n}/{len(records)} record(s)")
     if not prev_raw:
         missing.append("previous snapshot")
+    if prev_raw and not snapshot_source.get("current_present"):
+        missing.append("current snapshot")
     if not window["provided"]:
         missing.append("window start/end")
 
@@ -1417,8 +1522,10 @@ def run(case_path: Path, task_path: Path, out_dir: Path, state_path: Path | None
         "window": {k: v for k, v in window.items() if k not in ("tz", "start_dt", "end_dt")},
         "snapshots": {
             "source": snapshot_source,
-            "previous": {"records": len(prev_raw), "sha256": snapshot_hashes["previous"], "meta": prev_meta},
-            "current": {"records": len(cur_raw), "sha256": snapshot_hashes["current"], "meta": cur_meta},
+            "previous": {"provided": snapshot_source.get("previous_present", False),
+                         "records": len(prev_raw), "sha256": snapshot_hashes["previous"], "meta": prev_meta},
+            "current": {"provided": snapshot_source.get("current_present", False),
+                        "records": len(cur_raw), "sha256": snapshot_hashes["current"], "meta": cur_meta},
         },
         "counts": counts,
         "changes": changes,

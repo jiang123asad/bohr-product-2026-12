@@ -22,8 +22,9 @@ python -B scripts/demo.py --out demo_output_run2
 
 1. **两轮编辑与版本链**：`v0 -> r1 -> r2`，每轮显示父版本、提交状态、哈希前缀及真实文件路径。
 2. **保护检查**：`#bg`、`#axis` 在编辑前后的子树哈希；子树覆盖全部后代。
-3. **真实输出**：最终 SVG、由最终 SVG 渲染的 PNG、`diff.patch`、编辑记录、版本清单、结果与独立校验报告。
-4. **耗时与能力边界**：通常数秒内完成；超过 60 秒返回失败，不以静态截图冒充运行结果。
+3. **真实前后对照**：`before.png`、`comparison.png`、`pixel_diff.png` 和 `comparison.json`；打印精确变化像素数与 bbox，差异图由本次 base/final 渲染产生。
+4. **真实输出**：最终 SVG、由最终 SVG 渲染的 PNG、`diff.patch`、编辑记录、版本清单、结果与独立校验报告。
+5. **耗时与能力边界**：通常数秒内完成；超过 60 秒返回失败，不以静态截图冒充运行结果。
 
 成功的末行类似：
 
@@ -39,13 +40,15 @@ ROADSHOW PASS: status=ok, elapsed=...s
 - 目标是保护元素本身、保护元素的后代/祖先，或与保护区域相交时，整轮拒绝。
 - 编辑后再次检查保护子树、编辑后区域及目标外内容；任何保护复验失败都删除候选文件，不推进 `current`，不提交危险版本。
 - 独立 edit 失败可保留其他成功 edit，但只要必需编辑未完成、渲染失败或必需契约字段未映射，整体 `status` 就不会是 `ok`。
-- `output_contract.diff` 显式映射到 `diff.patch`；校验器按输入类型验收 SVG、PNG 或 JPEG。
+- `output_contract.diff` 显式映射到 `diff.patch`；对照字段映射到真实 `comparison.png`/`pixel_diff.png`/`comparison.json`，校验器按输入类型验收 SVG、PNG 或 JPEG并独立重算视觉差异。
 
 ## 能做什么 / 不能做什么
 
 | 能力 | 边界 |
 |---|---|
 | SVG 指定 id 的文字、颜色、线宽等局部修改 | 需要未压缩、可解析的 UTF-8 SVG；不是任意语义重绘 |
+| 安全几何、`d`/`points`/`transform` 与本地 IRI 编辑 | 白名单和值语法校验；事件/外部 URI/`replace_with` 仍拒绝 |
+| 真实前后三联图和精确 RGBA 差异 | 同尺寸才生成 `pixel_diff.png`；尺寸不同不伪造像素计数 |
 | 多轮版本链、失败回滚、保护子树验证 | 不覆盖已有版本 id；失败轮次不进入版本链 |
 | PNG/JPEG 有界重着色 | 不是对象级编辑，不恢复被遮挡内容，不创造材质或形状 |
 | PNG 全通道像素证明 | 直接比较 RGBA 四通道，不依赖 RGBA `getbbox()`，不强制 numpy |

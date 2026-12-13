@@ -5,17 +5,24 @@
 | Situation | Behaviour |
 |---|---|
 | `case.json` missing/invalid | `status: error`, exit 2 |
-| No annotations inline or in `annotations.json`/`.csv` | `status: empty`, no rows |
-| Empty CSV | `status: empty` |
-| Annotation file unreadable | `status: empty`; the file is still listed in `sources`; uncertainty notes it |
+| No annotations inline or in `annotations.json`/`.csv` | `status: empty`, all six artifacts with empty indexes; supplied queries get `no_match` |
+| Empty CSV | `status: empty`, complete empty artifacts |
+| Annotation file unreadable | `status: empty`; no annotation content is invented and available inputs remain in `sources` |
 
 ## Anchors
 
 | Situation | Behaviour |
 |---|---|
-| `page` missing | `page: null`, `anchor_status: unlocated`, `page_missing` flag, status `partial` |
-| `page: "p. 12"` | parsed to 12; original `anchor` retained |
+| `page` missing but zero-based `pageIndex` present | deterministic `pageIndex + 1`, original `page_label` retained, `page_from_index` flag |
+| `page` and page index missing | `page: null`, `anchor_status: unlocated`, `page_missing` flag, status `partial` |
+| `page: "p. 12"` | parsed to 12; original `page_label` retained |
+| Quote differs only by whitespace/case | actual source substring in `evidence.source_excerpt`; original string also retained |
+| Quote absent from supplied document | `quote_not_found`, status `partial`; no substitute evidence |
+| PDF/binary text unavailable | `source_unavailable`; never decode arbitrary binary bytes as evidence or flag a false quote mismatch |
+| Quote found on another explicitly mapped page | `page_quote_mismatch`; supplied page is retained for manual review |
 | `page: 0` | kept as 0; flagged only if the source treats 0 as invalid — the Skill does not assume page numbering |
+| Two unlocated annotations with the same quote | never merged |
+| Two empty-content annotations on the same page | never merged; both flagged `empty_content` |
 | Two annotations on different pages with the same quote | never merged |
 | Duplicate download (same SHA-256) | re-anchored to canonical copy; page unchanged |
 | Revised version (different SHA-256) | separate anchor; version preserved |
@@ -29,6 +36,7 @@ phrase matching would be a guess, so it is not done.
 | Situation | Behaviour |
 |---|---|
 | Tag absent from the synonym table | mechanically normalised (lower-case, hyphen, singular), kept |
+| Zotero tag objects / `Statistics` | read `{"tag": ...}`; explicit complete-form synonym lookup precedes singularisation |
 | Tag is only punctuation | dropped |
 | More than 12 tags | first 12 kept, order preserved |
 | Unknown annotation type | `type: "unknown"`; not merged with highlights |
@@ -46,7 +54,8 @@ phrase matching would be a guess, so it is not done.
 | Same quote, highlight vs margin note | kept separate |
 | Similar quote (>= 0.97) but different type | kept separate |
 | Transitive chain A~B, B~C | union-find puts all in one group |
-| Duplicate id | suffix `#2`, both retained |
+| Duplicate annotation id | suffix `#2`, both retained |
+| Repeated document id | last declaration retained; overridden/kept metadata and distinct-version-id recovery recorded in `document_conflicts`; status `partial` |
 | Duplicate annotation is retrieved | excluded from index; only canonical hits |
 
 ## Retrieval
@@ -55,7 +64,10 @@ phrase matching would be a guess, so it is not done.
 |---|---|
 | Query tag not present | `no_match` with reason; no nearest-tag fallback |
 | Query text token absent | `no_match` |
-| Filter `page` matches nothing | `no_match` |
+| Filter `page` matches nothing | `no_match` with filter-aware reason |
+| Multiple `tags` filters | all must match after normalisation (AND); no partial-filter hit |
+| Same terms in different order/adjacency | both may match, but exact multi-term phrase receives an explicit 1.5 boost |
+| Id-less queries | unique `Q001`, `Q002`, ... in input order |
 | Concept query with no cluster | falls back to exact tag; otherwise `no_match` |
 | Empty query | `no_match`, reason `Empty query.` |
 | Duplicated query id | result keeps both; validator flags |

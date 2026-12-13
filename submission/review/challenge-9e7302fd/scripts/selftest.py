@@ -179,6 +179,10 @@ def main():
             failures.append(f"clean RCT not ok/low with zero issues: {clean['summary']}")
         if clean_domains["statistics"]["status"] != "pass" or clean_domains["reporting"]["status"] != "pass":
             failures.append("clean RCT has unsupported statistics/reporting concern")
+        clean_facets = {row["facet"]: row["status"] for row in clean.get("reporting_facets", [])}
+        if clean_facets != {"sample_size_basis": "not_reported",
+                            "variable_definitions": "not_reported"}:
+            failures.append(f"clean RCT coverage facets changed unexpectedly: {clean_facets}")
         if not clean_domains["design"]["locator"].endswith("/s1") or \
                 not clean_domains["randomization"]["locator"].endswith("/s2") or \
                 not clean_domains["missing_data"]["locator"].endswith("/s3"):
@@ -266,6 +270,73 @@ def main():
         missing_row = next(row for row in imputation["checklist"] if row["domain"] == "missing_data")
         if missing_issues or missing_row["status"] != "pass":
             failures.append("multiple imputation was incorrectly flagged as handling not described")
+
+    cross_outcome = execute_synthetic(
+        "cross-outcome-local",
+        clean_methods + "\n\n# Results\n"
+        "Outcome A used a t-test after checking normality and had a mean difference of "
+        "2.1 (95% CI 0.5 to 3.7; p = 0.03). "
+        "Outcome B used a t-test and had p = 0.04. "
+        "Outcome C had a mean difference of 1.8 (99% CI 0.2 to 3.4; p = 0.04). "
+        "Outcome D had a mean difference of 2.1 (95% CI 0.5 to 3.7; p = 0.20). "
+        "Outcome E used a t-test and had a mean difference of 1.4 (p = 0.04). "
+        "Outcome F had a mean difference of 0.9 (90% CI 0.1 to 1.7; p = 0.10).")
+    if cross_outcome:
+        expected_local = (
+            ("statistics", "low", "Outcome B"),
+            ("statistics", "low", "Outcome E"),
+            ("reporting", "medium", "Outcome D"),
+            ("effect_size", "medium", "Outcome B"),
+            ("effect_size", "low", "Outcome E"),
+        )
+        actual_local = [(issue["domain"], issue["severity"], issue["quote"])
+                        for issue in cross_outcome["issues"]]
+        if len(actual_local) != len(expected_local):
+            failures.append(f"cross-outcome review count/order changed unexpectedly: {actual_local}")
+        for domain, severity, label in expected_local:
+            if not any(issue["domain"] == domain and issue["severity"] == severity and
+                       label in (issue["quote"] or "") for issue in cross_outcome["issues"]):
+                failures.append(f"missing local {domain}/{severity} issue for {label}")
+        if any(any(label in (issue["quote"] or "") for label in ("Outcome A", "Outcome C", "Outcome F"))
+               for issue in cross_outcome["issues"]):
+            failures.append("a complete 90/95/99% CI outcome was used or flagged incorrectly")
+        consistency = [issue for issue in cross_outcome["issues"]
+                       if issue["domain"] == "reporting" and "Outcome D" in issue["quote"]]
+        if len(consistency) != 1 or "manual consistency review" not in consistency[0]["finding"] or \
+                "does not prove" not in consistency[0]["recommendation"]:
+            failures.append("95% CI excludes 0 with p=0.20 did not get a conservative review")
+        rows = cross_outcome["stats_inventory"]
+        row_c = next((row for row in rows if "Outcome C" in row["quote"]), {})
+        row_f = next((row for row in rows if "Outcome F" in row["quote"]), {})
+        if row_c.get("ci_levels") != [99] or not row_c.get("confidence_interval") or \
+                row_f.get("ci_levels") != [90] or not row_f.get("confidence_interval"):
+            failures.append(f"90/99% CI levels were not inventoried: {row_c} / {row_f}")
+
+    consistency_only = execute_synthetic(
+        "ci-p-consistency-only",
+        clean_methods + "\n\n# Results\n"
+        "We used a t-test after checking normality and equal variance, and found a mean difference "
+        "of 2.1 (95% CI 0.5 to 3.7; p = 0.20).")
+    if consistency_only:
+        consistency_issues = consistency_only["issues"]
+        if len(consistency_issues) != 1 or consistency_issues[0]["domain"] != "reporting" or \
+                consistency_issues[0]["severity"] != "medium" or \
+                consistency_only["overall"] != "medium" or \
+                "manual consistency review" not in consistency_issues[0]["finding"]:
+            failures.append(f"standalone CI/p review produced side effects: {consistency_issues}")
+
+    facets = execute_synthetic(
+        "reporting-facets",
+        "# Methods\nWe conducted a randomized controlled trial with 30 participants. "
+        "Participants were randomly assigned to treatment or control, and outcome assessors were blinded. "
+        "There were no missing data. The sample size was calculated for 80% power using an "
+        "anticipated difference from a pilot study. The primary outcome was defined as change "
+        "from baseline and measured using a calibrated scale.\n\n" + clean_results)
+    if facets:
+        facet_rows = {row["facet"]: row for row in facets.get("reporting_facets", [])}
+        if facets["issues"] or set(facet_rows) != {"sample_size_basis", "variable_definitions"} or \
+                any(row["status"] != "pass" or not row["locator"] for row in facet_rows.values()):
+            failures.append(f"sample-size/variable-definition facets were not located: {facet_rows}")
 
     missing_pdf = execute_synthetic("missing-pdf", manuscript={"path": "missing.pdf"})
     if missing_pdf:

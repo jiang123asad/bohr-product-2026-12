@@ -444,6 +444,11 @@ def _task_lock_texts(task_text: str) -> list[str]:
         for bullet in bullets:
             if re.fullmatch(r"`[^`]+`", bullet.strip()):
                 continue
+            # In "- Keep `exact source` unchanged", only the code span is a
+            # lock.  Treating the instructional bullet itself as source text
+            # creates a false not-found conflict while the real lock is present.
+            if re.search(r"`[^`]+`", bullet):
+                continue
             value = bullet.strip()
             if ((len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'")
                     or (value.startswith("“") and value.endswith("”"))):
@@ -611,10 +616,10 @@ def build_edit_policy(case: dict, task_text: str, manuscript: str) -> dict:
     }
 
 
-def _changed_ranges(before: str, after: str):
+def _changed_ranges(before: str, after: str, include_equal: bool = False):
     matcher = difflib.SequenceMatcher(None, before, after, autojunk=False)
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-        if tag != "equal":
+        if include_equal or tag != "equal":
             yield tag, i1, i2, j1, j2
 
 
@@ -637,6 +642,197 @@ def revision_bound_violations(before: str, after: str, policy: dict) -> list[str
             if overlap or insertion_inside:
                 violations.append(f"{tag} at {start}:{end} intersects locked text {lock_start}:{lock_end}")
     return list(dict.fromkeys(violations))
+
+
+ACTIONABLE_ACTIONS = {"remove", "rewrite", "remove_unverified"}
+WHOLE_SENTENCE_REMOVE_CATEGORIES = {
+    "unsourced_alternative", "unsourced_alternative_zh", "generic_caution",
+    "generic_future_work", "generic_future_work_zh", "repeated_limitation",
+}
+
+
+def attach_source_offsets(manuscript: str, issues: list[dict]) -> list[str]:
+    """Attach absolute raw-source offsets after ``revise_manuscript`` mapping.
+
+    These offsets make the final response auditable without trusting a claim
+    that a proposed edit was applied.  A mismatch is an error, never a reason
+    to clamp a range and silently authorize a different part of the source.
+    """
+    errors: list[str] = []
+    paragraphs = core.paragraph_spans(manuscript)
+    for issue in issues:
+        issue_id = issue.get("issue_id", "unknown")
+        paragraph = issue.get("paragraph")
+        if not isinstance(paragraph, int) or not 1 <= paragraph <= len(paragraphs):
+            errors.append(f"{issue_id}: invalid source paragraph {paragraph!r}")
+            continue
+        base = paragraphs[paragraph - 1]["start"]
+        raw = paragraphs[paragraph - 1]["text"]
+        ranges = {}
+        for prefix in ("span", "sentence"):
+            start = issue.get(f"{prefix}_start")
+            end = issue.get(f"{prefix}_end")
+            if not isinstance(start, int) or not isinstance(end, int) or not 0 <= start <= end <= len(raw):
+                errors.append(f"{issue_id}: invalid raw {prefix} offsets {start!r}:{end!r}")
+                continue
+            ranges[prefix] = (base + start, base + end)
+        if len(ranges) != 2:
+            continue
+        for prefix, (start, end) in ranges.items():
+            issue[f"source_{prefix}_start"] = start
+            issue[f"source_{prefix}_end"] = end
+        raw_span = manuscript[ranges["span"][0]:ranges["span"][1]]
+        raw_sentence = manuscript[ranges["sentence"][0]:ranges["sentence"][1]]
+        if core.norm_ws(raw_span) != core.norm_ws(issue.get("span", "")):
+            errors.append(f"{issue_id}: source span offsets do not match the recorded span")
+        if core.norm_ws(raw_sentence) != core.norm_ws(issue.get("sentence_text", "")):
+            errors.append(f"{issue_id}: source sentence offsets do not match the recorded sentence")
+    return list(dict.fromkeys(errors))
+
+
+def _proposed_action(issue: dict) -> str:
+    return issue.get("proposed_action") or issue.get("decision_action") or issue.get("action", "keep")
+
+
+def _source_range(issue: dict, prefix: str) -> tuple[int, int] | None:
+    start = issue.get(f"source_{prefix}_start")
+    end = issue.get(f"source_{prefix}_end")
+    if isinstance(start, int) and isinstance(end, int) and 0 <= start <= end:
+        return start, end
+    return None
+
+
+def _decision_target(issue: dict) -> tuple[int, int] | None:
+    action = _proposed_action(issue)
+    whole_sentence = (action == "remove_unverified" or
+                      (action == "remove" and issue.get("category") in WHOLE_SENTENCE_REMOVE_CATEGORIES))
+    return _source_range(issue, "sentence" if whole_sentence else "span")
+
+
+def _change_touches(tag: str, start: int, end: int, target: tuple[int, int],
+                    include_boundaries: bool = False) -> bool:
+    a, b = target
+    if start == end:
+        return a <= start <= b if include_boundaries else a < start < b
+    return start < b and a < end
+
+
+def revision_decision_violations(before: str, after: str, issues: list[dict]) -> list[str]:
+    """Verify that the final bytes implement each recorded decision.
+
+    A no-op ``--edits`` file must not retain a ``remove`` row and a successful
+    summary.  Conversely, keep/flag spans may not be silently rewritten by an
+    agent pass.  Removal may become a rewrite only when the final text actually
+    replaces the target; the rationale is reconciled accordingly below.
+    """
+    changes = list(_changed_ranges(before, after))
+    violations: list[str] = []
+    for issue in issues:
+        issue_id = issue.get("issue_id", "unknown")
+        proposed = _proposed_action(issue)
+        actual = issue.get("action", proposed)
+        target = _decision_target(issue)
+        if target is None:
+            violations.append(f"{issue_id}: missing source offsets for decision audit")
+            continue
+        changed = any(_change_touches(tag, i1, i2, target)
+                      for tag, i1, i2, j1, j2 in changes)
+        if proposed in ACTIONABLE_ACTIONS:
+            if not changed:
+                violations.append(f"{issue_id}: final response leaves proposed {proposed} target unchanged")
+            if proposed == "rewrite" and actual != "rewrite":
+                violations.append(f"{issue_id}: proposed rewrite has final action {actual!r}")
+            elif proposed in ("remove", "remove_unverified") and actual not in (proposed, "rewrite"):
+                violations.append(f"{issue_id}: proposed {proposed} has inconsistent final action {actual!r}")
+        else:
+            span = _source_range(issue, "span")
+            if actual != proposed:
+                violations.append(f"{issue_id}: retained decision changed from {proposed!r} to {actual!r}")
+            if span and any(_change_touches(tag, i1, i2, span)
+                            for tag, i1, i2, j1, j2 in changes):
+                violations.append(f"{issue_id}: final response changes a {proposed} span")
+    return list(dict.fromkeys(violations))
+
+
+def revision_target_violations(before: str, after: str, issues: list[dict]) -> list[str]:
+    """Limit revisions to sentences with an actionable defensive decision."""
+    changes = list(_changed_ranges(before, after))
+    targets = [_source_range(issue, "sentence") for issue in issues
+               if _proposed_action(issue) in ACTIONABLE_ACTIONS]
+    targets = [target for target in targets if target is not None]
+    # SequenceMatcher may combine several adjacent sentence deletions into one
+    # opcode.  Merge targets only across whitespace; an untouched proposition
+    # or necessary limitation between two targets can never be swallowed.
+    merged_targets: list[list[int]] = []
+    for start, end in sorted(targets):
+        if (merged_targets and start >= merged_targets[-1][1]
+                and not before[merged_targets[-1][1]:start].strip()):
+            merged_targets[-1][1] = max(merged_targets[-1][1], end)
+        else:
+            merged_targets.append([start, end])
+    targets = [(start, end) for start, end in merged_targets]
+    retained = [_source_range(issue, "span") for issue in issues
+                if _proposed_action(issue) not in ACTIONABLE_ACTIONS]
+    retained = [target for target in retained if target is not None]
+    violations: list[str] = []
+    for tag, start, end, j1, j2 in changes:
+        if not any((a <= start <= b) if start == end else (a <= start and end <= b)
+                   for a, b in targets):
+            violations.append(f"{tag} at {start}:{end} is outside actionable defensive sentences")
+        for lock_start, lock_end in retained:
+            if ((start < lock_end and lock_start < end)
+                    or (start == end and lock_start < start < lock_end)):
+                violations.append(f"{tag} at {start}:{end} intersects retained/flagged text {lock_start}:{lock_end}")
+    return list(dict.fromkeys(violations))
+
+
+def _target_projection(after: str, changes: list[tuple], target: tuple[int, int]) -> str:
+    """Project a changed source target to its final text for rationale review."""
+    a, b = target
+    pieces: list[str] = []
+    for tag, i1, i2, j1, j2 in changes:
+        if tag == "insert":
+            if a < i1 < b:
+                pieces.append(after[j1:j2])
+            continue
+        overlap_start, overlap_end = max(a, i1), min(b, i2)
+        if overlap_start >= overlap_end:
+            continue
+        if tag == "equal":
+            left = j1 + overlap_start - i1
+            pieces.append(after[left:left + overlap_end - overlap_start])
+        elif tag == "replace":
+            pieces.append(after[j1:j2])
+    return "".join(pieces)
+
+
+def reconcile_agent_rationale(before: str, after: str, issues: list[dict]) -> None:
+    """Make action/replacement fields describe an accepted agent response."""
+    changes = list(_changed_ranges(before, after, include_equal=True))
+    for issue in issues:
+        proposed = _proposed_action(issue)
+        if proposed not in ACTIONABLE_ACTIONS:
+            continue
+        target = _decision_target(issue)
+        sentence_target = _source_range(issue, "sentence")
+        if target is None or sentence_target is None:
+            continue
+        projection = _target_projection(after, changes, target)
+        final_sentence = _target_projection(after, changes, sentence_target)
+        if proposed in ("remove", "remove_unverified") and re.search(r"[\w\u4e00-\u9fff]", projection):
+            issue["action"] = "rewrite"
+            issue["replacement"] = final_sentence
+            issue["replacement_scope"] = "sentence"
+            issue["final_reason"] = (issue.get("final_reason", issue.get("reason", "")) +
+                " [agent response replaced the targeted source text; replacement is the complete final sentence]")
+        elif proposed == "rewrite":
+            # Character-level diff alignment can map only a fragment of a modal
+            # (for example, "may potentially" -> "might").  Report the full
+            # final sentence rather than pretending that fragment is the edit.
+            issue["replacement"] = final_sentence
+            issue["replacement_scope"] = "sentence"
+            issue["final_reason"] = (issue.get("final_reason", issue.get("reason", "")) +
+                " [replacement is the complete sentence read back from the agent-supplied final response]")
 
 
 # ---------------------------------------------------------------------------
@@ -851,10 +1047,17 @@ def rationale_row(issue: dict, before: str, after: str) -> dict:
         "paragraph": issue.get("paragraph", ""),
         "sentence": issue.get("sentence", ""),
         "span": before,
+        "sentence_text": issue.get("sentence_text", ""),
+        "source_span_start": issue.get("source_span_start"),
+        "source_span_end": issue.get("source_span_end"),
+        "source_sentence_start": issue.get("source_sentence_start"),
+        "source_sentence_end": issue.get("source_sentence_end"),
         "category": issue.get("category", ""),
         "original_kind": issue.get("original_kind", issue.get("kind", "")),
+        "proposed_action": _proposed_action(issue),
         "action": issue.get("action", "keep"),
         "replacement": after if issue.get("action") != "keep" else "",
+        "replacement_scope": issue.get("replacement_scope", "span") if issue.get("action") == "rewrite" else "",
         "reason": issue.get("final_reason") or issue.get("reason", ""),
         "evidence_score": evidence.get("score", 0),
         "evidence_shared": "; ".join(evidence.get("shared", [])),
@@ -902,7 +1105,8 @@ def fidelity_report(before: str, after: str, issues: list[dict]) -> dict:
                     "lost": lost_numbers, "introduced": new_numbers},
         "citations": {"before": sorted(bcite.elements()), "after": sorted(acite.elements()),
                       "lost": lost_cites, "introduced": new_cites},
-        "edited_features": len(issues),
+        "edited_features": sum(1 for issue in issues if issue.get("action") in ACTIONABLE_ACTIONS),
+        "reviewed_features": len(issues),
         "note": "Multiset occurrence checks prevent duplicate values/citations from hiding a deletion.",
     }
 
@@ -970,33 +1174,61 @@ def main(argv: list[str] | None = None) -> int:
     result["evidence"] = attach_material_evidence(issues, evidence_records)
     result["evidence_log"] = result["evidence"]
     revised, blocked_count, bound_blocked_count = revise_manuscript(manuscript, issues, policy)
+    deterministic_revised = revised
+    necessary = [issue for issue in issues if issue["original_kind"] == "necessary"]
+    for issue in issues:
+        # Preserve the safeguarded deterministic proposal separately from the
+        # action observed in an accepted agent-supplied final response.
+        issue["decision_action"] = issue.get("action", "keep")
+    offset_errors = attach_source_offsets(manuscript, issues)
+    policy["conflicts"].extend(offset_errors)
 
     edits_path = Path(args.edits) if args.edits else None
     if edits_path and edits_path.exists():
         candidate, _ = core.read_text(edits_path)
         agent_violations = revision_bound_violations(manuscript, candidate, policy)
+        agent_target_errors = revision_target_violations(manuscript, candidate, issues)
+        agent_decision_errors = revision_decision_violations(manuscript, candidate, issues)
         agent_fidelity = fidelity_report(manuscript, candidate, issues)
-        if agent_violations or not agent_fidelity["ok"]:
+        agent_errors = list(dict.fromkeys(
+            agent_violations + agent_target_errors + agent_decision_errors + agent_fidelity["errors"]))
+        agent_retained = fidelity_necessary_retained(candidate, necessary)
+        if agent_retained != len(necessary):
+            agent_errors.append(
+                f"agent response retained {agent_retained}/{len(necessary)} necessary limitation(s)")
+        if agent_errors:
             result["status"] = "partial"
+            result["edits_rejected"] = str(edits_path)
             result["uncertainty"].append(
-                "The agent-supplied revision violated scope/lock or fidelity rules and was rejected; "
-                "the deterministic revision was retained.")
-            policy["conflicts"].extend(agent_violations + agent_fidelity["errors"])
+                "The agent-supplied revision violated scope/lock, fidelity, defensive-target, "
+                "necessary-limitation or decision-coverage rules and was rejected; the complete "
+                "deterministic revision was retained.")
+            policy["conflicts"].extend(agent_errors)
         else:
             revised = candidate
             result["edits_source"] = str(edits_path)
+            result["edits_reconciled"] = candidate != deterministic_revised
+            if candidate != deterministic_revised:
+                reconcile_agent_rationale(manuscript, candidate, issues)
             result["uncertainty"].append(
-                "An agent-supplied revised manuscript replaced the deterministic edit; "
-                "the rationale records deterministic decisions for review.")
+                "An agent-supplied revised manuscript replaced the deterministic edit; final actions, "
+                "counts and replacements were audited against the original source and final response.")
 
-    # A final independent bound check protects the source-patch invariant even
-    # if a future edit rule changes how sentence candidates are generated.
+    # Independent final checks protect the source-patch and reporting
+    # invariants even if a future edit rule changes candidate generation.
     final_violations = revision_bound_violations(manuscript, revised, policy)
     if final_violations:
         revised = manuscript
+        result.pop("edits_source", None)
         result["status"] = "partial"
         policy["conflicts"].extend(final_violations)
         result["uncertainty"].append("A scope/lock validation failure forced verbatim preservation.")
+    final_target_errors = revision_target_violations(manuscript, revised, issues)
+    final_decision_errors = revision_decision_violations(manuscript, revised, issues)
+    if final_target_errors or final_decision_errors:
+        result["status"] = "partial"
+        result["uncertainty"].append(
+            "The final response did not pass the defensive-target/decision audit; inspect fidelity_report.json.")
 
     for issue in issues:
         after = issue.get("replacement", "") if issue.get("action") in ("rewrite",) else ""
@@ -1018,13 +1250,16 @@ def main(argv: list[str] | None = None) -> int:
         "remove_unverified": counts.get("remove_unverified", 0),
         "blocked": blocked_count + bound_blocked_count,
     }
-    necessary = [issue for issue in issues if issue["original_kind"] == "necessary"]
     retained = fidelity_necessary_retained(revised, necessary)
     result["fidelity"]["necessary_limitations"] = {
         "total": len(necessary), "retained": retained, "ok": retained == len(necessary),
     }
-    result["fidelity"]["ok"] = bool(result["fidelity"].get("ok")) and retained == len(necessary)
     result["fidelity"]["scope_lock"] = {"ok": not final_violations, "errors": final_violations}
+    result["fidelity"]["defensive_targets"] = {"ok": not final_target_errors, "errors": final_target_errors}
+    result["fidelity"]["decision_coverage"] = {"ok": not final_decision_errors, "errors": final_decision_errors}
+    result["fidelity"]["ok"] = bool(
+        result["fidelity"].get("ok") and retained == len(necessary)
+        and not final_target_errors and not final_decision_errors)
     result["coverage"] = {
         "paragraphs": len(core.split_paragraphs(manuscript)),
         "issues": len(issues),
@@ -1041,6 +1276,7 @@ def main(argv: list[str] | None = None) -> int:
         for conflict in dict.fromkeys(policy["conflicts"]):
             result["uncertainty"].append(f"Edit constraint: {conflict}")
     if (result["counts"].get("flag") or result["counts"].get("remove_unverified")
+            or any(issue.get("original_kind") == "unverified" for issue in issues)
             or blocked_count or bound_blocked_count):
         result["status"] = "partial"
         result["uncertainty"].append(
@@ -1064,11 +1300,17 @@ def main(argv: list[str] | None = None) -> int:
         core.base_change("detect_defensive_spans", f"{len(issues)} spans"),
         core.base_change("apply_scope_and_locks", str(policy.get("conflicts") or "ok")),
         core.base_change("edit_manuscript", f"{result['coverage']['paragraphs']} paragraphs"),
+        core.base_change("audit_final_response", (
+            f"targets={not final_target_errors}; decisions={not final_decision_errors}; "
+            f"necessary={retained}/{len(necessary)}")),
         core.base_change("fidelity_check", str(result["fidelity"]["ok"])),
     ]
     result["validation"] = {
-        "ok": bool(result["fidelity"]["ok"] and not final_violations),
-        "errors": list(result["fidelity"].get("errors", [])) + final_violations,
+        "ok": bool(result["fidelity"]["ok"] and not final_violations
+                   and not final_target_errors and not final_decision_errors),
+        "errors": list(dict.fromkeys(
+            list(result["fidelity"].get("errors", [])) + final_violations
+            + final_target_errors + final_decision_errors)),
         "warnings": list(dict.fromkeys(policy["conflicts"])),
     }
     write_outputs(ctx, result, manuscript, revised, result["rationale"], result["fidelity"])
@@ -1092,14 +1334,15 @@ def write_outputs(ctx: dict, result: dict, original: str, revised: str,
         core.write_text(dp, result["diff_text"])
         paths.append((dp, "diff", "unified diff"))
     if rationale:
-        fields = ["issue_id", "locator", "paragraph", "sentence", "span", "category",
-                  "original_kind", "action", "replacement", "reason",
+        fields = ["issue_id", "locator", "paragraph", "sentence", "span", "sentence_text",
+                  "source_span_start", "source_span_end", "source_sentence_start", "source_sentence_end",
+                  "category", "original_kind", "proposed_action", "action", "replacement", "replacement_scope", "reason",
                   "evidence_score", "evidence_shared", "material_id", "evidence_quote", "retained"]
         cp = out / "rationale.csv"
         core.write_csv(cp, rationale, fields)
-        paths.append((cp, "rationale", "keep/remove/rewrite/flag rationale per span"))
+        paths.append((cp, "rationale", "source-audited keep/remove/rewrite/flag rationale per span"))
         jp = out / "rationale.json"
-        core.jdump(jp, {"schema": "defensive-edit-rationale/v2", "items": rationale})
+        core.jdump(jp, {"schema": "defensive-edit-rationale/v3", "items": rationale})
         paths.append((jp, "rationale_json", "machine-readable rationale with material quotes"))
     fp = out / "fidelity_report.json"
     core.jdump(fp, fidelity)

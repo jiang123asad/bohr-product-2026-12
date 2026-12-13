@@ -40,6 +40,15 @@ The representative is the first eligible member; if all members are ineligible,
 the first member. Nested `reference_set.references` lists may contain bare title
 strings as well as objects.
 
+Deduplication no longer discards complementary bibliographic metadata. Empty
+representative fields are filled from group members in input order, author lists
+are combined deterministically, and `matchable`/title/author keys are recomputed.
+A non-empty representative value is never overwritten. `merged_from` records the
+source member IDs for every fill/addition; `metadata_variants` retains differing
+non-empty values (including source indexes), while `source_dbs` and `ref_sources`
+retain provenance lists. These fields occur on both the representative and its
+`duplicate_groups` entry and are revalidated from raw input.
+
 ## 3. Eligibility and the denominator
 
 | State | Included in `matchable` | Included in `eligible` | Included in `total` |
@@ -56,7 +65,11 @@ strings as well as objects.
 
 Primary coverage uses `matchable`; conservative coverage uses `eligible`
 (unmatchable counted as missed); `coverage_all` uses `total` for transparency.
-All three are always reported. No denominator is computed from retrieved
+All three are always reported. `missed` and `baseline_missed` include every
+eligible non-hit, including `unmatchable`; separate `matchable_missed_count` and
+`baseline_matchable_missed_count` preserve the primary-denominator view. Every
+unmatchable row also receives `miss_analysis.category=unmatchable_reference` and
+`omission_scope=eligible_unmatchable`. No denominator is computed from retrieved
 records, and supplemental search never changes it.
 
 ## 4. Matching
@@ -103,7 +116,8 @@ the evidence used by the attribution rules and the human review queue.
 
 - **Baseline**: only `phase=main` retrieval units. `baseline_numerator`,
   `baseline_coverage_matchable`, `baseline_missed` and `miss_analysis` come from
-  this pass.
+  this pass. Baseline omissions cover matchable misses and eligible unmatchable
+  references; the numerator still counts matchable hits only.
 - **Final**: main + supplemental units. `numerator`, `coverage_matchable`,
   `missed` and `resolved_by_supplemental` come from this pass.
 
@@ -177,6 +191,15 @@ No query, field, source or window evidence explains the miss. Evidence: the
 absence of an attributable cause. Fix: manual inspection of the source index.
 This is deliberately distinct from a generic “database coverage” excuse.
 
+### 6.9 `unmatchable_reference`
+
+An eligible reference has no title and no DOI/PMID/arXiv id. This is a
+reference-metadata gap, not evidence of irrelevance and not a query-specific
+causal claim. It remains in `missed`, `baseline_missed`, the eligible denominator
+and `miss_analysis`, with `source=reference_set`, the inspected metadata fields,
+an actionable metadata fix and `omission_scope=eligible_unmatchable`. It cannot be
+resolved by supplemental matching until metadata is supplied.
+
 Every miss object includes `query_id`, `query`, `field`, `source`, `time_window`,
 `missing_terms`, `evidence`, `suggested_fix` and `best_candidate` where
 available. The validator rejects a miss with no category or no evidence.
@@ -243,3 +266,17 @@ Same input → same statuses, categories, counts, coverage and artifact bytes.
 - No semantic matching across languages.
 - No causal proof that a different query would have found the paper.
 - No official score.
+
+## 11. External implementation references
+
+Only two external practices inform this revision; no third-party code is copied:
+
+1. [ASReview Datatools deduplication](https://github.com/asreview/asreview-datatools/blob/main/asreviewcontrib/datatools/dedup.py)
+   uses persistent identifiers plus title/text similarity and can expose differing
+   duplicate pairs. This revision retains similarly auditable member/variant
+   evidence, then adds complementary metadata merging instead of dropping the
+   duplicate row's remaining fields.
+2. [pubmed-mcp systematic-review workflow](https://github.com/rsvsv/pubmed-mcp/blob/main/docs/systematic-review-workflow.md)
+   checks known references as found/missing and diffs old/new query outcomes. The
+   validator likewise recomputes reference ID sets and match decisions from raw
+   input rather than trusting the result's own record index or summary counts.

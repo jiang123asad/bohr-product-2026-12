@@ -17,10 +17,17 @@ VALIDATE = ROOT / "scripts" / "validate.py"
 CASE = ROOT / "examples" / "mini_case.json"
 TASK = ROOT / "examples" / "none.md"
 
+sys.path.insert(0, str(ROOT / "scripts"))
+import core as core_helpers  # noqa: E402
+import run as engine  # noqa: E402
+
 
 def call(cmd):
     env = os.environ.copy()
     env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    if cmd and cmd[0] == sys.executable:
+        cmd = [cmd[0], "-B", *cmd[1:]]
     p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                        errors="replace", env=env)
     return p.returncode, p.stdout or "", p.stderr or ""
@@ -44,8 +51,8 @@ def main():
     if result.get("status") != "ok":
         failures.append(f"expected status ok, got {result.get('status')}")
     counts = result.get("counts", {})
-    expected_counts = {"turns": 12, "sub_decisions": 13, "trigger": 4,
-                       "no_trigger": 7, "clarify": 2, "split_turns": 1}
+    expected_counts = {"turns": 12, "sub_decisions": 13, "trigger": 5,
+                       "no_trigger": 7, "clarify": 1, "split_turns": 1}
     for key, value in expected_counts.items():
         if counts.get(key) != value:
             failures.append(f"counts.{key}={counts.get(key)}, expected {value}")
@@ -64,7 +71,7 @@ def main():
         "T08": ("no_trigger", "legal_safety", "unspecified"),
         "T09": ("trigger", "defensive_editor", "sentence"),
         "T10": ("no_trigger", "protected_section", "section"),
-        "T11": ("clarify", "clarify", "full"),
+        "T11": ("trigger", "defensive_editor", "full"),
         "T12": ("trigger", "defensive_editor", "section"),
     }
     for tid, (decision, route, scope) in expectations.items():
@@ -76,6 +83,8 @@ def main():
             failures.append(f"{tid}: {rows[0]['decision']}/{rows[0]['route']} != {decision}/{route}")
         if rows[0]["scope"] != scope:
             failures.append(f"{tid}: scope {rows[0]['scope']} != {scope}")
+    if by_turn.get("T11", [{}])[0].get("version") != "original":
+        failures.append("T11 treated an explicitly negated revised version as a conflict")
     if not any(r["turn_id"] == "T07" and r["sub_id"] == "S2"
                and r["route"] == "reviewer_response" for r in result.get("decisions", [])):
         failures.append("T07 did not split out the reviewer quote")
@@ -146,6 +155,127 @@ def main():
         translated = next((a for a in ra.get("actions", []) if a["turn_id"] == "T02"), {})
         if translated.get("performed") or translated.get("text"):
             failures.append("translation was invented without source text")
+
+    # Synthetic task-switch regressions: dual-purpose delivery, a genuinely
+    # unspecified purpose, explicit version negation and a new JSON source.
+    switch_dir = tmp / "switch"
+    switch_dir.mkdir(parents=True, exist_ok=True)
+    source_text = (
+        "P01\nIt is important to note that the first paragraph stays unchanged.\n\n"
+        "P02\nIt is important to note that source flux declined by 38%. "
+        "The design used one site."
+    )
+    revised_text = (
+        "P02\nIt is important to note that revised flux declined by 99%. "
+        "This revised source must not be selected for the original-version request."
+    )
+    editor_data = {"paragraphs": [
+        {"id": "P01", "text": "Editor P01 is outside the requested scope."},
+        {"id": "P02", "text": "Editor P02 retains not and may for faithful review."},
+    ]}
+    (switch_dir / "source.txt").write_text(source_text, encoding="utf-8")
+    (switch_dir / "revised.txt").write_text(revised_text, encoding="utf-8")
+    (switch_dir / "editor-source-v2.json").write_text(
+        json.dumps(editor_data, ensure_ascii=False), encoding="utf-8")
+    switch_case = {
+        "case_id": "synthetic-routing-switch-regression-001",
+        "requests": [
+            {"id": "DUAL", "attachments": ["source.txt"],
+             "text": ("为原稿P02生成两份英文材料：甲用于共同作者核对原意，"
+                      "乙用于投稿并清理无据退让；两份均从原稿独立开始。"),
+             "translation": "A faithful synthetic translation with not and may preserved."},
+            {"id": "CLARIFY", "text": "接着处理原稿P02，只要一段。"},
+            {"id": "ORIGINAL", "attachments": ["source.txt", "revised.txt"],
+             "text": ("Use the original manuscript, not the revised one, and remove "
+                      "the defensive language from P02.")},
+            {"id": "SWITCH", "attachments": ["editor-source-v2.json"],
+             "text": "改用本次附件中的P02，完整忠实地译成英文，供编辑核对原意，只给译文。",
+             "translation": "Faithful editor P02 translation."},
+        ],
+    }
+    switch_path = switch_dir / "case.json"
+    switch_path.write_text(json.dumps(switch_case, ensure_ascii=False), encoding="utf-8")
+    switch_out = tmp / "switch_out"
+    code, stdout, stderr = call([sys.executable, str(RUN), "--input", str(switch_path),
+                                 "--task", str(TASK), "--out", str(switch_out),
+                                 "--work", str(tmp / "work_switch")])
+    if code != 0:
+        failures.append(f"task-switch regression crashed: {stderr[-500:] or stdout[-500:]}")
+    else:
+        switch_result = load(switch_out / "result.json")
+        switch_routing = {t["turn_id"]: t for t in switch_result.get("routing", [])}
+        dual = switch_routing.get("DUAL", {})
+        dual_subs = dual.get("sub_decisions", [])
+        if dual.get("decision") != "split" or [s.get("action") for s in dual_subs] != [
+                "edit_defensive", "translate"]:
+            failures.append("dual-purpose request was not split into independent edit/translation routes")
+        if any(s.get("scope") != "paragraph" or s.get("version") != "original"
+               for s in dual_subs):
+            failures.append("dual-purpose routes do not share the explicit original P02 source")
+        if switch_routing.get("CLARIFY", {}).get("decision") != "clarify":
+            failures.append("purposeless follow-up did not ask for clarification")
+        original_rows = switch_routing.get("ORIGINAL", {}).get("sub_decisions", [])
+        if not original_rows or original_rows[0].get("decision") != "trigger" \
+                or original_rows[0].get("version") != "original":
+            failures.append("explicit original/not-revised selection did not trigger on the original")
+        switch_actions = {(a["turn_id"], a["sub_id"]): a
+                          for a in switch_result.get("actions", [])}
+        dual_translation = switch_actions.get(("DUAL", "S2"), {})
+        if dual_translation.get("text") != switch_case["requests"][0]["translation"] \
+                or not dual_translation.get("performed"):
+            failures.append("faithful dual-purpose translation was changed or omitted")
+        original_action = switch_actions.get(("ORIGINAL", "S1"), {})
+        original_output = original_action.get("text") or ""
+        if not original_action.get("performed") or "Source flux declined by 38%" not in original_output:
+            failures.append("original-version edit did not use source.txt P02")
+        if "revised flux" in original_output.lower() or "It is important to note" in original_output:
+            failures.append("original-version edit used the revised source or skipped authorized cleanup")
+        if switch_actions.get(("CLARIFY", "S1"), {}).get("performed"):
+            failures.append("clarification turn produced a guessed action")
+        switch_translation = switch_actions.get(("SWITCH", "S1"), {})
+        if switch_translation.get("text") != switch_case["requests"][3]["translation"]:
+            failures.append("new-source faithful translation was not preserved")
+
+        # Re-open the actual discovered JSON document and verify source binding
+        # and P02 extraction independently of the supplied translation.
+        switch_docs = core_helpers.discover_documents(switch_path, switch_case)
+        switch_turn = switch_case["requests"][3]
+        switch_sub = switch_routing.get("SWITCH", {}).get("sub_decisions", [{}])[0]
+        selected, selected_source = engine.locate_target(
+            switch_turn, switch_case, switch_docs, str(switch_sub.get("object") or ""), switch_sub)
+        if not selected_source.endswith("editor-source-v2.json"):
+            failures.append(f"new attachment bound to the wrong source: {selected_source}")
+        selected_p02, _ = engine.scope_text(selected, switch_sub, switch_turn)
+        if selected_p02 != editor_data["paragraphs"][1]["text"]:
+            failures.append("JSON P02 extraction did not select the exact new-source paragraph")
+
+        code, stdout, stderr = call([sys.executable, str(VALIDATE), "--input", str(switch_path),
+                                     "--result", str(switch_out / "result.json"),
+                                     "--report", str(switch_out / "validation.json")])
+        if code != 0:
+            failures.append(f"task-switch regression validation failed: {stdout[-500:] or stderr[-500:]}")
+
+    # Chinese exact-extraction verbs are quotations, not editing invitations.
+    if engine.detect_action("请照录共同作者意见，保持原样。")[0] != "quote":
+        failures.append("照录 coauthor-comment request was not routed as a quotation")
+
+    # Exact ordinal scopes never fall back to the first unit or the whole text.
+    scoped_text = "First sentence stays. It is important to note that the second sentence changes."
+    scoped_sub = {"scope": "sentence", "scope_cue": "second sentence", "object": "manuscript"}
+    selected_sentence, _ = engine.scope_text(scoped_text, scoped_sub, {})
+    if selected_sentence != "It is important to note that the second sentence changes.":
+        failures.append("second-sentence scope selected the wrong sentence")
+    missing_scope, _ = engine.scope_text(
+        scoped_text, {"scope": "sentence", "scope_cue": "third sentence"}, {})
+    if missing_scope:
+        failures.append("missing ordinal scope fell back to editable text")
+    if engine.section_slice("# Discussion\nText.", "Results")[0]:
+        failures.append("missing section fell back to whole-text editing")
+    missing_original = engine.route_turn({
+        "id": "MISSING_ORIGINAL", "attachments": ["revised-v2.txt"],
+        "text": "Use the original manuscript, not the revised one, and remove defensive language."})
+    if missing_original.get("decision") != "clarify":
+        failures.append("missing requested original version was not clarified")
 
     # empty requests
     empty_case = json.loads(CASE.read_text(encoding="utf-8"))

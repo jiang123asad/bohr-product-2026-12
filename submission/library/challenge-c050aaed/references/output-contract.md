@@ -10,11 +10,12 @@
 | `output_contract` | any | verbatim copy |
 | `annotations` | array | every input annotation, exactly once |
 | `documents` | array | declared and stub documents |
+| `document_conflicts` | array | repeated-id overridden/kept metadata and recovery instruction |
 | `duplicate_groups` | array | `AG###` groups |
 | `index` | object | by_tag/by_document/by_page/by_type/concepts/tag_counts/token_count |
 | `queries` | array | query results with hits |
 | `tag_map` | array | raw → normalised tag rows |
-| `counts` | object | annotations, unique_annotations, duplicate_groups, duplicate_annotations, documents, tags, concepts, queries, queries_with_hits, no_match, page_missing, unknown_documents |
+| `counts` | object | annotations, unique_annotations, duplicate_groups, duplicate_annotations, documents, document_conflicts, tags, concepts, queries, queries_with_hits, no_match, page_missing, unknown_documents, evidence_matched, evidence_issues, empty_content |
 | `missing` | array | `page:<id>` entries |
 | `evidence` | array | run-level claims with artifact locators |
 | `uncertainty` | array | missing anchors, unknown docs, no-match queries |
@@ -33,10 +34,21 @@
   "document_version": 1,
   "document_title": "...",
   "page": 2,
-  "anchor": {"page": 2, "paragraph": null, "char_start": null, "bbox": null},
+  "page_label": "2",
+  "page_basis": "page_label",
+  "anchor": {"page": 2, "page_label": "2", "page_index": 1,
+             "paragraph": null, "char_start": null, "bbox": null,
+             "position": {"pageIndex": 1, "rects": [[0, 0, 10, 10]]},
+             "sort_index": "00001|000000|00000"},
   "anchor_status": "page",
   "quote": "...",
+  "quote_original": "...",
   "note": "...",
+  "note_original": "...",
+  "evidence": {"status": "matched_document", "supplied_quote": "...",
+               "source_excerpt": "...", "source_path": "papers/paper1.md",
+               "source_sha256": "64 hex or null", "page_check": "not_available"},
+  "source_uri": "zotero://... or null",
   "tags": ["soil-carbon", "machine-learning"],
   "tags_raw": ["Soil Carbon", "ML"],
   "type": "highlight",
@@ -69,7 +81,8 @@ Unlocated annotations have `page: null`, `locator: "<doc>#p?/a<id>"`,
 Invariants:
 
 1. `canonical_id ∈ member_ids`; group size >= 2.
-2. All members share canonical document, page (not null), type and text hash.
+2. All members share canonical document, non-null page and type; text is exact or
+   connected by explicit near-text similarity edges. Empty-content records never merge.
 3. A member belongs to at most one group.
 4. Non-canonical `duplicate_of == canonical_id`.
 5. Duplicates keep their original page and locator; merging never changes an
@@ -86,7 +99,10 @@ Invariants:
   "tokens": {"respiration": ["A001"]},
   "concepts": [
     {"concept_id": "C001", "label": "machine-learning",
-     "tags": ["machine-learning", "methods"], "annotation_ids": ["A001", "A003"]}
+     "tags": ["machine-learning", "methods"], "annotation_ids": ["A001", "A003"],
+     "relation_basis": [{"tags": ["machine-learning", "methods"],
+                         "cooccurrence": 1, "jaccard": 0.5}],
+     "reason": "connected component of tag pairs ..."}
   ],
   "tag_counts": {"soil-carbon": 3},
   "token_count": 42
@@ -104,13 +120,17 @@ ids in the index must resolve to real annotations.
   "query": "ML",
   "mode": "tag",
   "filters": {},
+  "required_tags": [],
   "query_terms": ["ml"],
   "matched_terms": ["ml"],
   "hits": [
     {"annotation_id": "A001", "document_id": "paper1",
      "canonical_document_id": "paper1", "document_version": 1,
      "page": 2, "locator": "paper1#p2/aA001",
-     "quote": "...", "note": "...", "tags": ["soil-carbon", "machine-learning"],
+     "quote": "...", "quote_original": "...", "note": "...",
+     "note_original": "...", "anchor": {"page": 2},
+     "evidence": {"status": "matched_document", "source_excerpt": "..."},
+     "source_uri": null, "tags": ["soil-carbon", "machine-learning"],
      "type": "highlight", "score": 3.0, "match_reason": ["tag:machine-learning"]}
   ],
   "hit_count": 1,
@@ -134,7 +154,9 @@ non-empty reason. It still appears in `retrieval.csv` as a single row with
 | `retrieval.csv` | retrieval |
 | `retrieval.md` | report |
 
-Each is listed in `artifacts[]` with a SHA-256.
+Each is listed in `artifacts[]` with a SHA-256. All six are emitted even for
+`status: empty`; indexes/tables remain empty and supplied queries are represented
+by explicit `no_match` rows.
 
 ## Contract echo
 

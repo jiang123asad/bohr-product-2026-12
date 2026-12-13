@@ -136,7 +136,11 @@ python "/skills/weekly-skill/scripts/validate.py" \
 
 Exit code 0 = no structural errors. It checks record coverage, change counts,
 change-type vocabulary, absence-vs-retraction, alert references and budget,
-window echo, DOI provenance, contract preservation and hashes.
+window echo, DOI provenance, contract preservation and hashes. For every change
+it also verifies exact member coverage plus record indices, identifiers, and
+raw/parsed entry, update and publication dates in `evidence`. An invalid input
+window is accepted as a structurally valid `partial` result only when echoed as
+invalid and no alerts are sent.
 
 ### 4. Self-test
 
@@ -147,6 +151,10 @@ python "/skills/weekly-skill/scripts/selftest.py"
 The test is synthetic and does not touch `/app/output`. It covers timezone
 boundaries, retraction vs absence, preprint → published, newly indexed old
 papers, missing dates, cooldown, budget, delivery-state replay and determinism.
+Additional regressions distinguish publication/entry/update dates, reject future
+“old” papers, exercise unambiguous and ambiguous title relations, conflicting
+identifiers, raw source evidence, missing vs explicitly empty current snapshots,
+and invalid-window validation. Subprocesses disable bytecode writes.
 
 ## Method and rubric
 
@@ -170,9 +178,11 @@ Per record, the keys are `doi:`, `arxiv:`, `pmid:` and
 - cross-snapshot fuzzy title matching: similarity ≥ 0.95, same first-author last
   name (when both present), year difference ≤ 2.
 
-Two records inside the same snapshot are only merged by an exact identifier or
-an explicit relation, not by fuzzy title alone. That prevents two different
-papers on the same topic from collapsing into one “work”.
+Two records inside the same snapshot are never merged by fuzzy title alone.
+An exact normalized title+author+year fallback may collapse apparent duplicates
+only when their persistent identifiers do not conflict; different DOI/arXiv/PMID
+values keep the clusters separate. Explicit title-valued relations are followed
+only when the title resolves to one unambiguous target cluster.
 
 ### 2. Change classification
 
@@ -188,10 +198,12 @@ The signature is a hash of title key, DOI, arXiv id, PMID, version, status,
 abstract hash, normalised venue and publication type. Dates are excluded, so a
 re-indexing that changes only `added_at` does not create a fake “updated”.
 
-`newly_indexed_old`: the record's publication date is before the window while
-its entry date is inside the window. This is new to the index, not new science.
-It is reported as a change but suppressed from alerts unless the subscription
-sets `include_newly_indexed_old=true`.
+`newly_indexed_old`: the record's publication date is strictly before
+`window.start` while its actual entry/index date is inside the window. The
+generic `event_date` (which may be `updated_at`) is not a substitute for the
+entry date, and a publication at/after the window end is not “old”. This is new
+to the index, not new science. It is reported as a change but suppressed from
+alerts unless the subscription sets `include_newly_indexed_old=true`.
 
 ### 3. Timezone-safe windows
 
@@ -247,7 +259,7 @@ retrieved.
 | Status | Condition |
 |---|---|
 | `ok` | both snapshots present, valid window, no undated change, no timezone fallback |
-| `partial` | non-empty, but one of: no previous snapshot, no window, undated change, timezone fallback, invalid window |
+| `partial` | non-empty, but one of: no previous snapshot, current snapshot missing (not explicitly empty), no window, undated change, timezone fallback, invalid window |
 | `empty` | zero records in both snapshots |
 | `error` | `case.json` missing/unparseable |
 
@@ -257,7 +269,7 @@ retrieved.
 |---|---|
 | `case.json` missing | `status=error`, `missing` includes the path, no records invented. |
 | Previous snapshot missing | Every current work is `new`; `status=partial`; `missing` says the baseline is absent. Do not claim “new this week” without that caveat. |
-| Current snapshot missing | All previous works are `absent`; no alerts; the result says the current retrieval failed. |
+| Current snapshot missing | All previous works are `absent`; no alerts; `status=partial`, `snapshots.current.provided=false`, and `missing` includes the current snapshot. An explicitly empty current list is not treated as missing. |
 | Empty snapshots | `status=empty`; counts zero; no alerts. |
 | Record with no date | Kept as a change, `date_missing=true`, suppressed as `missing_event_date`, listed in `missing`. |
 | Naive timestamp | Interpreted in the window timezone; the window echo shows the offset. |
@@ -318,5 +330,5 @@ examples/mini_case.json   synthetic input
 examples/expected.md      synthetic expected output
 ```
 
-Version 1.0.0. Python 3.10+; standard library only (`zoneinfo` uses the system
+Version 1.1.0. Python 3.10+; standard library only (`zoneinfo` uses the system
 tz database or the `tzdata` package; an explicit UTC fallback is reported).

@@ -7,8 +7,11 @@
 | 保护元素后代或区域冲突 | protected 祖先链/子树/bbox | 整轮拒绝并记录 |
 | 保护复验失败 | 候选子树哈希/编辑后区域/保护像素 | 删除候选并回滚，不提交版本 |
 | 外部字节变化 | 删除编辑区间后比较 | 候选校验失败并回滚 |
+| 事件属性、外部/活动 URI、CSS 拼接或 malformed 几何 | 编辑白名单与值词法校验 | 该 edit 失败；无其他成功 edit 时不提交版本 |
+| 对照尺寸不同 | 实际 before/after 尺寸 | 保留真实三联图，`comparable=false`，不缩放伪造像素 diff |
+| 对照计数/掩膜被篡改 | 独立 RGBA 重算与品红像素计数 | `validate.py` 退出 1 |
 | 栅格图无法拼接 | 输入类型检测 | 有界重着色 + RGBA 全通道像素证明 |
-| 渲染失败/契约必需字段 unmapped | 真实文件读取/contract compliance | 整体 status=partial/error，不得为 ok |
+| 渲染/对照失败或契约必需字段 unmapped | 真实文件读取/contract compliance | 整体 status=partial/error，不得为 ok |
 
 ## 通用原则
 

@@ -47,7 +47,7 @@ def main(argv: list[str] | None = None) -> int:
     e, w = core.check_common(result, case)
     errors.extend(e)
     warnings.extend(w)
-    for key in ("manuscript", "text", "original_manuscript", "rationale", "diff_text",
+    for key in ("manuscript", "text", "main_result", "original_manuscript", "rationale", "diff_text",
                 "fidelity", "counts", "status", "summary", "uncertainties"):
         if key not in result:
             errors.append(f"missing top-level field: {key}")
@@ -78,6 +78,8 @@ def main(argv: list[str] | None = None) -> int:
         errors.append("result.text and result.manuscript differ")
     if result_text != result.get("revised_manuscript"):
         errors.append("result.text and result.revised_manuscript differ")
+    if result_text != result.get("main_result"):
+        errors.append("result.text and result.main_result differ; the final response is incomplete or stale")
     revised = result_text
     if original or revised:
         if not revised_path.exists():
@@ -109,16 +111,43 @@ def main(argv: list[str] | None = None) -> int:
             continue
         if row.get("action") not in allowed:
             errors.append(f"{row.get('issue_id')}: invalid action {row.get('action')!r}")
+        if row.get("proposed_action") not in allowed:
+            errors.append(f"{row.get('issue_id')}: invalid proposed_action {row.get('proposed_action')!r}")
         if not row.get("locator"):
             errors.append(f"{row.get('issue_id')}: missing locator")
         if not row.get("reason"):
             errors.append(f"{row.get('issue_id')}: missing reason")
+        source_ranges = {}
+        for prefix in ("span", "sentence"):
+            start = row.get(f"source_{prefix}_start")
+            end = row.get(f"source_{prefix}_end")
+            if (not isinstance(start, int) or not isinstance(end, int)
+                    or not 0 <= start <= end <= len(original)):
+                errors.append(f"{row.get('issue_id')}: invalid source {prefix} offsets")
+                continue
+            source_ranges[prefix] = (start, end)
+        if "span" in source_ranges:
+            start, end = source_ranges["span"]
+            if core.norm_ws(original[start:end]) != core.norm_ws(row.get("span", "")):
+                errors.append(f"{row.get('issue_id')}: source span offsets do not match the original text")
+        if "sentence" in source_ranges:
+            start, end = source_ranges["sentence"]
+            if core.norm_ws(original[start:end]) != core.norm_ws(row.get("sentence_text", "")):
+                errors.append(f"{row.get('issue_id')}: source sentence offsets do not match the original text")
         if row.get("action") == "keep" and row.get("original_kind") == "necessary":
             span = core.norm_ws(row.get("span", ""))
             if span and span not in core.norm_ws(revised):
                 errors.append(f"{row.get('issue_id')}: necessary limitation was lost")
         if row.get("action") in ("remove", "remove_unverified") and row.get("replacement"):
             errors.append(f"{row.get('issue_id')}: remove carries replacement text")
+        if row.get("action") == "rewrite":
+            if row.get("replacement_scope") not in ("span", "sentence"):
+                errors.append(f"{row.get('issue_id')}: invalid rewrite replacement_scope")
+            if not row.get("replacement"):
+                errors.append(f"{row.get('issue_id')}: rewrite lacks final replacement text")
+            if (row.get("replacement_scope") == "sentence"
+                    and core.norm_ws(row.get("replacement", "")) not in core.norm_ws(revised)):
+                errors.append(f"{row.get('issue_id')}: final-sentence replacement is absent from the revision")
         quote = row.get("evidence_quote", "")
         if quote and not any(quote in (record.get("text") or "") for record in
                              engine.collect_evidence_records(case, docs, original_source)):
@@ -160,6 +189,15 @@ def main(argv: list[str] | None = None) -> int:
     if bound_errors:
         errors.extend(bound_errors)
     checks["scope_lock_ok"] = not bound_errors
+    object_rows = [row for row in rows if isinstance(row, dict)]
+    target_errors = engine.revision_target_violations(original, revised, object_rows)
+    decision_errors = engine.revision_decision_violations(original, revised, object_rows)
+    if target_errors:
+        errors.extend(target_errors)
+    if decision_errors:
+        errors.extend(decision_errors)
+    checks["defensive_targets_ok"] = not target_errors
+    checks["decision_coverage_ok"] = not decision_errors
     if policy.get("conflicts") and result.get("status") != "partial":
         errors.append("edit constraints conflict or could not be resolved but status is not partial")
 

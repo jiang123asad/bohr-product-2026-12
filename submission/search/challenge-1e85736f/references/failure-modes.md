@@ -11,7 +11,8 @@ into “retracted”, or a late-indexed old paper into “new science”.
 | `case.json` missing | `status=error`; no records; path in `missing` | `status`, `missing` |
 | `case.json` unparseable | Same, with parser message | `uncertainty` |
 | Only `current_snapshot` | Every current work `new`; `status=partial`; missing baseline | `missing`, `uncertainty` |
-| Only `previous_snapshot` | Every previous work `absent`; no alerts; current retrieval failed | `counts.absent`, `uncertainty` |
+| Only `previous_snapshot` | Every previous work `absent`; no alerts; current retrieval failed, `status=partial` | `counts.absent`, `missing`, `snapshots.current.provided=false`, `uncertainty` |
+| Explicit `current_snapshot: []` | A provided empty retrieval, not a missing snapshot; previous works are `absent` | `snapshots.current.provided=true` |
 | Both snapshots empty | `status=empty`; zero counts; no alerts | `status` |
 | `snapshots` is a two-element list | Interpreted as `[previous, current]` | `snapshots.source` |
 | `records` tagged with `snapshot` | Split by tag | `snapshots.source` |
@@ -31,6 +32,8 @@ into “retracted”, or a late-indexed old paper into “new science”.
 | Date exactly at `start` | Inside |
 | Date exactly at `end` | Outside (half-open interval) |
 | Year-only date | `YYYY-01-01T00:00` with `precision=year`; flagged as coarse |
+| Publication at/after window end | Not `newly_indexed_old`; “old” requires publication strictly before start |
+| `updated_at` differs from `added_at` | Late-index classification uses the actual entry/index date, never generic `event_date` |
 | No date at all | `date_missing=true`; suppressed as `missing_event_date`; listed in `missing` |
 | Invalid date string | Same as no date |
 | Unknown IANA timezone | UTC fallback, `timezone_warning`, `status=partial` |
@@ -52,6 +55,9 @@ into “retracted”, or a late-indexed old paper into “new science”.
 | Abstract revised | `updated/metadata_update` |
 | Two different papers share a title but different first authors | Not merged; two changes |
 | Two records in one snapshot share a DOI | One work; `duplicates` lists both current ids |
+| Same title fallback but conflicting DOI/arXiv/PMID | Not merged by title inside the snapshot; persistent identifiers win |
+| Explicit relation uses a title | Followed only when exactly one other work cluster has that normalized title |
+| Relation title matches multiple distinct clusters | Ambiguous reference; no title-based union |
 | Same work appears in both snapshots under two ids | One cluster; `key_derivation` shows identifier/relation match |
 | Work has no DOI/arXiv/PMID | Title+author+year key; fallback is labelled; may be unstable if the title changes |
 
@@ -84,6 +90,7 @@ into “retracted”, or a late-indexed old paper into “new science”.
 | Output dir missing | Created |
 | Output dir not writable | Exception surfaces; no success claim |
 | Artifact hash mismatch | Validator error; rerun `run.py` |
+| Change evidence missing or inconsistent | Validator error naming the work; every member id, index, identifier and raw/parsed date must match the input |
 
 ## Validation failures
 

@@ -25,7 +25,7 @@ order); comparison rows are grouped by candidate then reference order.
 
 | Field | Type | Invariant |
 |---|---|---|
-| `reference_values` | list | every item has metric + numeric value + tolerance |
+| `reference_values` | list | effective global + unique candidate-scoped references; every item has metric + finite numeric value + tolerance |
 | `reference_count` | int | equals `len(reference_values)` |
 | `candidates` | list | one object per candidate |
 | `candidate_count` | int | equals `len(candidates)` |
@@ -42,6 +42,7 @@ order); comparison rows are grouped by candidate then reference order.
  "duration_s": 0.12, "timeout_s": 120, "parameters": {"dt": 0.1},
  "stdout": "y_final=0.348678", "stderr": "",
  "metrics": {"y_final": 0.348678}, "error": null,
+ "effective_env": {"PYTHONHASHSEED": "0", "OMP_NUM_THREADS": "1"},
  "comparison": [...], "attribution": [...], "note": "dt=0.1"}
 ```
 
@@ -77,14 +78,16 @@ order); comparison rows are grouped by candidate then reference order.
 ```json
 {"candidate_id": "A", "metric": "y_final", "reference": 0.348678,
  "observed": 0.348678, "observed_key": "y_final", "unit": null,
- "tolerance": 0.01, "tolerance_type": "absolute",
+ "tolerance": 0.01, "tolerance_type": "absolute", "limit": 0.01,
  "abs_error": 0.0, "rel_error": 0.0, "within_tolerance": true,
  "status": "pass", "source": "paper.txt", "page": 1, "paragraph_id": "p1",
  "quote": "..."}
 ```
 
 `status`: `pass`, `fail`, `not_reported`. `observed` is null only for
-`not_reported`. A `pass` must have `abs_error <= limit`.
+`not_reported`. A `pass` must have `abs_error <= limit`; pass/fail cells are only
+valid for a candidate whose run status is `ran`. `limit` is the declared absolute
+threshold after applying relative tolerance when applicable.
 
 ## Reproducibility
 
@@ -127,10 +130,11 @@ Unknown keys become `null` and are listed in `contract_compliance.unmapped`.
 ## Validator invariants
 
 1. Core fields, case id, status, contract echo, hashes.
-2. Reference metric/value/tolerance/tolerance_type valid.
+2. Reference metric/value/tolerance/tolerance_type valid; numeric fields finite.
 3. Candidate ids unique; run status vocabulary; attribution entries have codes.
-4. Comparison candidates exist; status vocabulary; reference numeric; observed
-   numeric for pass/fail; pass respects the tolerance limit.
+4. Comparison candidates exist; status vocabulary; errors, relative errors and
+   limits are recomputed from observed/reference/tolerance; pass/fail requires a
+   successful run and `within_tolerance` must agree.
 5. Counts and candidate/reference totals match.
 6. Classification is consistent with pass/fail/not_reported:
    - reproduced => no fail/not_reported and at least one pass;
@@ -140,4 +144,5 @@ Unknown keys become `null` and are listed in `contract_compliance.unmapped`.
 7. `status: ok` only for `reproduced`; `reproduced` implies `status: ok`.
 8. No candidates => `not_attempted`.
 9. Environment has python_version/platform/cwd/packages.
-10. Exit 1 on structural errors.
+10. Exit 1 on structural errors. The report is printed, optionally written to
+    `--report`, and persisted in `result.json` under `validation`.

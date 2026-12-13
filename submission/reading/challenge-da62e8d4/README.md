@@ -20,14 +20,16 @@ Requirements: Python 3.10+. Candidate runtimes depend on the supplied method
 
 1. Reads candidate specs from `case.candidates` / `implementations` / `methods`;
    falls back to `.py/.R/.jl` files under `/input`.
-2. Reads reference metrics from the case or `reference-values.csv`, with
-   `tolerance` and `tolerance_type` (`relative` default, `absolute` optional).
-3. Runs each candidate in an isolated directory with a timeout, no shell,
-   `PYTHONHASHSEED=0`, single-thread defaults, and an optional per-candidate env.
+2. Reads reference metrics from the case or `reference-values.csv`, preserving
+   each row's `tolerance` and `tolerance_type` (`relative` default, `absolute` optional).
+3. Runs each candidate in a freshly recreated isolated directory with a timeout,
+   no shell, `PYTHONHASHSEED=0`, single-thread defaults, and optional per-candidate env.
 4. Captures command, exit code, duration, stdout/stderr, and environment
    (Python/platform/CPU/packages/env vars).
-5. Parses metrics from stdout `key=value`, JSON, or CSV.
-6. Compares each metric: absolute/relative error, tolerance limit, pass/fail.
+5. Parses finite metrics from stdout `key=value`, JSON, or CSV; first occurrence
+   wins and ambiguous suffixes are not guessed.
+6. Compares each metric: absolute/relative error, explicit tolerance limit, pass/fail.
+   Output from a non-zero/timed-out process cannot count as a pass.
 7. Attributes: missing dependency, timeout, missing file/command, runtime error,
    metric not reported, deviation, cross-candidate difference, shared deviation.
 8. Classifies `reproduced` / `partially_reproduced` / `not_reproduced` /
@@ -54,7 +56,7 @@ Requirements: Python 3.10+. Candidate runtimes depend on the supplied method
 | `SKILL.md` | triggers, schema, method, limits |
 | `scripts/run.py` | discovery, execution, parsing, comparison, attribution |
 | `scripts/validate.py` | run/comparison/classification checks |
-| `scripts/selftest.py` | two-candidate + pass-only + missing-code test |
+| `scripts/selftest.py` | Euler + CSV/tolerance/isolation/failure/matching regressions |
 | `scripts/reading_common.py` | shared IO/PDF/validation helpers |
 | `references/method.md` | execution/tolerance/attribution rules |
 | `references/output-contract.md` | schema |
@@ -71,10 +73,14 @@ Requirements: Python 3.10+. Candidate runtimes depend on the supplied method
 python scripts/selftest.py
 ```
 
-Expected: `SELF-TEST PASS`. The test runs two Euler candidates: A matches the
-synthetic reference (pass), B uses `dt=0.2` and deviates (fail). It checks
+Expected: `SELF-TEST PASS`. The test preserves the two Euler results: A matches
+the synthetic reference (pass), B uses `dt=0.2` and deviates (fail). It checks
 partial classification, both attribution codes, environment snapshot, validator
-exit 0, an A-only `reproduced`/`ok` branch, and a no-code `not_attempted` branch.
+exit 0, A-only `reproduced`/`ok`, and no-code `not_attempted`. Added regressions
+cover CSV reference/metric ingestion, per-reference and candidate-scoped absolute
+tolerances, quoted command strings, per-candidate timeout/env, stale-work
+contamination, crashed processes that print target values, duplicate/ambiguous
+metric names, persisted validation, and rejection of tampered error fields.
 
 ## Limits
 
@@ -90,7 +96,7 @@ exit 0, an A-only `reproduced`/`ok` branch, and a no-code `not_attempted` branch
 
 ## Maintenance
 
-Version 1.0.0. Add metric formats in `parse_metrics`, attribution rules in
+Version 1.1.0. Add metric formats in `parse_metrics`, attribution rules in
 `attribution_for`, tolerance handling in `compare`; rerun `selftest.py`.
 
 No credentials, no network, no author-specific files.

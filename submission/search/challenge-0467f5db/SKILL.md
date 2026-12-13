@@ -127,6 +127,8 @@ For each miss, check that the evidence names an actionable locator:
   listed;
 - `title_variant` — a close retrieved title fell below the match threshold;
 - `identifier_gap` — no persistent identifier and no title match;
+- `unmatchable_reference` — eligible reference has neither a title nor an identifier;
+  it remains an explicit eligible-denominator omission with a metadata fix;
 - `not_retrieved_unknown` — nothing in the log explains it; manual check needed.
 
 A miss that cannot be attributed is labelled `not_retrieved_unknown`, not given
@@ -162,11 +164,11 @@ python "/skills/weekly-skill/scripts/validate.py" \
   --report /app/output/validation.json
 ```
 
-Exit code 0 means no structural errors. It recomputes the reference set and
-checks that the denominator equals the unique eligible/matchable reference count,
-that every reference appears once, that hits point to real retrieval records,
-that every baseline miss has a category and evidence, that supplemental
-arithmetic uses the fixed denominator, and that hashes/contracts are intact.
+Exit code 0 means no structural errors. It recomputes the reference set, raw
+record projection, duplicate metadata merges, baseline/final match decisions and
+reference ID lists. It rejects injected records and unrelated real-record matches,
+checks every baseline eligible omission, supplemental arithmetic, declared contract
+types and explicit `records`/`match` aliases, and verifies hashes/contracts.
 
 ### 6. Self-test
 
@@ -190,7 +192,10 @@ any matching. The reference list is deduplicated:
 Different non-empty DOIs are never title-deduplicated, even through a title-only
 bridge. Every other duplicate is merged into one denominator entry and listed in
 `reference_set.duplicate_groups`; the raw count and per-member retraction flags
-are preserved. Nested `reference_set.references` may contain bare title strings.
+are preserved. Missing representative metadata is filled from duplicate members,
+author lists are combined, and `merged_from`/`metadata_variants` preserve field
+provenance and alternatives without overwriting non-empty representative values.
+Nested `reference_set.references` may contain bare title strings.
 
 Eligibility:
 
@@ -200,8 +205,9 @@ Eligibility:
 
 `unmatchable` = eligible but no title and no DOI/PMID/arXiv id. It stays in the
 conservative denominator (`eligible`) and is excluded only from the primary
-`matchable` denominator. Both denominators are reported; no reference silently
-disappears.
+`matchable` denominator. It also stays in `missed`, `baseline_missed` and
+`miss_analysis` as `unmatchable_reference`; separate matchable-only miss counts
+avoid mixing the two scopes. No reference silently disappears.
 
 ### 2. Matching ladder
 
@@ -304,8 +310,8 @@ number is a finding, not a processing failure.
 | `case.json` missing | `status=error`; no reference set invented; `missing` says why. |
 | No reference set | `coverage=null`; `status=partial` if retrieval exists, `empty` otherwise. The retrieval count is **never** used as a denominator. |
 | Empty reference list | `status=empty`; no coverage. |
-| Reference has no title/identifier | `unmatchable`; kept in `eligible` denominator, excluded from `matchable`; listed in `missing`. |
-| Duplicate reference (DOI or title) | Merged; raw count and duplicate group preserved. |
+| Reference has no title/identifier | `unmatchable`; kept in `eligible`, `missed`, `baseline_missed` and `miss_analysis`; excluded from `matchable`; listed in `missing`. |
+| Duplicate reference (DOI or title) | Merged; complementary metadata and merge provenance retained; raw count and duplicate group preserved. |
 | Retracted/ineligible reference | `ineligible`, excluded from `matchable` and `eligible`; reason recorded. |
 | No retrieval log | Coverage 0 with `status=partial`; every eligible reference becomes a miss with `not_retrieved_unknown` and “no query log” evidence. |
 | Source timeout/403 | Source status row; `source_unavailable` for references indexed there; `status=partial`. |
@@ -314,6 +320,7 @@ number is a finding, not a processing failure.
 | No supplemental queries | `performed=false`, `marginal_gain=null`; no improvement claim. |
 | Supplemental query returns duplicates | Zero new hits; stop rule can fire. |
 | `output_contract` unknown keys | Echoed verbatim; recognised keys filled; unknown `null` + `unmapped`. |
+| Contract `records`/`match` | Explicitly map to raw-record projections/per-reference match rows; declared JSON types are checked and safe adaptations recorded. |
 
 ## Limits
 
@@ -366,4 +373,4 @@ examples/mini_case.json   synthetic input
 examples/expected.md      synthetic expected output
 ```
 
-Version 1.1.0. Python 3.10+; standard library only.
+Version 1.2.0. Python 3.10+; standard library only.

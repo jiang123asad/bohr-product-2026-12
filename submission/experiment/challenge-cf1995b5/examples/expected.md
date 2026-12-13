@@ -31,6 +31,10 @@ Engineering test only; not a real experiment, quote, approval or safety review.
 | timeline | acyclic; 6 steps; critical path present |
 | to_confirm items | ≥2 (vehicle catalogue/price) |
 | `execution_ready` | false |
+| design ledger | linked hypothesis → variables → controls → sample → steps → decision → risks |
+| feedback | `awaiting_measurements`; no implicit optimizer recommendation |
+| preflight | structurally valid; open confirmations disclosed |
+| declared zero duration | S04 remains `0`, not blank |
 | validator | `ok: true` |
 
 ## Under-specified case
@@ -44,9 +48,29 @@ Objective + two arms only:
 - 3 candidate versions still produced;
 - `TO CONFIRM` appears in the protocol.
 
+## Synthetic finalize and negative regressions
+
+The self-test also verifies:
+
+- a reasoned budget/measurement override produces two exact diffs, original and
+  effective hashes, native change records and a conclusion-scope statement;
+- a complete, in-domain, unit-compatible, QC-passed measurement is accepted;
+- no optimized next configuration is invented;
+- a finalize change without reason/evidence fails independent validation;
+- duplicate step IDs and a dependency cycle are detected without crashing;
+- an out-of-domain, unit-incompatible, QC-failed and incomplete measurement is rejected;
+- automation without simulation evidence never claims a pass;
+- the simulation adapter returns nonzero and writes honest error evidence for a
+  missing protocol file.
+
+These are engineering fixtures only, not biological measurements, formal cases,
+approvals, robot runs or benchmark results.
+
 ## Expected files
 
-`protocol.md`, `protocol.json`, `variables.csv`, `controls.csv`, `materials.csv`,
+`protocol.md`, `protocol.json`, `effective_case.json`, `variables.csv`, `controls.csv`, `materials.csv`,
 `equipment.csv`, `steps.csv`, `timeline.json`, `sample_size.json`, `risks.csv`,
 `stopping_rules.json`, `safety.json`, `data_management.md`, `assumptions.csv`,
-`candidates.csv`, `candidate_plans/V1_*.md` ... `V3_*.md`, `result.json`.
+`candidates.csv`, `design_ledger.json`, `feedback_loop.json`, `revision_log.json`,
+`revision.md`, `preflight.json`, `preflight.md`, `candidate_plans/V1_*.md` ...
+`V3_*.md`, `result.json`.

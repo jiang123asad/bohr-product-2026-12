@@ -9,7 +9,7 @@ allowed.
 |---|---|---|
 | `case_id` | string | From the input; `unknown-case` if absent |
 | `challenge_id` | string | `challenge-0467f5db` |
-| `skill_version` | string | `1.1.0` |
+| `skill_version` | string | `1.2.0` |
 | `status` | `ok`/`partial`/`empty`/`error` | See status rules |
 | `output_contract` | any | Verbatim `case.json.output_contract` |
 | `summary` | string | Coverage numbers and main caveats |
@@ -21,8 +21,8 @@ allowed.
 | `miss_analysis` | array | Per-miss category and locators |
 | `references` | array | One entry per unique reference |
 | `hits` | array of ref ids | Matched references |
-| `missed` | array | Final unmatched references |
-| `baseline_missed` | array | Misses before supplemental search |
+| `missed` | array of ref ids | Every final eligible non-hit, including `unmatchable` |
+| `baseline_missed` | array of ref ids | Every baseline eligible non-hit, including `unmatchable` |
 | `resolved_by_supplemental` | array | Baseline misses closed by supplemental queries |
 | `unmatchable` | array | Eligible references without title/identifier |
 | `ineligible` | array | Retracted/excluded references |
@@ -37,7 +37,7 @@ allowed.
 | `parameters` | object | Match order, thresholds, fixed-denominator flag |
 | `notes` | string | Contract alias for `summary` |
 | `change_records` | array | Run timestamp, action, version, detail |
-| `contract_compliance` | object | `present`, `filled`, `unmapped` |
+| `contract_compliance` | object | `present`, `filled`, `unmapped`, `types`, `type_errors` |
 | `validation` | object | Internal self-check |
 
 ## `reference_set`
@@ -50,7 +50,7 @@ allowed.
 | `total_raw` | Number of raw reference entries |
 | `unique` | Unique references after dedup |
 | `duplicates` | Raw − unique |
-| `duplicate_groups` | Members, reason, `retracted`, `retracted_member_ids`, `member_flags` |
+| `duplicate_groups` | Members, reason, retraction/member flags, `merged_from` field provenance and non-destructive `metadata_variants` |
 | `ineligible` | `[{ref_id, reason}]` |
 | `eligible` | Count |
 | `unmatchable` | Ref ids |
@@ -74,10 +74,13 @@ allowed.
 | `coverage_eligible` | `numerator / denominator_eligible` |
 | `coverage_all` | `numerator / denominator_total` |
 | `absolute_gain` | `coverage_matchable − baseline_coverage_matchable` |
-| `missed_count` | Final misses |
-| `baseline_missed_count` | Misses before supplemental |
+| `missed_count` | All final eligible non-hits, including unmatchable references |
+| `matchable_missed_count` | Final misses within the primary matchable denominator |
+| `baseline_missed_count` | All baseline eligible non-hits, including unmatchable references |
+| `baseline_matchable_missed_count` | Baseline misses within the matchable denominator |
 | `resolved_by_supplemental` | Count |
 | `unmatchable_count`, `ineligible_count` | Counts |
+| `omission_scope` | Explicitly `all eligible references, including unmatchable` |
 | `denominator_origin` | Human-readable origin |
 | `denominator_retrieval_dependent` | Always `false` |
 | `reference_set_sha256` | Same hash as `reference_set.sha256` |
@@ -87,7 +90,8 @@ allowed.
 | Field | Meaning |
 |---|---|
 | `ref_id`, `input_id`, `source_ids`, `duplicate_count` | Identity |
-| `title`, `authors`, `year`, `doi`, `pmid`, `arxiv_id`, `venue` | Metadata; missing stays empty/null |
+| `title`, `authors`, `year`, `doi`, `pmid`, `arxiv_id`, `venue` | Merged complementary metadata; missing stays empty/null |
+| `source_dbs`, `ref_sources`, `metadata_merged_from`, `metadata_variants` | Duplicate provenance and preserved alternatives; representative non-empty values are not overwritten |
 | `source_db`, `ref_source` | Index and review provenance |
 | `included`, `ineligible_reason` | Eligibility |
 | `publication_status`, `is_retracted`, `retracted_member_ids` | Original and duplicate-group retraction evidence |
@@ -105,7 +109,8 @@ allowed.
 | Field | Meaning |
 |---|---|
 | `ref_id`, `title`, `year`, `doi` | Reference |
-| `category` | One of the eight categories |
+| `category` | One of the nine categories; `unmatchable_reference` is the deterministic eligible-metadata gap |
+| `omission_scope` | `eligible_unmatchable` for an unmatchable eligible omission |
 | `confidence` | 0–1 heuristic confidence |
 | `query_id`, `query`, `field`, `source`, `time_window` | Specific locator |
 | `missing_terms` | Uncovered title terms for `query_term_gap` |
@@ -176,24 +181,54 @@ error.
 3. `denominator_retrieval_dependent` is false and the origin names the reference
    set.
 4. `reference_set.sha256` matches the raw reference list.
-5. Every unique reference appears exactly once in `references`.
+5. Every unique reference appears exactly once in `references`; `hits`, `missed`,
+   `baseline_missed`, `resolved_by_supplemental`, `unmatchable` and `ineligible`
+   are recomputed as ID sets from the raw input.
 6. `coverage.numerator` equals the number of `status=hit` references and never
    exceeds the denominator; every coverage ratio and absolute gain is recomputed
    from its numerator and fixed denominator (null when that denominator is zero).
-7. Every hit has a match method and a **non-empty** `matched_record_ids` list that
-   only points to records in the retrieval index.
-8. Every baseline miss has a valid category, evidence and a query/field/source/
-   window locator.
-9. `final missed + resolved == baseline missed`.
-10. Supplemental new hits sum across queries, equal `new_hit_count`, match
+7. Baseline/final status, match method, confidence and matched IDs are recomputed
+   from raw records. Every hit has a non-empty `matched_record_ids` list pointing
+   to a real raw record; an unrelated real record is still rejected.
+8. `retrieval.records_index` must be the exact compact projection of raw input
+   records (IDs and normalised metadata), with no injected, deleted or stale rows.
+9. Every baseline eligible non-hit, including `unmatchable`, has valid analysis,
+   evidence and a query/field/source/window or explicit reference-metadata locator.
+10. Duplicate groups and merged reference metadata are recomputed from raw input.
+11. Supplemental new hits sum across queries, equal `new_hit_count`, match
     `resolved_by_supplemental`, and use the fixed denominator before/after.
-11. A run without supplemental queries has `marginal_gain=null`.
-12. Contract, source hashes and artifact hashes are intact.
+12. A run without supplemental queries has `marginal_gain=null`.
+13. Contract fields have explicit mappings and declared JSON types. Requested
+    `records` equals the raw record projection; requested `match` equals canonical
+    per-reference rows (or their declared ID-keyed object form).
+14. Source hashes and artifact hashes are intact.
 
 ## Contract adapter
 
-Recognised keys map to `coverage`, `reference_set`, `references`, `missed`,
-`miss_categories`, `miss_analysis`, `supplemental_search`, `retrieval`/`queries`,
-`sources`, `evidence`, `uncertainty`, `counts`, `notes`.
+Canonical keys map directly to `coverage`, `reference_set`, `references`,
+`missed`, `miss_categories`, `miss_analysis`, `supplemental_search`, `retrieval`,
+`sources`, `evidence`, `uncertainty`, `counts`, `notes`, and the other top-level
+fields. Exact aliases are resolved before legacy patterns. In particular:
 
-Unknown keys are `null` and appear in `contract_compliance.unmapped`.
+| Requested key | Explicit source | Default shape |
+|---|---|---|
+| `records`, `retrieved_records`, `retrieval_records` | `retrieval.records_index` | Array of compact raw-record projections |
+| `match`, `matches`, `match_results`, `reference_matches` | `references` | Array of canonical per-reference match rows |
+| `record_count` | `retrieval.records` | Integer |
+| `matched_references` | `hits` | Array of reference IDs |
+| `missed_references`, `omissions` | `missed` | Array of eligible non-hit IDs |
+| `unmatchable_references` | `unmatchable` | Array of reference IDs |
+| `query_log`, `search_log` | `retrieval.queries` | Array of query objects |
+| `source_status` | `retrieval.source_status` | Array of source-status objects |
+| `coverage_ratio`, `matchable_coverage` | `coverage.coverage_matchable` | Number or null |
+
+Type declarations can be direct (`"array"`, `"list"`, `"object"`, `"string"`,
+`"integer"`, `"number"`, `"boolean"` and common aliases) or JSON-Schema-style
+`properties[field].type`; `required_fields`, `fields`, `properties` and `required`
+are supported. Safe adaptations include numeric strings to numbers and record/match
+arrays to ID-keyed objects when `object` is declared. `contract_compliance.filled`
+records each target, `types` records declared-type outcomes, and incompatible values
+appear in `type_errors` and internal validation errors.
+
+Unknown keys are `null` and appear in `contract_compliance.unmapped`. The input
+`output_contract` itself is always echoed verbatim.

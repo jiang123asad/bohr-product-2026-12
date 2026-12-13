@@ -20,17 +20,24 @@
 
 ### 怎么用
 
-1. `python scripts/run.py --input /input/case.json --task /input/task.md --out /app/output --work /app/work`
+1. `python -B scripts/run.py --input /input/case.json --task /input/task.md --out /app/output --work /app/work`
    - 读取真实 case，生成 variables/controls/sample size/materials/equipment/steps/
      timeline/risks/safety/data management/assumptions，写 `protocol.md`、
-     `protocol.json` 和三个 `candidate_plans/V*.md`。
-2. 读 `assumptions.csv` 和 `protocol.md` 第 12 节，把需要修正的字段写入
-   `/app/work/protocol_overrides.json`（与 case 同结构，深合并）。
-3. `python scripts/run.py ... --stage finalize --work /app/work`
-   - 重算三个版本并重写全部产物。
-4. `python scripts/validate.py --input /input/case.json --result /app/output/result.json --out /app/output`
+     `protocol.json` 和三个 `candidate_plans/V*.md`；另写假设—证据链、测量反馈、
+     修订证据与结构化预检产物。
+2. 读 `assumptions.csv`、`preflight.json` 和 `protocol.md` 第 12–15 节，把需要修正的
+   字段与 `_revision={reason,evidence,conclusion_scope}` 写入
+   `/app/work/protocol_overrides.json`（与 case 同结构，深合并；列表替换）。测量反馈
+   使用扁平或 `parameters`/`targets` 嵌套记录，逐行检查参数/目标完整性、单位、有限域和 QC。
+3. `python -B scripts/run.py ... --stage finalize --work /app/work`
+   - 重算三个版本并重写全部产物；`revision_log.json`、`effective_case.json` 与
+     `result.change_records` 保留精确 diff、理由、证据和结论范围影响。
+4. 若存在 Opentrons 自动化，明确 labware/deck/pipette/source/destination/volume 等步骤参数，
+   运行 `python -B scripts/opentrons_simulate.py --protocol ... --out /app/work/opentrons_simulation.json
+   --runlog /app/work/opentrons_runlog.txt`；只离线模拟，不连接硬件，不伪造 pass。
+5. `python -B scripts/validate.py --input /input/case.json --result /app/output/result.json --out /app/output`
    - 独立复核样本量公式、DAG/关键路径、三版本、成本算术、缺失 catalogue/price、
-     安全/伦理字段和 contract。
+     安全/伦理字段和 contract，并重新计算链条链接、测量接收、输入哈希、修订 diff 和预检语义。
 
 ### 关键设计
 
@@ -51,6 +58,16 @@
   缓解、stop rule 和转人工节点。
 - **安全/伦理**：hazard/SDS/PPE/waste、人体/动物材料、审批状态/ID/知情同意；
   缺失审批是 blocking confirmation，不假设已批准。
+- **假设—证据链与判定**：`design_ledger.json` 明确连接假设→变量→对照→样本→步骤→
+  判定→风险；主比较、统计/效应/QC 门和无效run语义分开，非显著不等于等效，对照失败
+  不等于阴性生物学结论。
+- **参数/目标/约束反馈闭环**：借鉴 BayBE 的边界，逐行验证真实测量后才允许作为修订
+  证据；不完整、单位不兼容、越域、QC失败记录被隔离，不隐式拟合模型或编造下一轮推荐。
+- **修订证据**：原输入/有效输入/override 哈希、JSON Pointer before/after、理由、证据、
+  计划指标和结论范围完整留痕；无理由/证据的变更会被独立校验拒绝。
+- **结构化预检与模拟**：结构错误和执行待确认项分开；重复ID、未知依赖、环、缺失参数/
+  时长、测量错误和自动化证据逐项可见。可选 Opentrons 适配器保存 runlog 与哈希，离线
+  模拟不代表校准、安全审批或实际执行。方法来源链接见 `references/method.md` 第 12–15 节。
 
 ### 适用条件
 
@@ -75,6 +92,13 @@ vendor quote/lab approval。
 | 时间线 | 6 步 DAG，关键路径可计算，总时长 1.49 working days |
 | 安全/伦理 | hazard/SDS 与 approval 字段写入；`execution_ready=false` |
 | 欠定义 case | `partial`，敏感性网格 + generic step template + 3 版本 |
-| 独立校验 `validate.py` | `ok: true`，0 errors |
+| 假设—证据链与预检 | 链接完整；判定/QC门明确；结构预检通过且待确认项保留 |
+| 测量驱动 finalize | 1 条完整、同单位、域内、QC通过合成记录被接收；不生成虚假优化推荐 |
+| 修订证据 | budget/measurements 2 个精确 diff；理由、证据、结论范围、原生 change records 齐全 |
+| 负例：修订无证据 | `evidence_complete=false`，独立校验按预期非零退出 |
+| 负例：结构/测量 | 重复ID与环被检出；单位错误、越域、QC失败记录被拒绝；负例校验按预期失败 |
+| Opentrons 缺失协议反例 | 返回码 2，写 `status=error`、`hardware_execution=false`；未声称模拟通过 |
+| Opentrons 依赖缺失反例 | 当前环境未安装 `opentrons`；返回码 3，写 `status=unavailable`、`hardware_execution=false`，未做真实协议模拟 |
+| 独立校验 `validate.py` | 正向 prepare/finalize 均 `ok: true`，0 errors |
 
 这些数字只说明工程路径可跑通，不代表任何真实实验方案的可行性或安全性。

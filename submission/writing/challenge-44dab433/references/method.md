@@ -15,6 +15,7 @@ A Skill for the revision pass on a finished discussion. It treats every defensiv
 5. Patch only authorized source ranges and never alter locked text. If case/task scopes conflict, use the task scope and return `partial`. Remove redundant spans and repeated limitations sentence by sentence; sentence-level boilerplate is removed whole so no `To validate ...` fragment survives. Collapse double hedges to one modal. Never apply a generic `none`/`all` → `the tested` replacement: retain and flag a universal claim unless an explicit safe scope is available.
 6. Run a per-sentence multiset fidelity guard: if an edit would remove any occurrence of a repeated or unique number/citation, block the edit and record why. Never trade a datum for smoother prose.
 7. Check that every necessary limitation survives, numbers/citations retain their multiplicities, and all changed bytes lie inside the authorized range and outside locks. `status: ok` requires fidelity, retention and scope/lock checks to pass.
+8. For `--edits`, compare the candidate with the original using absolute source offsets. Reject a no-op, an unapplied proposed edit, a change outside actionable defensive sentences, any retained/flagged-span change, or loss of a necessary limitation. Reconcile accepted final actions and counts; an alternative rewrite records the complete final sentence (`replacement_scope: sentence`). The validator repeats these checks independently and also requires `text == manuscript == revised_manuscript == main_result == revised.md`.
 
 ## Thresholds
 
@@ -31,6 +32,13 @@ A Skill for the revision pass on a finished discussion. It treats every defensiv
 - The manuscript does not exist yet; use the discussion drafter.
 - The request is only to judge whether a span needs editing; use the triage or routing Skill.
 - The text is a legal/medical safety disclaimer, a verbatim quotation or a reviewer-response letter.
+
+## External rule-design sources
+
+Consulted 2026-12-13; only two design practices were carried into this Skill:
+
+1. **Vale separates check, scope, message and optional action.** Its rule documentation treats a match and its fix as distinct decisions (https://vale.sh/docs/styles; repository: https://github.com/errata-ai/vale, redirecting to `vale-cli/vale`). Here, `proposed_action` is therefore distinct from the final `action`, and a diagnostic never counts as an applied edit until the final source-byte audit passes.
+2. **write-good reports exact `index`/`offset` plus a reason and supports whitelist exceptions.** See its API and extension interface (https://github.com/btford/write-good#api and https://github.com/btford/write-good#extensions). The rationale likewise carries absolute source offsets and explicit reasons; task/case locks and retained/flagged spans act as local exceptions rather than global disabling of a rule.
 
 ## Why these rules
 

@@ -9,6 +9,13 @@ located sentence. Multiple sentences in one paragraph therefore retain distinct
 `s1`, `s2`, ... locators and verbatim quotes. Issues and checklist entries point at
 these locators. "Not reported" issues have no locator and no quote.
 
+For completeness checks, explicit labels such as `Outcome A` / `Outcome B` delimit
+local result contexts, including multiple labels in one sentence. Unlabelled
+sentences in one paragraph remain together to avoid splitting one result across
+sentences. Contexts never borrow effect sizes, CIs or result-level assumptions
+from another labelled outcome. A generic Methods assumption statement may apply
+study-wide; a result attached only to Outcome A may not clear Outcome B.
+
 ## 2. Design
 
 Current-study statements in Methods (`we conducted`, `this study`, etc.) have
@@ -80,13 +87,22 @@ For every sentence, capture:
 - p-values `p = 0.03`, `p < 0.001`, `p = 0.000`;
 - effect-size cues (Cohen's d, Hedges' g, eta squared, odds/risk/hazard ratio,
   beta, R², effect size, mean difference, standardized mean);
-- 95% CI / confidence interval;
+- 90% / 95% / 99% CI and other explicit numeric CI levels, plus generic confidence
+  interval wording; numeric levels are emitted separately in `ci_levels`;
 - assumption cues (normality, homogeneity, equal variance, independence, Shapiro,
   Levene, Bartlett, residual diagnostics, overdispersion, proportional hazards).
 
 Comparison operators are retained (`=0.03`, `<0.001`). Validity is operator-aware:
 `p = 0.000` and `p > 1` are impossible, whereas an upper bound such as `p < 1.2`
 is not misclassified as `p = 1.2`.
+
+A separate conservative consistency review fires only when one additive estimate,
+one bounded 95% CI and one exact p-value occur in the same local scope; the
+estimate lies inside its CI, the CI excludes 0, and p > 0.05. One-sided,
+resampling, Bayesian/credible-interval and otherwise ambiguous multi-estimate
+contexts are skipped. The medium issue asks the author to verify the outcome,
+model, adjustments, rounding and two-sided test. It is not an impossible-value
+finding, not a recomputation, and not proof of error.
 
 ## 8. Issue rules
 
@@ -102,17 +118,20 @@ is not misclassified as `p = 1.2`.
 | no missing-data statement | missing_data | medium |
 | missing/exclusions without handling | missing_data | low |
 | p-value without test | statistics | medium |
-| test without assumption check | statistics | low |
+| local result test without its own/generic Methods assumption check | statistics | low |
 | no statistical reporting | statistics | medium |
 | operator-aware impossible p (e.g. p=0.000, p>1, p<0) | reporting | high |
-| significance without effect size | effect_size | medium |
-| effect size without CI | effect_size | low |
+| local significance result without its own effect size | effect_size | medium |
+| local effect size without its own CI | effect_size | low |
+| same-estimate 95% CI excludes 0 but exact p > 0.05 | reporting | medium (manual consistency review) |
 | multiple outcomes, no correction | multiplicity | medium |
 | observational design, no confounding adjustment | design | medium |
 | meta-analysis, no heterogeneity/publication bias | statistics | medium |
 
-Each rule fires at most once per manuscript, except invalid p-values, which fire
-per offending sentence.
+Most design/reporting rules fire at most once per manuscript. Invalid p-values fire
+per offending sentence; local assumption and effect/CI completeness rules fire per
+outcome/result context. An invalid-p-only context does not also receive a missing-
+effect issue, avoiding double-counting the impossible p-value itself.
 
 ## 9. Checklist
 
@@ -129,7 +148,16 @@ when their own rules produce no issue; issues in unrelated domains do not make
 `reporting` concerning. `No Bonferroni`, `unadjusted p-values`, and equivalent
 negations are absence of correction, not positive multiplicity evidence.
 
-## 10. Severity and status
+## 10. Reporting coverage facets
+
+`sample_size_basis` looks for a sample-size calculation/estimation, power analysis,
+power target or anticipated effect. `variable_definitions` looks for operational
+definitions, measurement or coding statements. Both return `pass` with a real
+locator or `not_reported` without one. They are presence-only facets: they do not
+prove adequacy for every variable, and missing facets do not independently create
+issues or make a clean RCT partial.
+
+## 11. Severity and status
 
 ```
 overall = not_assessable if no text
@@ -145,8 +173,21 @@ Severity reflects reporting risk, not the truth of the finding. A high-severity
 issue (e.g. n=2) means the reported inference is not credible as stated; it is not
 an accusation.
 
-## 11. Determinism
+## 12. Determinism
 
 Issues are emitted in a fixed rule order (design, sample, randomization,
 blinding, missing, statistics, p-values, effect size, multiplicity, design-specific).
 Ids follow that order. Only `change_records[].at` varies.
+
+## 13. External design references
+
+Two GitHub projects informed this iteration; neither is executed or bundled:
+
+- [MicheleNuijten/statcheck](https://github.com/MicheleNuijten/statcheck) — pairs a
+  reported p-value with its accompanying statistic/df and distinguishes ordinary
+  from decision-changing inconsistencies. This Skill retains that local-pairing
+  principle but does not recompute p-values under its reporting-only boundary.
+- [cran/effectcheck](https://github.com/cran/effectcheck) — conservative,
+  assumption-aware consistency checking, explicit assumptions/uncertainty, and
+  cautious CI treatment. This informs the same-estimate CI/p manual-review cue and
+  its medium (not high/impossible-value) severity.

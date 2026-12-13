@@ -16,7 +16,7 @@ Why this is worth doing: The failure mode is asymmetric: deleting a real design 
 
 ## 好作品
 
-`SKILL.md` defines the taxonomy and the keep-first rule. `scripts/defensive.py` contains the shared detector and sentence-wise editor. `scripts/run.py` locates the text and material evidence, decides each span, enforces task/case locks and ranges, applies edits with multiset number/citation guards, and writes the full text, diff, rationale and material quotes. `scripts/validate.py` independently re-reads the original from the case, checks counts, occurrence fidelity and scope/lock compliance; it does not reclassify against empty evidence. `scripts/selftest.py` covers the mini case plus verbatim short/Chinese/Markdown input, whole-sentence residue, protected results/boundaries/resource limits, universal quantifiers, task/case constraints, duplicate occurrences, empty input and missing input.
+`SKILL.md` defines the taxonomy and the keep-first rule. `scripts/defensive.py` contains the shared detector and sentence-wise editor. `scripts/run.py` locates the text and material evidence, decides each span, enforces task/case locks and ranges, applies edits with multiset number/citation guards, audits optional `--edits` against absolute source offsets, and writes the full text, diff, final-action rationale and material quotes. `scripts/validate.py` independently re-reads the original, checks every complete-response alias, counts, occurrence fidelity, scope/lock compliance, defensive targets and decision coverage; it rejects no-op removal claims rather than reclassifying against empty evidence. `scripts/selftest.py` covers the mini case plus verbatim short/Chinese/Markdown input, whole-sentence residue, protected results/boundaries/resource limits, universal quantifiers, task/case constraints, duplicate occurrences, agent no-op/truncation/valid rewrites, validator tampering, empty input and missing input.
 
 The entry point is `SKILL.md`; the runtime contract is in
 `references/output-contract.md`; the decision rules are in
@@ -28,7 +28,8 @@ On the synthetic eight-sentence case, `selftest.py` prints `SELF-TEST PASS`: sev
 
 Limitations that remain: Does not verify whether a limitation is scientifically complete; it checks whether the manuscript's claim is supported by the supplied records. Lexical detection can miss implicit hedging and field-specific cautious phrasing. Does not rewrite the scientific argument or add new limitations. A blocked edit leaves a redundant span in place; this is intentional when removing it would lose a number or citation.
 
-The platform's public display score is **81.5** (2026-12-13 snapshot; author rank
-3/31, attempt rank 3/57). This is an automatic platform score, not an official
-human review or a benchmark gain over a baseline agent. The synthetic self-test
-that ships with the package is the only local evidence reported here.
+The platform's current best public display score reported for this optimization
+round is **81.8** (attempt **159170**, 2026-12-13). This is an automatic platform
+score, not an official human review or a benchmark gain over a baseline agent.
+The synthetic self-test that ships with the package is the only local evidence
+reported here.

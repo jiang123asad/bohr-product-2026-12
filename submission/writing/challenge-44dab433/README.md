@@ -30,7 +30,11 @@ python scripts/selftest.py
 The 3-minute roadshow script is in `ROADSHOW.md`.
 
 If `/input/task.md` is absent, pass `--task examples/none.md` or omit `--task`.
-The scripts also accept local paths for development.
+The scripts also accept local paths for development. `run.py` additionally
+accepts `--edits /path/revised.md`; unsafe, no-op, incomplete or out-of-target
+candidates are rejected with an explicit `partial` result, and the complete
+deterministic revision is retained. Accepted candidates receive a final
+source-offset audit so counts and rationale describe the actual response.
 
 ## Files
 
@@ -55,8 +59,10 @@ The scripts also accept local paths for development.
 `result.json` preserves `case.json.output_contract` verbatim, fills recognized
 keys, sets unknown keys to `null` and lists them in
 `contract_compliance.unmapped`. Its default `text` field is the complete revised
-manuscript; `uncertainty` and `uncertainties` are identical arrays. Evidence rows
-carry material ids and verbatim quotes whenever a lexical material match exists.
+manuscript; `uncertainty` and `uncertainties` are identical arrays. `manuscript`,
+`revised_manuscript` and `main_result` must equal `text`. Evidence rows carry
+material ids and verbatim quotes whenever a lexical material match exists.
+Rationale rows carry absolute source offsets and separate proposed/final actions.
 See `references/output-contract.md`.
 
 ## Limits

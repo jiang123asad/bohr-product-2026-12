@@ -1,8 +1,8 @@
-# Route defensive-language requests, or decline the wrong task
+# Recognize the current writing task, then deliver it
 
 challenge-7817b701
 
-A Skill for the turn before editing. It reads the request as an action on an object with a version and a scope, then decides whether the defensive-language editor is authorized, whether another task must be preserved, or whether the request is too ambiguous to act on.
+A Skill for multi-turn scientific writing. It reads each deliverable as an action on an object with a version, scope and purpose, then performs the authorized cleanup, faithful translation, exact quotation, explanation or judgment. Earlier cleanup never leaks into a later faithful task; genuinely ambiguous actions receive a targeted clarification instead of a guessed manuscript.
 
 ## Requirements
 
@@ -16,11 +16,11 @@ Copy this directory to `/skills/weekly-skill` (the evaluator's mount point), or
 run it in place:
 
 ```bash
-python scripts/run.py --input /input/case.json --task /input/task.md \
+python -B scripts/run.py --input /input/case.json --task /input/task.md \
   --out /app/output --work /app/work
-python scripts/validate.py --input /input/case.json \
+python -B scripts/validate.py --input /input/case.json \
   --result /app/output/result.json --report /app/output/validation.json
-python scripts/selftest.py
+python -B scripts/selftest.py
 ```
 
 If `/input/task.md` is absent, pass `--task examples/none.md` or omit `--task`.
@@ -34,8 +34,7 @@ The scripts also accept local paths for development.
 - `scripts/run.py` - main deterministic entry point
 - `scripts/core.py` - shared document, text and result helpers
 - `scripts/validate.py` - independent structural checks
-- `scripts/validate.py` - independent structural checks
-- `scripts/selftest.py` - synthetic end-to-end test
+- `scripts/selftest.py` - synthetic end-to-end and boundary regression tests
 - `references/method.md` - decision rules and thresholds
 - `references/output-contract.md` - fields, invariants and status semantics
 - `references/failure-modes.md` - empty, missing, conflict and permission cases
@@ -48,12 +47,12 @@ The scripts also accept local paths for development.
 keys, sets unknown keys to `null` and lists them in
 `contract_compliance.unmapped`. See `references/output-contract.md`.
 
-## Limits
+## Execution and limits
 
-- This Skill routes first and performs only the safe action that the route authorizes. It does not machine-translate or rewrite a reviewer comment.
-- Cue-based classification can miss indirect or highly colloquial requests; those become clarify rather than a guess.
-- Cannot see attachments that were not provided or read comments stored outside the extracted text.
-- Does not verify the scientific necessity of a limitation; it protects the category.
+- The agent must deliver the actual task in the main response; routing metadata is not a substitute. It can translate directly while preserving all source meaning.
+- The standard-library helper performs deterministic cleanup, exact quotation and judgment, and returns supplied translations unchanged. It does not invent a translation when none is supplied; this helper limit is not a reason for the language agent to refuse a translation.
+- Cue-based helper classification can miss indirect requests; unresolved action/purpose becomes a targeted clarification rather than a guess.
+- Unsupplied or unreadable attachments cannot be inspected. Scientific necessity is assessed only against the provided record.
 
 ## Maintenance
 

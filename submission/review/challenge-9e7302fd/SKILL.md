@@ -47,11 +47,11 @@ Sections are turned into `# Heading` blocks so locators carry the section name.
 
 | File | Purpose |
 |---|---|
-| `result.json` | design, sample sizes, tests, issues, checklist, stats inventory, severity, overall, task scope and unchecked sources |
+| `result.json` | design, sample sizes, tests, issues, checklist, statistics inventory with CI levels, reporting facets, severity, overall, task scope and unchecked sources |
 | `methods_report.md` | readable report |
 | `issues.csv` | id, domain, severity, locator, quote, finding, recommendation, confidence |
 | `checklist.csv` | 9 domains with pass/concern/not_reported/not_applicable |
-| `stats_inventory.csv` | each statistical sentence: tests, p-values, effect size, CI, assumptions |
+| `stats_inventory.csv` | each statistical sentence: tests, p-values, effect size, CI, explicit 90/95/99% CI level and assumptions |
 | `validation.json` | after validation |
 
 ## Workflow
@@ -89,7 +89,8 @@ python /skills/weekly-skill/scripts/validate.py \
 
 The validator re-reads the manuscript, resolves every issue locator, verifies
 quotes, checks severity counts/overall, confirms each checklist concern has an
-issue, and rejects p-values or test names not present in the text.
+issue, rejects p-values or test names not present in the text, and independently
+checks explicit CI levels and reporting-facet locators.
 
 ### 4. Self-test
 
@@ -142,13 +143,31 @@ Inventory every sentence with a test, p-value, effect size or CI.
 | named test without assumption check | low |
 | no test/p-value/effect size at all | medium |
 | operator-aware impossible p (e.g. p=0.000, p>1, p<0) | high |
-| significance without effect size | medium |
-| effect size without CI | low |
+| significance without that outcome's own effect size | medium |
+| effect size without that outcome's own CI | low |
+| same additive estimate has a 95% CI excluding 0 but exact p > 0.05 | medium, conservative manual consistency review |
 
 Assumption cues: normality, homogeneity, equal variance, independence, Shapiro,
 Levene, Bartlett, residual diagnostics, overdispersion, proportional hazards.
 P-value operators are preserved and validated; `p < 1.2` is not treated as an
-impossible equality, while `p = 0.000` remains high.
+impossible equality, while `p = 0.000` remains high. Explicit 90%, 95%, 99% (and
+other numeric) CI levels are inventoried in `ci_levels`. Effect size, CI and
+assumption completeness are evaluated in each local outcome/result context:
+Outcome A's complete result cannot clear Outcome B. A generic Methods assumption
+statement can apply study-wide; an Outcome A result-statement assumption cannot.
+
+For the CI/p cue, the reviewer requires one unambiguous additive estimate, one
+bounded 95% CI and one exact p-value in the same local scope, with the estimate
+inside its interval. It skips one-sided/resampling/Bayesian wording and asks for
+manual verification rather than declaring a proven error or recomputing p.
+
+### Reporting coverage facets
+
+`reporting_facets` records whether a sample-size basis (calculation, power or
+anticipated effect) and variable definitions (operational definition, measurement
+or coding) are present, with locators when found. These are presence-only coverage
+facets, not claims that every variable was adequately defined; a missing facet does
+not create an issue by itself, so a clean RCT can remain `ok` with zero issues.
 
 ### Multiplicity
 
@@ -237,4 +256,4 @@ examples/fixtures/manuscript.md
 examples/expected.md
 ```
 
-Version 1.0.0. Python 3.10+; standard library only.
+Version 1.2.0. Python 3.10+; standard library only.

@@ -17,14 +17,21 @@
 
 ### 局部拼接
 - 用 `attr_span`/`inner_span` 定位目标属性或文本在原始字节中的区间，只替换该区间；其余字节原样保留。
-- presentation 属性写入 `style` 时用 `replace_style_in_tag`，保留未涉及属性及顺序。
+- presentation 属性写入真实 SVG 属性；仅当 inline `style` 已含该属性时同步对应 declaration，避免轻量渲染器忽略新增 style 而导致视觉未改。未涉及属性不主动优化或重排。
+- 属性写入前按目标元素校验白名单和值：presentation、常见几何、`d`/`points`/`transform` 使用受限语法；`url(...)`/`href` 只允许本地 `#id`，事件、外部/活动 URI、CSS 分隔符拼接与非有限/畸形数值拒绝。这里不是全文档 sanitizer。
 - 目标是 `protected` 元素本身、其后代/祖先，或位于 protected 区域时拒绝修改，记录冲突。
 - 每轮对保护子树做哈希；输出前后必须相等。保护或目标外内容复验失败时删除候选，current 和版本链不前进。
 
 ### 证明
 - `verify_outside_equal`：从 base 和 final 中删除所有被编辑的区间，比较剩余字节；必须完全相等。
 - `diff.patch` 是 unified diff，供人工复核。
+- `before.png` 是实际 base 的渲染/解码；`comparison.png` 并排展示 BEFORE/AFTER/DIFF。相同尺寸时逐像素比较 RGBA，并生成品红变化掩膜 `pixel_diff.png`；`comparison.json` 记录精确变化数、bbox、源哈希与渲染器。不同尺寸只交付对照并报告 `comparable=false`，不缩放制造虚假像素证明。
 - 无法做字节级拼接时（纯栅格图）降级为有界重着色，直接扫描 RGBA 四通道证明目标外工作像素不变，不使用 RGBA `getbbox()`。JPEG 编码后差异另列；触及保护区则回滚。
+
+## 实现参考（仅借鉴规则，不新增运行时依赖）
+
+1. SVG-Edit `sanitize.js` 的元素/属性白名单和本地 IRI 检查：https://github.com/SVG-Edit/svgedit/blob/master/packages/svgcanvas/core/sanitize.js 。本包仅把思路收窄到“本次编辑值”，不复制其全文档清洗行为。
+2. ODiff 的真实 diff 输出、变化像素计数和 layout 差异语义：https://github.com/dmtrKovalenko/odiff 。本包用现有渲染器与 Pillow 实现精确 RGBA 对照，不调用 ODiff。
 
 ## 不确定度
 

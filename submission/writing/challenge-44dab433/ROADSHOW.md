@@ -10,7 +10,7 @@
 python scripts/demo.py
 ```
 
-合成 7 句讨论会输出：
+合成 8 句讨论会输出：
 
 - 7 个防御性 span：**1 个保留、5 个删除、1 个改写、0 个待定**；
 - 1/1 条必要限制保留；
@@ -45,8 +45,8 @@ python scripts/demo.py
 
 - 每个 span 有类别、keep/remove/rewrite、理由、证据分；
 - `diff.patch` 是可审阅的逐句差异；
-- `fidelity_report.json` 检查数字、引用和必要限制是否保留；
-- `result.json` 保留原 `output_contract`，未知字段列入 `unmapped`。
+- `fidelity_report.json` 检查数字、引用、必要限制，以及最终响应是否实际执行了理由表中的改动；
+- `result.json` 保留原 `output_contract`，未知字段列入 `unmapped`；`--edits` 的空改动、截断或删必要限制会被拒绝并说明原因。
 
 现场可以加一句带 `3 batches` 的 caveat，演示它被标为“blocked”而不是删除；这说明工具不是无脑去 hedge。
 
@@ -66,7 +66,7 @@ python scripts/demo.py
 
 **结果可信吗？**
 
-合成样例只证明流程可复现；当前平台公开评分 **81.5**，作者排名 **3/31**，单次排名 **3/57**（2026-12-13 快照）。正式结论以平台评分为准。
+合成样例只证明流程可复现；本轮优化以平台当前最佳公开评分 **81.8**（attempt **159170**，2026-12-13）为起点。正式结论以平台评分为准。
 
 ## 为什么适合获奖
 
@@ -79,5 +79,5 @@ python scripts/demo.py
 
 - 合成样例：`examples/mini_case.json`，明确标注 `SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER`。
 - 本地自测：`python scripts/selftest.py` → `SELF-TEST PASS`。
-- 公开评分：81.5，作者排名 3/31，单次排名 3/57（截至 2026-12-13）。
+- 公开评分：本轮起始最佳 81.8，attempt 159170（2026-12-13）；本地改动未提交、未重新评分。
 - 不声称“提升论文质量”或“通过期刊评审”；只报告可复现的编辑结果。

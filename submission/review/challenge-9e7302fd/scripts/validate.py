@@ -124,6 +124,21 @@ def main(argv=None):
         if item.get("status") == "concern" and not any(
                 i.get("domain") == item.get("domain") for i in issues):
             errors.append(f"{item.get('domain')}: concern without a corresponding issue")
+    facets = result.get("reporting_facets") or []
+    facet_names = [row.get("facet") for row in facets]
+    if len(facet_names) != len(set(facet_names)):
+        errors.append("duplicate reporting facet names")
+    for row in facets:
+        name = row.get("facet")
+        if name not in ("sample_size_basis", "variable_definitions"):
+            errors.append(f"{name}: invalid reporting facet")
+        if row.get("status") not in ("pass", "not_reported", "not_applicable"):
+            errors.append(f"{name}: invalid reporting facet status")
+        locator = row.get("locator")
+        if locator and locator not in units:
+            errors.append(f"{name}: reporting facet locator does not resolve")
+        if row.get("status") == "pass" and not locator:
+            errors.append(f"{name}: passing reporting facet needs a locator")
     if result.get("status") == "ok" and issues:
         errors.append("status ok with issues")
     if result.get("status") == "ok" and result.get("not_checked"):
@@ -145,6 +160,26 @@ def main(argv=None):
         expected_p = K.p_value_strings(quote)
         if observed_p != expected_p:
             errors.append(f"stats row p-values/operators mismatch: {observed_p} != {expected_p}")
+        if "ci_levels" in row:
+            raw_levels = row.get("ci_levels") or []
+            if not isinstance(raw_levels, list):
+                errors.append(f"stats row CI levels are not a list: {raw_levels}")
+                raw_levels = []
+            try:
+                observed_levels = sorted({float(level) for level in raw_levels})
+            except (TypeError, ValueError):
+                errors.append(f"stats row has invalid CI levels: {raw_levels}")
+                observed_levels = []
+            expected_levels = sorted({
+                float(match.group(1)) for match in re.finditer(
+                    r"\b(\d{1,2}(?:\.\d+)?)\s*%\s*(?:CI|confidence intervals?)\b",
+                    quote, re.I)
+            })
+            if observed_levels != expected_levels:
+                errors.append(
+                    f"stats row CI levels mismatch: {observed_levels} != {expected_levels}")
+            if observed_levels and not row.get("confidence_interval"):
+                errors.append("stats row has CI levels but confidence_interval is false")
         for test in str(row.get("tests") or "").split(";"):
             test = test.strip()
             if test and not re.search(re.escape(test), quote, re.I):

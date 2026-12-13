@@ -14,9 +14,9 @@ Self-tests: 57/57 `SELF-TEST PASS` (local synthetic fixtures)
 | 4 | analysis | `challenge-c0e1e220` | 15 | 121.8 | PASS |
 | 5 | experiment | `challenge-2e2c5820` | 13 | 113.5 | PASS |
 | 6 | experiment | `challenge-8354c69a` | 14 | 137.2 | PASS |
-| 7 | experiment | `challenge-cf1995b5` | 13 | 128.5 | PASS |
+| 7 | experiment | `challenge-cf1995b5` | 15 | 224.6 | PASS |
 | 8 | experiment | `challenge-ec02b694` | 13 | 114.7 | PASS |
-| 9 | graphics | `challenge-0000dcf9` | 15 | 159.0 | PASS |
+| 9 | graphics | `challenge-0000dcf9` | 15 | 199.8 | PASS |
 | 10 | graphics | `challenge-1233bebf` | 13 | 110.0 | PASS |
 | 11 | graphics | `challenge-aa714625` | 14 | 100.4 | PASS |
 | 12 | graphics | `challenge-b4718418` | 15 | 103.8 | PASS |
@@ -29,12 +29,12 @@ Self-tests: 57/57 `SELF-TEST PASS` (local synthetic fixtures)
 | 19 | library | `challenge-2bfd9194` | 21 | 121.6 | PASS |
 | 20 | library | `challenge-666fefb0` | 17 | 121.2 | PASS |
 | 21 | library | `challenge-80dd5ddc` | 18 | 103.9 | PASS |
-| 22 | library | `challenge-c050aaed` | 17 | 111.2 | PASS |
+| 22 | library | `challenge-c050aaed` | 17 | 149.0 | PASS |
 | 23 | plugins | `challenge-8dcf809c` | 21 | 221.0 | PASS |
 | 24 | plugins | `challenge-cc48cba0` | 19 | 208.6 | PASS |
 | 25 | reading | `challenge-7c37626c` | 14 | 115.3 | PASS |
 | 26 | reading | `challenge-95061011` | 13 | 118.8 | PASS |
-| 27 | reading | `challenge-da62e8d4` | 16 | 106.7 | PASS |
+| 27 | reading | `challenge-da62e8d4` | 16 | 127.3 | PASS |
 | 28 | reading | `challenge-f35e4ca5` | 14 | 140.5 | PASS |
 | 29 | reading | `challenge-f4bca185` | 14 | 111.6 | PASS |
 | 30 | reading | `product-arena-01-5a9928c1` | 14 | 118.9 | PASS |
@@ -46,10 +46,10 @@ Self-tests: 57/57 `SELF-TEST PASS` (local synthetic fixtures)
 | 36 | research | `challenge-073af7d3` | 13 | 94.0 | PASS |
 | 37 | research | `challenge-51977f9b` | 13 | 110.2 | PASS |
 | 38 | review | `challenge-16d4414d` | 14 | 94.7 | PASS |
-| 39 | review | `challenge-9e7302fd` | 17 | 126.7 | PASS |
+| 39 | review | `challenge-9e7302fd` | 17 | 153.1 | PASS |
 | 40 | review | `challenge-cbe96f01` | 19 | 100.7 | PASS |
-| 41 | search | `challenge-0467f5db` | 15 | 198.8 | PASS |
-| 42 | search | `challenge-1e85736f` | 13 | 146.1 | PASS |
+| 41 | search | `challenge-0467f5db` | 15 | 240.8 | PASS |
+| 42 | search | `challenge-1e85736f` | 13 | 169.9 | PASS |
 | 43 | search | `challenge-2dd1f64c` | 21 | 201.6 | PASS |
 | 44 | search | `challenge-5c918ff0` | 13 | 130.7 | PASS |
 | 45 | search | `challenge-ad3e9357` | 13 | 150.0 | PASS |
@@ -60,10 +60,10 @@ Self-tests: 57/57 `SELF-TEST PASS` (local synthetic fixtures)
 | 50 | writing | `ai-53cb5f80` | 15 | 114.0 | PASS |
 | 51 | writing | `ai-e194e609` | 15 | 115.8 | PASS |
 | 52 | writing | `challenge-308a6fdc` | 14 | 111.9 | PASS |
-| 53 | writing | `challenge-44dab433` | 17 | 168.5 | PASS |
+| 53 | writing | `challenge-44dab433` | 17 | 196.0 | PASS |
 | 54 | writing | `challenge-4ca18f1d` | 15 | 102.2 | PASS |
-| 55 | writing | `challenge-7817b701` | 15 | 121.1 | PASS |
-| 56 | writing | `challenge-b54a152b` | 15 | 110.1 | PASS |
+| 55 | writing | `challenge-7817b701` | 15 | 145.8 | PASS |
+| 56 | writing | `challenge-b54a152b` | 15 | 146.1 | PASS |
 | 57 | writing | `product-arena-07-865de7e4` | 15 | 106.4 | PASS |
 
 All packages are within the 50-file, 500 KB-per-file and 2 MB-per-package limits.

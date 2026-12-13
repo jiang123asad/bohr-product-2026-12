@@ -14,7 +14,8 @@
 | `tests` | array | detected test names |
 | `issues` | array | located issues |
 | `checklist` | array | 9 domains |
-| `stats_inventory` | array | statistical sentences |
+| `stats_inventory` | array | statistical sentences with explicit `ci_levels` |
+| `reporting_facets` | array | sample-size basis and variable-definition presence/status/locator |
 | `severity_counts` | object | high/medium/low/info |
 | `overall` | enum | high/medium/low/not_assessable |
 | `counts` | object | issues, severities, domains_with_concerns, stats_rows |
@@ -76,12 +77,25 @@ the same domain.
   "p_values": "=0.03",
   "effect_size": false,
   "confidence_interval": false,
+  "ci_levels": [],
   "assumption_checked": false
 }
 ```
 
 `p_values` (including the exact comparison operator) and `tests` must be present in
-the row's quote; every reported p-value must appear in the manuscript.
+the row's quote; every reported p-value must appear in the manuscript. `ci_levels`
+is a sorted unique numeric list such as `[90]`, `[95]` or `[99]`; the validator
+re-extracts it from the row quote.
+
+## Reporting facet
+
+```json
+{"facet": "sample_size_basis", "status": "not_reported", "evidence": null, "locator": null}
+```
+
+Facet names are `sample_size_basis` and `variable_definitions`. A `pass` requires
+a resolving locator. `not_reported` is a coverage observation, not automatically
+an issue, and does not by itself change overall severity or `status`.
 
 ## Severity
 

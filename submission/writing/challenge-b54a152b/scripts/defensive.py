@@ -20,8 +20,21 @@ The module is shared by the drafting, editing and routing packages.
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 import core
+
+# Chinese and English surface rules share one decision path.  Without this
+# canonicalisation a ``*_zh`` match used to fall through to ``needs_review``
+# even when its English counterpart was safely handled.
+CATEGORY_ALIASES = {
+    "empty_framing_zh": "empty_framing",
+    "double_hedge_zh": "double_hedge",
+    "generic_caution_zh": "generic_caution",
+    "generic_future_work_zh": "generic_future_work",
+    "vague_qualifier_zh": "vague_qualifier",
+    "unsourced_alternative_zh": "unsourced_alternative",
+}
 
 REDUNDANT_CATEGORIES = {
     "empty_framing", "double_hedge", "resource_disclaimer", "opinion_hedge",
@@ -129,6 +142,14 @@ def classify_text(text: str, evidence_text: str = "") -> list[dict]:
         sentence = unit["text"]
         spans = core.find_defensive_spans(sentence)
         spans.extend(overgeneralized_spans(sentence))
+        canonical_spans = []
+        for span in spans:
+            copied = dict(span)
+            detected = copied["category"]
+            copied["category"] = CATEGORY_ALIASES.get(detected, detected)
+            copied["rule_id"] = detected
+            canonical_spans.append(copied)
+        spans = canonical_spans
         # A limitation repeated in a later sentence is redundant even when it
         # contains no defensive phrase of its own.
         tokens_sentence = content_tokens(sentence)
@@ -156,6 +177,7 @@ def classify_text(text: str, evidence_text: str = "") -> list[dict]:
                 "span_end": unit["start"] + span["end"],
                 "span": span["text"],
                 "category": span["category"],
+                "rule_id": span.get("rule_id", span["category"]),
                 "sentence_text": sentence,
                 **verdict,
             })
@@ -165,6 +187,18 @@ def classify_text(text: str, evidence_text: str = "") -> list[dict]:
         issue["issue_id"] = f"L{i:04d}"
         issue["locator"] = f"P{issue['paragraph']:02d}§{issue['sentence']:02d}"
     return issues
+
+
+def has_named_future_gap(sentence: str, span: dict) -> bool:
+    """Require a research object/action beyond the generic future-work frame."""
+    remainder = (sentence[:span.get("start", 0)] + " " +
+                 sentence[span.get("end", 0):])
+    remainder = re.sub(r"^[\s,，;；:：.。·-]+|[\s,，;；:：.。·-]+$", "", remainder)
+    if not remainder:
+        return False
+    if core.is_cjk(remainder):
+        return len(re.findall(r"[\u4e00-\u9fff]", remainder)) >= 2
+    return len(content_tokens(remainder)) >= 1
 
 
 def classify_span(span: dict, sentence: str, evidence_text: str,
@@ -187,8 +221,14 @@ def classify_span(span: dict, sentence: str, evidence_text: str,
         return _verdict("redundant", "same limitation already stated earlier", "", "low")
     if category == "double_hedge":
         return _verdict("redundant", "two modals on one claim; one suffices", collapse_hedge(span["text"]), "low")
-    if category in ("resource_disclaimer", "opinion_hedge"):
-        return _verdict("redundant", "generic disclaimer unrelated to a reported constraint", "", "medium")
+    if category == "resource_disclaimer":
+        if match["supported"] and limitation_sentence:
+            return _verdict("necessary", "reported resource constraint is part of the study boundary",
+                            span["text"], "low", match)
+        return _verdict("redundant", "generic disclaimer unrelated to a reported constraint", "", "medium",
+                        match)
+    if category == "opinion_hedge":
+        return _verdict("redundant", "opinion frame adds no evidence to the proposition", "", "medium")
     if category == "vague_qualifier":
         if specific_scope:
             return _verdict("necessary", "qualifier is tied to a specific scope condition", span["text"], "low")
@@ -200,8 +240,8 @@ def classify_span(span: dict, sentence: str, evidence_text: str,
         return _verdict("redundant", "alternative explanation is not recorded in the materials", "", "medium",
                         match)
     if category == "generic_future_work":
-        if match["supported"] and future:
-            return _verdict("necessary", "specific gap is recorded in the materials", span["text"], "low", match)
+        if match["supported"] and future and has_named_future_gap(sentence, span):
+            return _verdict("necessary", "named future research gap is recorded in the materials", span["text"], "low", match)
         return _verdict("redundant", "generic future-work boilerplate without a specified gap", "", "medium",
                         match)
     if category == "overgeneralized":
@@ -243,12 +283,56 @@ def collapse_hedge(text: str) -> str:
                  r"\1", out, flags=re.IGNORECASE)
     out = re.sub(r"\bit\s+is\s+possible\s+that\s+([^.]{3,120}?)\s+(may|might|could)\b",
                  r"\1 \2", out, flags=re.IGNORECASE)
-    out = out.replace("可能会", "可能").replace("或许可能", "可能")
+    for pair in ("或许可能", "可能或许", "也许可能", "可能也许", "似乎可能"):
+        out = out.replace(pair, "可能")
     return out
 
 
+def _counter_missing(before: list[str], after: list[str]) -> Counter:
+    """Return the multiset of tokens that an edit would lose."""
+    return Counter(before) - Counter(after)
+
+
+def _preserves_research_tokens(before: str, after: str) -> bool:
+    return not (_counter_missing(core.extract_numbers(before), core.extract_numbers(after))
+                or _counter_missing(core.extract_citations(before), core.extract_citations(after)))
+
+
+def _needs_preservation_review(issue: dict) -> None:
+    issue["kind"] = "needs_review"
+    issue["risk"] = "high"
+    issue["replacement"] = issue.get("span", "")
+    issue["reason"] = ("automatic cleanup would remove a number or citation; "
+                       "the source sentence is preserved for author review")
+
+
+def _tidy_after_edit(text: str) -> str:
+    out = re.sub(r"\s{2,}", " ", text)
+    out = re.sub(r"\s+([,.;:!?，。；：！？])", r"\1", out)
+    out = re.sub(r"\(\s*\)", "", out)
+    # Remove only connectives made dangling by an actual pre-entry edit.
+    out = re.sub(r"\s*,?\s*\b(?:although|though|whereas|while|but|because|and|or)\b\s*(?=[.!?。！？]|$)",
+                 "", out, flags=re.IGNORECASE)
+    out = re.sub(r"^[\s,，;；:：]+", "", out.strip())
+    out = re.sub(r"^(?:that|which|although|though|whereas|while|but|because|and|or)\s+",
+                 "", out, flags=re.IGNORECASE)
+    out = re.sub(r"[,，;；:：](?=\s*[.!?。！？])", "", out)
+    return out.strip()
+
+
+def _substantive(text: str) -> bool:
+    if core.is_cjk(text):
+        return len(re.findall(r"[\u4e00-\u9fff]", text)) >= 2
+    return len(content_tokens(text)) >= 2
+
+
 def apply_issues(paragraph_text: str, issues: list[dict]) -> str:
-    """Apply remove/rewrite issues to one paragraph, from right to left."""
+    """Apply safe pre-entry edits transactionally, from right to left.
+
+    A numeric result or citation is never sacrificed to remove a caveat.  If an
+    edit would lose one, that issue is changed to ``needs_review`` and the exact
+    source wording remains visible instead of silently deleting evidence.
+    """
     edits = []
     for issue in issues:
         if issue["kind"] not in ("redundant", "overgeneralized"):
@@ -256,32 +340,45 @@ def apply_issues(paragraph_text: str, issues: list[dict]) -> str:
         if issue["span_start"] < 0 or issue["span_end"] > len(paragraph_text):
             continue
         replacement = issue.get("replacement", "")
-        if issue["category"] in ("unsourced_alternative", "generic_caution",
-                                 "generic_future_work", "repeated_limitation") \
-                and issue["sentence_text"].strip() == issue["span"]:
-            edits.append((issue["sentence_start"], issue["sentence_end"], ""))
+        category = issue["category"]
+        sentence_start = issue["sentence_start"]
+        prefix = paragraph_text[sentence_start:issue["span_start"]].strip()
+        whole_sentence = issue["sentence_text"].strip() == issue["span"]
+        # A sentence-initial unsupported alternative or research plea has no
+        # independent main clause to retain.  Remove the whole candidate before
+        # entry rather than leaving "to test ..." or "at 10 mg/L" fragments.
+        if category in ("unsourced_alternative", "generic_caution",
+                        "generic_future_work") and not prefix:
+            whole_sentence = True
+        if category in ("unsourced_alternative", "generic_caution",
+                        "generic_future_work", "repeated_limitation") and whole_sentence:
+            edits.append((sentence_start, issue["sentence_end"], "", issue))
         else:
-            edits.append((issue["span_start"], issue["span_end"], replacement))
+            edits.append((issue["span_start"], issue["span_end"], replacement, issue))
     out = paragraph_text
-    for start, end, repl in sorted(edits, key=lambda x: x[0], reverse=True):
-        out = out[:start] + repl + out[end:]
-    out = re.sub(r"\s{2,}", " ", out)
-    out = re.sub(r"\s+([,.;:!?，。；：！？])", r"\1", out)
-    out = re.sub(r"\(\s*\)", "", out)
-    out = out.strip()
-    # Removing "It is important to note" often leaves a leading "that".
-    out = re.sub(r"^(?:that|which)\s+", "", out, flags=re.IGNORECASE)
+    for start, end, repl, issue in sorted(edits, key=lambda x: x[0], reverse=True):
+        candidate = _tidy_after_edit(out[:start] + repl + out[end:])
+        if not _preserves_research_tokens(out, candidate):
+            _needs_preservation_review(issue)
+            continue
+        out = candidate
+    out = _tidy_after_edit(out)
     if out and out[0].islower():
         out = out[0].upper() + out[1:]
     # A caveat removed from its sentence often leaves a dangling fragment.
-    if out and len(content_tokens(out)) < 2:
-        return ""
+    if out and not _substantive(out):
+        out = ""
     if re.match(r"^(?:Overall|In summary|In conclusion)[, ]+(?:the )?(?:results|findings|data)"
                 r"(?: are)?[.]?$", out, re.IGNORECASE):
-        return ""
-    if re.match(r"^(?:to|of|in|for|with|and|but|that|which|while|because)\b", out, re.IGNORECASE) \
+        out = ""
+    if re.match(r"^(?:to|of|in|for|with|at|and|but|that|which|while|because)\b", out, re.IGNORECASE) \
             and len(content_tokens(out)) < 4:
-        return ""
+        out = ""
+    if not _preserves_research_tokens(paragraph_text, out):
+        for issue in issues:
+            if issue["kind"] in ("redundant", "overgeneralized"):
+                _needs_preservation_review(issue)
+        return paragraph_text
     return out
 
 

@@ -27,6 +27,11 @@
 | multiple outcomes without correction, including `No Bonferroni`/unadjusted | medium |
 | multiple imputation reported | missing-data handling passes, unless negated |
 | significance without effect size | medium |
+| Outcome A complete, Outcome B missing its own effect size/CI/result-level assumption | local B issue; A is not borrowed |
+| 90% or 99% CI | recognized and numeric level stored in `ci_levels` |
+| same additive estimate, 95% CI excludes 0, exact p > 0.05 | medium conservative manual consistency review; not proof of error |
+| ambiguous/multi-estimate, one-sided, bootstrap/permutation or Bayesian CI/p context | no automatic CI/p inconsistency issue |
+| missing sample-size basis or variable-definition facet | `not_reported` facet only; no automatic clean-RCT failure |
 | effect size without CI | low |
 | min independent n < 3; technical replicates excluded | high |
 | non-random allocation | high |
@@ -56,7 +61,8 @@ A high-severity issue is a reporting-risk flag, not an allegation of misconduct.
 - a checklist `concern` without a same-domain issue;
 - severity counts or overall that do not recompute;
 - a p-value or test name not present in the manuscript;
-- a stats row locator/quote mismatch;
+- a stats row locator/quote or explicit CI-level mismatch;
+- a reporting-facet locator that does not resolve, or a passing facet without one;
 - `status: ok` with issues;
 - contract not preserved verbatim.
 

@@ -19,7 +19,7 @@ import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 MAX_READ = 4 * 1024 * 1024
 
 TEXT_EXTS = {
@@ -575,7 +575,7 @@ def add_artifact(result: dict, out_dir: Path, path: Path, kind: str) -> None:
     result["artifacts"].append({"path": rel, "kind": kind, "sha256": sha256_file(path)})
 
 
-def add_change(result: dict, action: str, version: str = "1.0.0", detail: str = None) -> None:
+def add_change(result: dict, action: str, version: str = "1.1.0", detail: str = None) -> None:
     record = {"at": now_iso(), "action": action, "version": version}
     if detail:
         record["detail"] = detail

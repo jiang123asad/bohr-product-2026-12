@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Iterable
 from xml.etree import ElementTree as ET
 
-SKILL_VERSION = "1.0.0"
+SKILL_VERSION = "1.1.0"
 MAX_TEXT_BYTES = 4 * 1024 * 1024
 TEXT_SUFFIXES = {
     ".md", ".markdown", ".txt", ".text", ".rst", ".tex", ".bib",
@@ -694,9 +694,12 @@ DEFENSIVE_PATTERNS = [
     (r"\b(?:due|owing)\s+to\s+(?:the\s+)?(?:limited|constraints? of)\s+(?:time|resources?|data|sample)\b", "resource_disclaimer"),
     (r"\b(?:in|within)\s+the\s+(?:author'?s?|our)\s+(?:view|opinion)\b", "opinion_hedge"),
     (r"\b(?:to\s+(?:some|a\s+certain)\s+extent|more\s+or\s+less|by\s+and\s+large)\b", "vague_qualifier"),
+    (r"(?:可能|或许|也许|似乎)(?:可能|或许|也许)", "double_hedge_zh"),
     (r"(?:可能|或许|也许)(?:会)?(?:存在|有)(?:一些|某些|一定的)?(?:其他|别的)?(?:因素|影响|局限性)", "unsourced_alternative_zh"),
+    (r"(?:可能|或许|也许)(?:会)?(?:(?:受到|受)(?:多种|其他|多种其他)(?:因素|变量|机制)(?:的)?影响|由(?:多种|其他|多种其他)(?:因素|变量|机制)(?:造成|导致|解释))", "unsourced_alternative_zh"),
     (r"(?:尚|仍)(?:不能|无法)(?:完全)?(?:排除|确定)", "unsourced_alternative_zh"),
     (r"(?:需要|有待)(?:进一步|后续)(?:的)?(?:研究|验证|探索)", "generic_future_work_zh"),
+    (r"(?:需要|应当|应该|必须|应)(?:谨慎|小心)(?:解读|解释|看待)", "generic_caution_zh"),
     (r"(?:在|从)(?:一定|某种)(?:程度|意义)上", "vague_qualifier_zh"),
     (r"(?:值得|应当|必须)(?:指出|注意|强调)(?:的是)?", "empty_framing_zh"),
 ]

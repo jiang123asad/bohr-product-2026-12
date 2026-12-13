@@ -28,6 +28,28 @@ CHALLENGE_ID = "challenge-b54a152b"
 
 SECTION_ORDER = ["Principal findings", "Interpretation", "Comparison with prior work",
                  "Limitations", "Future directions", "Conclusion"]
+SECTION_LABELS_ZH = {
+    "Principal findings": "主要发现",
+    "Interpretation": "结果解释",
+    "Comparison with prior work": "与既往研究比较",
+    "Limitations": "局限性",
+    "Future directions": "未来研究方向",
+    "Conclusion": "结论",
+}
+
+
+def requested_language(case: dict) -> str | None:
+    """Read only an explicit language declaration; never infer it from facts."""
+    contract = case.get("output_contract") if isinstance(case.get("output_contract"), dict) else {}
+    value = case.get("language") or contract.get("language")
+    return str(value).strip() if value not in (None, "") else None
+
+
+def section_labels(case: dict) -> dict[str, str]:
+    language = (requested_language(case) or "en").lower()
+    if language.startswith("zh") or language in ("cn", "chinese", "中文", "汉语"):
+        return dict(SECTION_LABELS_ZH)
+    return {name: name for name in SECTION_ORDER}
 
 
 def normalize_status(value: str, text: str) -> str:
@@ -179,11 +201,24 @@ def word_range(case: dict, task_text: str) -> tuple[int | None, int | None]:
 
 
 def clean_unit(unit: dict, evidence_text: str) -> tuple[str, list[dict], str]:
-    """Lint a candidate sentence before it enters the draft."""
-    issues = defensive.classify_text(unit["text"], evidence_text)
+    """Lint a candidate sentence before it enters the draft.
+
+    A declared limitation or future recommendation is itself the source record
+    for that proposition; it does not need a second record with similar words.
+    Other claims may not use their own wording as corroboration.
+    """
+    direct_source = unit["role"] in ("limitation", "future") or unit["status"] in ("limitation", "future")
+    scoped_evidence = (unit["text"] + "\n" + evidence_text) if direct_source else evidence_text
+    issues = defensive.classify_text(unit["text"], scoped_evidence)
     if any(i["kind"] == "unverified" for i in issues):
         return "", issues, "unverified"
     cleaned = defensive.apply_issues(unit["text"], issues)
+    # Defence in depth: no cleanup path may silently discard numeric evidence.
+    if cleaned and not defensive._preserves_research_tokens(unit["text"], cleaned):
+        cleaned = unit["text"]
+        for issue in issues:
+            if issue["kind"] in ("redundant", "overgeneralized"):
+                defensive._needs_preservation_review(issue)
     if not cleaned.strip():
         return "", issues, "removed_all_content"
     for issue in issues:
@@ -192,7 +227,9 @@ def clean_unit(unit: dict, evidence_text: str) -> tuple[str, list[dict], str]:
     return cleaned, issues, "kept"
 
 
-def build_draft(units: list[dict], evidence_text: str) -> tuple[str, list[dict], list[dict], list[dict]]:
+def build_draft(units: list[dict], evidence_text: str,
+                labels: dict[str, str] | None = None) -> tuple[str, list[dict], list[dict], list[dict]]:
+    labels = labels or {name: name for name in SECTION_ORDER}
     buckets = {name: [] for name in SECTION_ORDER}
     suppressed = []
     lint_rows = []
@@ -208,8 +245,8 @@ def build_draft(units: list[dict], evidence_text: str) -> tuple[str, list[dict],
                 "action": "suppressed", "locator": unit["locator"],
             })
             continue
-        # The sentence must not support itself: remove its own text from the
-        # evidence used to justify a limitation.
+        # Remove the candidate from general corroboration. clean_unit adds it
+        # back only for a declared limitation/future direct-source exception.
         own_evidence = evidence_text.replace(unit["text"], "")
         cleaned, issues, action = clean_unit(unit, own_evidence)
         for issue in issues:
@@ -243,16 +280,17 @@ def build_draft(units: list[dict], evidence_text: str) -> tuple[str, list[dict],
             bucket = "Interpretation"
         buckets[bucket].append({"text": cleaned, "unit": unit})
         claim_rows.append({
-            "section": bucket, "sentence": cleaned,
+            "section": bucket, "heading": labels.get(bucket, bucket), "sentence": cleaned,
             "record_id": unit["record_id"], "locator": unit["locator"],
             "status": unit["status"], "role": role,
+            "source": unit.get("source", "case"), "source_text": unit["text"],
         })
     lines = []
     for name in SECTION_ORDER:
         items = buckets[name]
         if not items:
             continue
-        lines.append(f"## {name}")
+        lines.append(f"## {labels.get(name, name)}")
         lines.append("")
         buffer = []
         for item in items:
@@ -267,6 +305,164 @@ def build_draft(units: list[dict], evidence_text: str) -> tuple[str, list[dict],
             lines.append(" ".join(buffer))
             lines.append("")
     return "\n".join(lines).strip() + "\n", lint_rows, claim_rows, suppressed
+
+
+def build_evidence(claim_rows: list[dict]) -> list[dict]:
+    """Populate the common evidence contract from the direct source records."""
+    evidence = []
+    for index, claim in enumerate(claim_rows, 1):
+        claim_id = f"C{index:04d}"
+        claim["claim_id"] = claim_id
+        quote = claim.get("source_text") or ""
+        evidence.append({
+            "claim_id": claim_id,
+            "claim": claim.get("sentence", ""),
+            "section": claim.get("section", ""),
+            "record_id": claim.get("record_id", ""),
+            "source": claim.get("source", "case"),
+            "locator": claim.get("locator", ""),
+            "quote": quote,
+            "status": claim.get("status", ""),
+            "match_type": ("verbatim" if core.norm_ws(quote) == core.norm_ws(claim.get("sentence", ""))
+                           else "pre_entry_cleanup"),
+        })
+    return evidence
+
+
+def review_agent_draft(candidate: str, baseline_claims: list[dict], units: list[dict],
+                       evidence_text: str, labels: dict[str, str]) -> tuple[list[dict], list[dict], dict, str]:
+    """Admit an agent draft only when every sentence passes the source gate.
+
+    Rejection is atomic: the already complete deterministic draft remains the
+    deliverable.  Unsupported prose is blocked *before entry*, not deleted from
+    the clean manuscript after it has been presented as a result.
+    """
+    clean_candidate = re.sub(r"<!--.*?-->", "", candidate, flags=re.DOTALL)
+    clean_candidate = re.sub(r"[ \t]+\n", "\n", clean_candidate)
+    clean_candidate = re.sub(r"\n{3,}", "\n\n", clean_candidate).strip() + "\n"
+    expected_headings = [labels[name] for name in SECTION_ORDER
+                         if any(c.get("section") == name for c in baseline_claims)]
+    actual_heading_lines = re.findall(r"^#{1,6}[ \t]+.+?[ \t]*$", clean_candidate, flags=re.MULTILINE)
+    actual_headings = [re.sub(r"^#{1,6}\s+", "", line).strip() for line in actual_heading_lines]
+    expected_heading_lines = [f"## {heading}" for heading in expected_headings]
+    rejected = []
+    gate_rows = []
+    if actual_heading_lines != expected_heading_lines:
+        rejected.append({"locator": "document", "text": " / ".join(actual_headings),
+                         "reason": "section structure differs from the evidence-backed baseline",
+                         "categories": ["discussion_structure"]})
+        gate_rows.append({
+            "record_id": "agent_draft", "role": "edited", "category": "discussion_structure",
+            "kind": "unsupported", "span": " / ".join(actual_headings),
+            "reason": "candidate must preserve the baseline discussion sections",
+            "action": "blocked_before_entry", "locator": "document",
+        })
+
+    support = {}
+    for claim in baseline_claims:
+        support[core.norm_ws(claim["sentence"])] = claim
+    for unit in units:
+        if unit["status"] == "unverified":
+            continue
+        support.setdefault(core.norm_ws(unit["text"]), {
+            "record_id": unit["record_id"], "locator": unit["locator"],
+            "status": unit["status"], "role": unit["role"],
+            "source": unit.get("source", "case"), "source_text": unit["text"],
+            "section": "", "heading": "",
+        })
+    label_to_section = {label: name for name, label in labels.items()}
+    mapped = []
+    sentence_count = 0
+    current_heading = ""
+    for paragraph in core.split_paragraphs(clean_candidate):
+        heading = re.match(r"^##\s+(.+?)\s*$", paragraph.strip())
+        if heading:
+            current_heading = heading.group(1).strip()
+            continue
+        if paragraph.lstrip().startswith("#"):
+            continue
+        for start, end, sentence in core.split_sentences(paragraph):
+            sentence_count += 1
+            locator = f"agent§{sentence_count:03d}"
+            source = support.get(core.norm_ws(sentence))
+            scoped_evidence = evidence_text
+            if source:
+                source_text = source.get("source_text", "")
+                scoped_evidence = evidence_text.replace(source_text, "")
+                if source.get("role") in ("limitation", "future") or source.get("status") in ("limitation", "future"):
+                    scoped_evidence = source_text + "\n" + scoped_evidence
+            issues = defensive.classify_text(sentence, scoped_evidence)
+            blocking = [i for i in issues if i["kind"] in
+                        ("redundant", "unverified", "overgeneralized", "needs_review")]
+            actual_section = label_to_section.get(current_heading, "")
+            expected_section = source.get("section", "") if source else ""
+            wrong_section = bool(source and expected_section and actual_section != expected_section)
+            if source is None or blocking or wrong_section:
+                reasons = [i["reason"] for i in blocking]
+                categories = [i["category"] for i in blocking]
+                if source is None:
+                    reasons.insert(0, "sentence has no exact supported source or approved baseline wording")
+                    categories.append("unsupported_agent_sentence")
+                if wrong_section:
+                    reasons.append(f"sentence belongs in {expected_section}, not {actual_section or 'an unlabelled block'}")
+                    categories.append("discussion_structure")
+                rejected.append({"locator": locator, "text": sentence,
+                                 "reason": "; ".join(reasons), "categories": categories})
+                for issue in blocking:
+                    gate_rows.append({
+                        "record_id": "agent_draft", "role": "edited",
+                        "category": issue["category"], "kind": issue["kind"],
+                        "span": issue["span"], "reason": issue["reason"],
+                        "action": "blocked_before_entry", "locator": locator,
+                    })
+                if source is None:
+                    gate_rows.append({
+                        "record_id": "agent_draft", "role": "edited",
+                        "category": "unsupported_agent_sentence", "kind": "unsupported",
+                        "span": sentence, "reason": "sentence has no exact supported source or approved baseline wording",
+                        "action": "blocked_before_entry", "locator": locator,
+                    })
+                if wrong_section:
+                    gate_rows.append({
+                        "record_id": "agent_draft", "role": "edited",
+                        "category": "discussion_structure", "kind": "unsupported", "span": sentence,
+                        "reason": f"sentence belongs in {expected_section}, not {actual_section or 'an unlabelled block'}",
+                        "action": "blocked_before_entry", "locator": locator,
+                    })
+                continue
+            row = dict(source)
+            row.update({
+                "section": label_to_section.get(current_heading, source.get("section", "")),
+                "heading": current_heading, "sentence": sentence,
+                "agent_locator": locator,
+            })
+            mapped.append(row)
+    if not sentence_count:
+        rejected.append({"locator": "document", "text": "", "reason": "candidate has no discussion sentences",
+                         "categories": ["empty_agent_draft"]})
+    accepted = not rejected and bool(mapped)
+    report = {
+        "status": "accepted" if accepted else "rejected",
+        "sentences": sentence_count,
+        "accepted_sentences": len(mapped) if accepted else 0,
+        "rejected": rejected,
+        "policy": "atomic pre-entry gate; the deterministic baseline remains the clean deliverable on rejection",
+    }
+    return (mapped if accepted else baseline_claims), gate_rows, report, clean_candidate
+
+
+def lint_mapped_claims(claim_rows: list[dict], evidence_text: str) -> list[dict]:
+    """Re-lint each mapped sentence without letting its own text corroborate it."""
+    findings = []
+    for claim in claim_rows:
+        source_text = claim.get("source_text", "")
+        scoped = evidence_text.replace(source_text, "") if source_text else evidence_text
+        if claim.get("role") in ("limitation", "future") or claim.get("status") in ("limitation", "future"):
+            scoped = source_text + "\n" + scoped
+        for issue in defensive.classify_text(claim.get("sentence", ""), scoped):
+            issue["claim_id"] = claim.get("claim_id", "")
+            findings.append(issue)
+    return findings
 
 
 def checklist(draft: str, claim_rows: list[dict], lint_rows: list[dict],
@@ -285,19 +481,26 @@ def checklist(draft: str, claim_rows: list[dict], lint_rows: list[dict],
         "status": "pass" if all(c["record_id"] for c in limitations) else "fail",
         "detail": f"{len(limitations)} limitation sentence(s)",
     })
+    unverified_sources = [s for s in suppressed if "unverified" in str(s.get("reason", ""))]
+    leaked_unverified = [s for s in unverified_sources
+                         if core.norm_ws(s.get("text", "")) and
+                         core.norm_ws(s.get("text", "")) in core.norm_ws(draft)]
+    unverified_claims = [c for c in claim_rows if c.get("status") == "unverified" or c.get("role") == "unverified"]
     checks.append({
         "id": "D3", "item": "Unverified outline questions are not written as study defects.",
-        "status": "pass" if not any(s["reason"] == "unverified" for s in suppressed) else "pass",
-        "detail": f"{sum(1 for s in suppressed if s['reason'] == 'unverified')} unverified item(s) suppressed",
+        "status": "pass" if not leaked_unverified and not unverified_claims else "fail",
+        "detail": (f"{len(unverified_sources)} unverified item(s) suppressed; "
+                   f"{len(leaked_unverified) + len(unverified_claims)} leaked"),
     })
-    re_lint = defensive.classify_text(draft, evidence_text)
+    re_lint = lint_mapped_claims(claim_rows, evidence_text)
     redundant_in_draft = [i for i in re_lint if i["kind"] == "redundant"]
     checks.append({
         "id": "D4", "item": "No empty framing or double hedge in the draft.",
         "status": "pass" if not redundant_in_draft else "fail",
         "detail": f"{len(redundant_in_draft)} redundant span(s) in the draft",
     })
-    generic_future = [i for i in re_lint if i["category"] == "generic_future_work"]
+    generic_future = [i for i in re_lint
+                      if i["category"] == "generic_future_work" and i["kind"] == "redundant"]
     checks.append({
         "id": "D5", "item": "No generic 'further research is needed' without a named gap.",
         "status": "pass" if not generic_future else "fail",
@@ -347,13 +550,19 @@ def main(argv: list[str] | None = None) -> int:
     ctx["docs"] = docs
     units, notes = collect_records(case, docs)
     outline = collect_outline(case)
-    evidence_text = "\n".join(u["text"] for u in units) + "\n" + "\n".join(o["text"] for o in outline)
+    # Unverified outline questions are audit records, never corroborating
+    # evidence for a limitation, alternative explanation or future claim.
+    evidence_text = ("\n".join(u["text"] for u in units if u["status"] != "unverified") + "\n" +
+                     "\n".join(o["text"] for o in outline if o["status"] != "unverified"))
+    labels = section_labels(case)
+    language = requested_language(case)
     word_min, word_max = word_range(case, ctx["task_text"])
 
     result = core.new_result(case, CHALLENGE_ID, case_id, status="ok")
     result.update({"manuscript": "", "claim_map": [], "checklist": [],
                    "lint_report": [], "suppressed": [], "coverage": {},
                    "word_range": {"min": word_min, "max": word_max},
+                   "language": language, "edit_gate": None,
                    "missing": [], "uncertainty": []})
     if not units and not outline:
         result["status"] = "empty"
@@ -363,7 +572,7 @@ def main(argv: list[str] | None = None) -> int:
         write_outputs(ctx, result, "", "", [], [])
         return 0
 
-    draft, lint_rows, claim_rows, suppressed = build_draft(units, evidence_text)
+    draft, lint_rows, claim_rows, suppressed = build_draft(units, evidence_text, labels)
     annotated = draft
     clean_draft = re.sub(r"<!--.*?-->", "", draft, flags=re.DOTALL)
     clean_draft = re.sub(r"[ \t]{2,}", " ", clean_draft)
@@ -380,33 +589,34 @@ def main(argv: list[str] | None = None) -> int:
                               "action": "suppressed", "locator": "outline"})
     edited = Path(args.edits) if args.edits else None
     if edited and edited.exists():
-        draft = edited.read_text(encoding="utf-8-sig")
-        annotated = draft
-        clean_draft = re.sub(r"<!--.*?-->", "", draft, flags=re.DOTALL).strip() + "\n"
+        candidate = edited.read_text(encoding="utf-8-sig")
+        gated_claims, gate_rows, gate_report, candidate_clean = review_agent_draft(
+            candidate, claim_rows, units, evidence_text, labels)
+        gate_report["candidate"] = str(edited)
         result["edits_source"] = str(edited)
-        # re-lint the agent draft
-        re_lint = defensive.classify_text(draft, evidence_text)
-        lint_rows = [{
-            "record_id": "agent_draft", "role": "edited",
-            "category": i["category"], "kind": i["kind"], "span": i["span"],
-            "reason": i["reason"], "action": "flagged_in_draft", "locator": i["locator"],
-        } for i in re_lint]
-        claim_rows = [{
-            "section": "agent_draft", "sentence": i["text"],
-            "record_id": "", "locator": f"P{i['paragraph']:02d}§{i['sentence']:02d}",
-            "status": "unverified", "role": "agent_text",
-        } for i in defensive.sentence_units(draft)]
-        suppressed = []
-        result["uncertainty"].append(
-            "The supplied agent draft replaced the deterministic draft; source attribution "
-            "and unsupported sentences must be checked in the lint report.")
+        result["edit_gate"] = gate_report
+        lint_rows.extend(gate_rows)
+        if gate_report["status"] == "accepted":
+            claim_rows = gated_claims
+            clean_draft = candidate_clean
+            annotated = candidate_clean
+            for claim in claim_rows:
+                marker = f" <!-- src:{claim['record_id']}§{claim['locator'].split('§')[-1]} -->"
+                annotated = annotated.replace(claim["sentence"], claim["sentence"] + marker, 1)
+        else:
+            result["uncertainty"].append(
+                "The supplied agent draft was rejected before entry; the clean manuscript remains "
+                "the complete evidence-backed deterministic baseline. See edit_gate.rejected.")
 
+    evidence_rows = build_evidence(claim_rows)
     checks = checklist(clean_draft, claim_rows, lint_rows, suppressed, evidence_text,
                        word_min, word_max)
     result["manuscript"] = clean_draft
     result["main_result"] = clean_draft
     result["annotated_manuscript"] = annotated
     result["claim_map"] = claim_rows
+    result["evidence"] = evidence_rows
+    result["evidence_log"] = [dict(row) for row in evidence_rows]
     result["lint_report"] = lint_rows
     result["suppressed"] = suppressed
     result["checklist"] = checks
@@ -422,6 +632,8 @@ def main(argv: list[str] | None = None) -> int:
     failed = [c for c in checks if c["status"] == "fail"]
     warned = [c for c in checks if c["status"] == "warn"]
     result["status"] = "ok" if not failed else "partial"
+    if result.get("edit_gate", {}) and result["edit_gate"].get("status") == "rejected":
+        result["status"] = "partial"
     if not claim_rows:
         result["status"] = "partial"
         result["missing"].append("no supported discussion sentence")
@@ -434,12 +646,16 @@ def main(argv: list[str] | None = None) -> int:
         f"{len(units)} record sentence(s); {len(suppressed)} sentence(s) suppressed before entry "
         f"({result['coverage']['suppressed_unverified']} unverified, "
         f"{result['coverage']['suppressed_redundant']} redundant); "
-        f"checklist {sum(1 for c in checks if c['status'] == 'pass')}/{len(checks)} pass.")
+        f"checklist {sum(1 for c in checks if c['status'] == 'pass')}/{len(checks)} pass."
+        + (f" Agent edit gate: {result['edit_gate']['status']}." if result.get("edit_gate") else ""))
     result["change_records"] = [
         core.base_change("classify_records", f"{len(units)} sentences"),
         core.base_change("pre_entry_lint", f"{len(lint_rows)} spans"),
         core.base_change("compose_discussion", f"{len(claim_rows)} sentences"),
     ]
+    if result.get("edit_gate"):
+        result["change_records"].append(
+            core.base_change("agent_pre_entry_gate", result["edit_gate"]["status"]))
     write_outputs(ctx, result, clean_draft, annotated, lint_rows, checks)
     return 0
 

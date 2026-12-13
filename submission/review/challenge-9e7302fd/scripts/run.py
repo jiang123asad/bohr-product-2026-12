@@ -69,10 +69,45 @@ CURRENT_STUDY_CUES = re.compile(
     r"\bthe\s+present\s+study\b", re.I)
 METHOD_SECTIONS = {"method", "methods", "materials and methods", "methodology",
                    "study design"}
-EFFECT_CUES = re.compile(r"cohen'?s d|hedges'? g|eta[- ]squared|partial eta|odds ratio|"
+EFFECT_CUES = re.compile(r"cohen'?s\s*d|hedges'?\s*g|eta[- ]squared|partial eta|odds ratio|"
                          r"risk ratio|hazard ratio|\bbeta\b|β|"
-                         r"R\s*\^?2|effect size|mean difference|standardized mean", re.I)
-CI_CUES = re.compile(r"95\s*%\s*(CI|confidence interval)|confidence interval", re.I)
+                         r"R\s*\^?2|effect size|mean difference|standardi[sz]ed mean", re.I)
+CI_LEVEL_RX = re.compile(
+    r"(?P<level>\d{1,2}(?:\.\d+)?)\s*%\s*(?:CI|confidence intervals?)\b", re.I)
+CI_CUES = re.compile(
+    r"(?:\d{1,2}(?:\.\d+)?\s*%\s*(?:CI|confidence intervals?)\b|"
+    r"\bconfidence intervals?\b)", re.I)
+NUMBER_PATTERN = r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?"
+CI_REPORT_RX = re.compile(
+    rf"(?P<level>\d{{1,2}}(?:\.\d+)?)\s*%\s*(?:CI|confidence intervals?)\b\s*"
+    rf"(?:=|:)?\s*[\[(]?\s*(?P<lower>{NUMBER_PATTERN})\s*"
+    rf"(?:,|\bto\b|–|—|−)\s*(?P<upper>{NUMBER_PATTERN})", re.I)
+EFFECT_ESTIMATE_RX = re.compile(
+    rf"(?P<kind>standardi[sz]ed mean difference|mean difference|cohen'?s\s*d|"
+    rf"hedges'?\s*g|regression coefficient|\bbeta\b|β|effect size)\s*"
+    rf"(?:\([^)]{{0,40}}\)\s*)?"
+    rf"(?:(?:of|was|is|=|:|,|estimated at|estimated to be)\s*)?"
+    rf"(?P<estimate>{NUMBER_PATTERN})", re.I)
+OUTCOME_LABEL_RX = re.compile(
+    r"\b(?:outcome|endpoint)\s*[:#-]?\s*(?:[A-Z]|\d+|one|two)\b|"
+    r"\b(?:primary|secondary)\s+(?:outcome|endpoint)\b", re.I)
+CONSISTENCY_EXCLUSION_CUES = re.compile(
+    r"one[- ]sided|one[- ]tailed|bootstrap|permutation|bayes(?:ian)?|credible interval", re.I)
+SAMPLE_SIZE_BASIS_CUES = re.compile(
+    r"sample[- ]size\s+(?:was\s+)?(?:calculated|determined|estimated|justified|based)|"
+    r"sample[- ]size\s+(?:calculation|estimation|justification)|"
+    r"calculation\s+of\s+(?:the\s+)?sample[- ]size|"
+    r"(?:a[- ]priori\s+)?power\s+(?:analysis|calculation)|"
+    r"\b(?:80|90|95)\s*%\s+power\b|"
+    r"\bpower\s*(?:=|of)\s*(?:0?\.(?:80|85|90|95|8|9)|80|90|95)\b|"
+    r"anticipated\s+(?:effect|difference)|expected\s+effect\s+size", re.I)
+VARIABLE_DEFINITION_CUES = re.compile(
+    r"(?:primary|secondary)\s+(?:outcome|endpoint)\s+(?:was|were)\s+"
+    r"(?:defined|measured|assessed)|"
+    r"(?:exposure|outcome|covariate|predictor|variable)s?\s+(?:was|were)\s+"
+    r"(?:defined|measured|coded|operationali[sz]ed)|"
+    r"operational definition|coded as|measured (?:using|with|by)|"
+    r"pre[- ]specified cut[- ]?off|unit of analysis", re.I)
 DESIGNS = (
     ("meta_analysis", r"meta[- ]analysis|systematic review"),
     ("randomized_controlled_trial", r"randomi[sz]ed controlled|randomi[sz]ed (field )?(trial|experiment)|RCT"),
@@ -185,6 +220,15 @@ def find_sample_sizes(text):
     return [mention["value"] for mention in sample_size_mentions(units)]
 
 
+def confidence_interval_levels(text):
+    """Return explicitly reported CI levels (for example 90, 95 or 99)."""
+    levels = set()
+    for match in CI_LEVEL_RX.finditer(text or ""):
+        value = float(match.group("level"))
+        levels.add(int(value) if value.is_integer() else value)
+    return sorted(levels)
+
+
 def stats_inventory(units):
     rows = []
     for unit in units:
@@ -201,9 +245,181 @@ def stats_inventory(units):
                 "p_values": p_values,
                 "effect_size": effect,
                 "confidence_interval": ci,
+                "ci_levels": confidence_interval_levels(unit["text"]),
                 "assumption_checked": bool(ASSUMPTION_CUES.search(unit["text"])),
             })
     return rows
+
+
+def _outcome_label(text):
+    match = OUTCOME_LABEL_RX.search(text or "")
+    return K.norm_ws(match.group(0)) if match else None
+
+
+def split_outcome_scopes(unit):
+    """Split only explicit, distinct outcome labels; otherwise keep the sentence whole.
+
+    This deliberately does not split every semicolon: ``95% CI ...; p = ...`` is
+    one result.  A scope retains its parent sentence for verbatim locators/quotes.
+    """
+    text = unit["text"]
+    matches = list(OUTCOME_LABEL_RX.finditer(text))
+    distinct = {K.norm_key(match.group(0)) for match in matches}
+    if len(distinct) < 2:
+        label = _outcome_label(text)
+        return [{"unit": unit, "text": text, "start": 0, "end": len(text),
+                 "outcome_label": label}]
+
+    # Attach any general prefix (for example, "Using a t-test,") to the first
+    # outcome, and avoid a new boundary when the same label is repeated.
+    boundaries = []
+    for match in matches:
+        key = K.norm_key(match.group(0))
+        if boundaries and boundaries[-1][1] == key:
+            continue
+        boundaries.append((match.start(), key))
+    scopes = []
+    for index, (start, _) in enumerate(boundaries):
+        end = boundaries[index + 1][0] if index + 1 < len(boundaries) else len(text)
+        scope_start = 0 if index == 0 else start
+        piece = text[scope_start:end].strip(" \t;")
+        if not piece:
+            continue
+        label = _outcome_label(piece)
+        scopes.append({"unit": unit, "text": piece, "start": scope_start,
+                       "end": end, "outcome_label": label})
+    return scopes or [{"unit": unit, "text": text, "start": 0, "end": len(text),
+                       "outcome_label": None}]
+
+
+def statistical_contexts(units):
+    """Build local result contexts without borrowing another outcome's evidence.
+
+    Explicit outcome labels delimit contexts. Unlabelled sentences in the same
+    paragraph stay together so a result split over two sentences is not wrongly
+    declared incomplete. Separate unlabelled paragraphs remain separate, matching
+    the sentence/paragraph evidence available to this reporting-only reviewer.
+    """
+    scopes = []
+    previous_key = None
+    previous_paragraph = None
+    for unit in units:
+        paragraph = (unit.get("doc_id"), unit.get("page"), unit.get("section"),
+                     unit.get("paragraph"))
+        for scope in split_outcome_scopes(unit):
+            label = scope["outcome_label"]
+            if label:
+                key = ("outcome", unit.get("section"), K.norm_key(label))
+            elif previous_key and previous_key[0] == "outcome" and \
+                    previous_paragraph == paragraph:
+                # "Outcome A ... . The estimate ..." remains Outcome A.
+                key = previous_key
+                scope["outcome_label"] = next(
+                    (item["outcome_label"] for item in reversed(scopes)
+                     if item["outcome_label"]), None)
+            else:
+                key = ("paragraph",) + paragraph
+            scope["key"] = key
+            scope["p_values"] = K.p_value_strings(scope["text"])
+            scope["tests"] = [name for name, pattern in TEST_PATTERNS.items()
+                              if re.search(pattern, scope["text"], re.I)]
+            scope["effect_size"] = bool(EFFECT_CUES.search(scope["text"]))
+            scope["confidence_interval"] = bool(CI_CUES.search(scope["text"]))
+            scope["ci_levels"] = confidence_interval_levels(scope["text"])
+            scope["assumption_checked"] = bool(ASSUMPTION_CUES.search(scope["text"]))
+            scopes.append(scope)
+            previous_key = key
+            previous_paragraph = paragraph
+
+    contexts = []
+    for scope in scopes:
+        if contexts and contexts[-1]["key"] == scope["key"]:
+            contexts[-1]["scopes"].append(scope)
+        else:
+            contexts.append({"key": scope["key"], "scopes": [scope]})
+    for context in contexts:
+        members = context["scopes"]
+        context["p_values"] = [(scope, value) for scope in members
+                               for value in scope["p_values"]]
+        context["tests"] = sorted({test for scope in members for test in scope["tests"]})
+        context["effect_size"] = any(scope["effect_size"] for scope in members)
+        context["confidence_interval"] = any(
+            scope["confidence_interval"] for scope in members)
+        context["assumption_checked"] = any(scope["assumption_checked"] for scope in members)
+        context["outcome_label"] = next(
+            (scope["outcome_label"] for scope in members if scope["outcome_label"]), None)
+    return contexts, scopes
+
+
+def reporting_facets(units):
+    """Presence-only coverage facets; missing facets do not create an issue."""
+    definitions = (
+        ("sample_size_basis", SAMPLE_SIZE_BASIS_CUES,
+         "sample-size calculation, power, or anticipated-effect basis"),
+        ("variable_definitions", VARIABLE_DEFINITION_CUES,
+         "operational definition, measurement, or coding of study variables"),
+    )
+    facets = []
+    for name, pattern, evidence in definitions:
+        unit = find_sentence(units, pattern)
+        facets.append({
+            "facet": name,
+            "status": "pass" if unit else "not_reported",
+            "evidence": evidence if unit else None,
+            "locator": unit["locator"] if unit else None,
+        })
+    return facets
+
+
+def _scope_issue_location(scope):
+    unit = scope["unit"]
+    return unit["locator"], unit["text"]
+
+
+def _valid_p_values(context):
+    return [(scope, value) for scope, value in context["p_values"]
+            if p_value_error(value) is None]
+
+
+def ci_p_consistency_review(scope):
+    """Conservative same-estimate 95% CI / two-sided p-value consistency cue.
+
+    Only one unambiguous additive estimate, one bounded 95% CI and one exact
+    p-value in a single explicit scope are considered. No p-value is recomputed.
+    Ambiguous or resampling/one-sided contexts return ``None``.
+    """
+    text = scope["text"]
+    if CONSISTENCY_EXCLUSION_CUES.search(text):
+        return None
+    estimates = list(EFFECT_ESTIMATE_RX.finditer(text))
+    intervals = [match for match in CI_REPORT_RX.finditer(text)
+                 if float(match.group("level")) == 95.0]
+    p_matches = list(K.P_VALUE_RX.finditer(text))
+    if len(estimates) != 1 or len(intervals) != 1 or len(p_matches) != 1:
+        return None
+    p_match = p_matches[0]
+    if p_match.group(1) != "=":
+        return None
+    try:
+        estimate = float(estimates[0].group("estimate"))
+        lower = float(intervals[0].group("lower"))
+        upper = float(intervals[0].group("upper"))
+        p_value = float(p_match.group(2))
+    except ValueError:
+        return None
+    if not (0.05 < p_value <= 1.0) or lower > upper:
+        return None
+    if not (lower <= estimate <= upper):
+        return None
+    if not (lower > 0 or upper < 0):
+        return None
+    return {
+        "estimate": estimates[0].group("estimate"),
+        "lower": intervals[0].group("lower"),
+        "upper": intervals[0].group("upper"),
+        "p_value": p_match.group(2),
+        "outcome": scope.get("outcome_label"),
+    }
 
 
 def p_value_error(value):
@@ -380,11 +596,17 @@ def review(manuscript, case):
                                      "locator": missing_unit["locator"]}
 
     inventory = stats_inventory(units)
+    contexts, result_scopes = statistical_contexts(units)
     tests = sorted({t for row in inventory for t in row["tests"]})
     p_rows = [row for row in inventory if row["p_values"]]
     effect_rows = [row for row in inventory if row["effect_size"]]
-    ci_rows = [row for row in inventory if row["confidence_interval"]]
-    assumption_units = [unit for unit in units if ASSUMPTION_CUES.search(unit["text"])]
+    # A generic Methods assumption statement can describe the study-wide model.
+    # An assumption attached to Outcome A in Results cannot clear Outcome B.
+    method_assumption_units = [
+        unit for unit in units
+        if _is_methods_unit(unit) and ASSUMPTION_CUES.search(unit["text"])
+        and not OUTCOME_LABEL_RX.search(unit["text"])
+    ]
 
     if not tests and not p_rows and not effect_rows:
         add_issue(issues, "statistics", "medium", None, "",
@@ -397,11 +619,18 @@ def review(manuscript, case):
             add_issue(issues, "statistics", "medium", p_rows[0]["locator"], p_rows[0]["quote"],
                       "A p-value is reported without naming the statistical test.",
                       "Name the test/model and its assumptions.", 0.8)
-        if tests and not assumption_units:
-            test_row = next((row for row in inventory if row["tests"]), inventory[0])
-            add_issue(issues, "statistics", "low", test_row["locator"], test_row["quote"],
-                      f"Tests are named ({', '.join(tests)}) but assumption checks are not reported.",
-                      "Report normality/homogeneity/independence checks or use a robust alternative.", 0.7)
+        for context in contexts:
+            if not context["tests"] or context["assumption_checked"] or method_assumption_units:
+                continue
+            test_scope = next(scope for scope in context["scopes"] if scope["tests"])
+            locator, quote = _scope_issue_location(test_scope)
+            outcome = f" for {context['outcome_label']}" if context["outcome_label"] else ""
+            add_issue(
+                issues, "statistics", "low", locator, quote,
+                f"Tests are named{outcome} ({', '.join(context['tests'])}) but assumption "
+                "checks are not reported in that outcome's local result context.",
+                "Report the checks for this outcome/model (for example normality, variance, "
+                "independence or residuals), or use and justify a robust alternative.", 0.7)
         statistics_issues = [issue for issue in issues if issue["domain"] == "statistics"]
         checklist["statistics"] = {
             "domain": "statistics",
@@ -421,22 +650,77 @@ def review(manuscript, case):
                     add_issue(issues, "reporting", "high", row["locator"], row["quote"],
                               finding, recommendation, 0.9)
 
-        if p_rows and not effect_rows:
-            add_issue(issues, "effect_size", "medium", p_rows[0]["locator"], p_rows[0]["quote"],
-                      "Significance is reported without an effect size.",
-                      "Report an effect size with its uncertainty, not only a p-value.", 0.8)
-            checklist["effect_size"] = {"domain": "effect_size", "status": "concern",
-                                        "evidence": "no effect size", "locator": p_rows[0]["locator"]}
-        elif effect_rows and not ci_rows:
-            add_issue(issues, "effect_size", "low", effect_rows[0]["locator"], effect_rows[0]["quote"],
-                      "An effect size is reported without a confidence interval.",
-                      "Report a 95% confidence interval around the effect estimate.", 0.7)
-            checklist["effect_size"] = {"domain": "effect_size", "status": "concern",
-                                        "evidence": "no interval", "locator": effect_rows[0]["locator"]}
+        # A conservative CI/p consistency cue, deliberately weaker than the
+        # impossible-p rule: different models or adjustments can explain it.
+        for scope in result_scopes:
+            consistency = ci_p_consistency_review(scope)
+            if not consistency:
+                continue
+            locator, quote = _scope_issue_location(scope)
+            outcome = f" for {consistency['outcome']}" if consistency["outcome"] else ""
+            add_issue(
+                issues, "reporting", "medium", locator, quote,
+                f"For the same additive estimate{outcome}, the reported 95% CI "
+                f"[{consistency['lower']}, {consistency['upper']}] excludes 0 but "
+                f"p = {consistency['p_value']}; this needs conservative manual consistency "
+                "review under a conventional two-sided, same-analysis interpretation.",
+                "Verify that the estimate, CI and p-value concern the same outcome and model, "
+                "and check two-sided testing, rounding and adjustments. Correct or explain any "
+                "difference; this cue alone does not prove a numerical error.", 0.72,
+                ["same local outcome/result scope",
+                 "95% CI excludes the additive null while exact p > 0.05",
+                 "consistency heuristic only; no p-value recomputation"])
+
+        # Completeness is evaluated within each local outcome/result context.
+        # A valid p-value is required before demanding a new effect estimate;
+        # this preserves the invalid-p example as one reporting failure rather
+        # than piling a missing-effect issue onto p = 0.000.
+        effect_candidates = 0
+        for context in contexts:
+            valid_p = _valid_p_values(context)
+            has_effect = context["effect_size"]
+            if not valid_p and not has_effect:
+                continue
+            effect_candidates += 1
+            if valid_p and not has_effect:
+                p_scope = valid_p[0][0]
+                locator, quote = _scope_issue_location(p_scope)
+                outcome = f" for {context['outcome_label']}" if context["outcome_label"] else ""
+                add_issue(issues, "effect_size", "medium", locator, quote,
+                          f"Significance is reported{outcome} without an effect size in that "
+                          "outcome's local result context.",
+                          "Report this outcome's own effect estimate and confidence interval; "
+                          "do not rely on another outcome's complete result.", 0.8)
+            elif has_effect and not context["confidence_interval"]:
+                effect_scope = next(scope for scope in context["scopes"] if scope["effect_size"])
+                locator, quote = _scope_issue_location(effect_scope)
+                outcome = f" for {context['outcome_label']}" if context["outcome_label"] else ""
+                add_issue(issues, "effect_size", "low", locator, quote,
+                          f"An effect size is reported{outcome} without a confidence interval "
+                          "in that outcome's local result context.",
+                          "Report this estimate's own confidence interval and its level "
+                          "(for example 90%, 95% or 99%).", 0.7)
+
+        effect_issues = [issue for issue in issues if issue["domain"] == "effect_size"]
+        if effect_issues:
+            checklist["effect_size"] = {
+                "domain": "effect_size", "status": "concern",
+                "evidence": effect_issues[0]["finding"],
+                "locator": effect_issues[0]["locator"],
+            }
+        elif effect_candidates:
+            first_effect = next(
+                (row for row in effect_rows if row["confidence_interval"]), None)
+            checklist["effect_size"] = {
+                "domain": "effect_size", "status": "pass",
+                "evidence": "each local result context has its effect size/interval",
+                "locator": first_effect["locator"] if first_effect else None,
+            }
         else:
-            checklist["effect_size"] = {"domain": "effect_size", "status": "pass",
-                                        "evidence": "effect size/interval present",
-                                        "locator": effect_rows[0]["locator"] if effect_rows else None}
+            checklist["effect_size"] = {
+                "domain": "effect_size", "status": "not_applicable",
+                "evidence": "no valid significance result or effect estimate", "locator": None,
+            }
 
     # Multiplicity.  Merely mentioning multiple comparisons, "No Bonferroni",
     # or unadjusted p-values is not evidence that a correction was performed.
@@ -513,6 +797,7 @@ def review(manuscript, case):
             "locator": row["locator"], "quote": row["quote"],
             "tests": "; ".join(row["tests"]), "p_values": "; ".join(row["p_values"]),
             "effect_size": row["effect_size"], "confidence_interval": row["confidence_interval"],
+            "ci_levels": row["ci_levels"],
             "assumption_checked": row["assumption_checked"],
         })
     return {
@@ -522,6 +807,7 @@ def review(manuscript, case):
         "issues": issues,
         "checklist": [checklist[d] for d in DOMAINS],
         "stats_inventory": inventory_rows,
+        "reporting_facets": reporting_facets(units),
         "severity_counts": severity_counts,
         "overall": overall,
     }
@@ -595,6 +881,7 @@ def main(argv=None):
                  "evidence": "manuscript not checked" if unavailable else "no manuscript text",
                  "locator": None} for domain in DOMAINS],
             "stats_inventory": [],
+            "reporting_facets": [],
             "severity_counts": {severity: 0 for severity in SEVERITIES},
             "overall": K.overall_severity([], False),
             "counts": {"issues": 0, "high": 0, "medium": 0, "low": 0, "info": 0,
@@ -626,6 +913,7 @@ def main(argv=None):
         "issues": issues,
         "checklist": review_data["checklist"],
         "stats_inventory": review_data["stats_inventory"],
+        "reporting_facets": review_data["reporting_facets"],
         "severity_counts": review_data["severity_counts"],
         "overall": review_data["overall"],
         "counts": {
@@ -649,7 +937,7 @@ def main(argv=None):
                 ["domain", "status", "evidence", "locator"])
     K.write_csv(out_dir / "stats_inventory.csv", review_data["stats_inventory"],
                 ["locator", "quote", "tests", "p_values", "effect_size",
-                 "confidence_interval", "assumption_checked"])
+                 "confidence_interval", "ci_levels", "assumption_checked"])
 
     lines = [f"# Methods and statistics review — {case_id}", "",
              f"**Design:** `{review_data['design']}` · **Overall:** `{review_data['overall']}`", "",
@@ -658,13 +946,19 @@ def main(argv=None):
              "## Checklist", "",
              K.md_table(review_data["checklist"], ["domain", "status", "evidence", "locator"],
                         ["Domain", "Status", "Evidence", "Locator"]), "",
-             "## Issues", "",
+             "## Reporting coverage facets", "",
+              K.md_table(review_data["reporting_facets"],
+                         ["facet", "status", "evidence", "locator"],
+                         ["Facet", "Status", "Evidence", "Locator"]), "",
+              "Facets record presence only; a missing facet does not create an issue by itself.", "",
+              "## Issues", "",
              K.md_table(issues, ["issue_id", "domain", "severity", "finding", "locator"],
                         ["ID", "Domain", "Severity", "Finding", "Locator"]), "",
              "## Statistics inventory", "",
              K.md_table(review_data["stats_inventory"], ["locator", "tests", "p_values",
-                                                         "effect_size", "confidence_interval"],
-                        ["Locator", "Tests", "p-values", "Effect", "CI"]), "",
+                                                         "effect_size", "confidence_interval",
+                                                          "ci_levels"],
+                        ["Locator", "Tests", "p-values", "Effect", "CI", "CI levels"]), "",
              "## Limits", "",
              "- Reviewed only the supplied manuscript text; no data or code was available.",
              "- Cue-based screening, not a re-analysis or a full CONSORT/STROBE appraisal.",

@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "note": "Synthetic starter synonym table; extend per project. Keys are matched after lower-casing, NFKC, space/underscore -> hyphen.",
   "synonyms": {
     "ml": "machine-learning",
@@ -44,6 +44,9 @@
     "批注": "margin_note",
     "handwritten": "handwritten",
     "手写": "handwritten",
+    "ink": "handwritten",
+    "image": "image",
+    "text": "note",
     "sticky": "note",
     "tag": "note"
   }

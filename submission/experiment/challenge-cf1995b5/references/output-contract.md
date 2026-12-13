@@ -20,7 +20,10 @@ Sections:
 9. safety and ethics;
 10. data management;
 11. versioned candidate plans;
-12. facts, assumptions and items to confirm.
+12. facts, assumptions and items to confirm;
+13. hypothesis-to-evidence ledger and measurement feedback;
+14. revision evidence and conclusion scope;
+15. structured preflight and automation simulation.
 
 ## `protocol.json`
 
@@ -42,6 +45,11 @@ Sections:
   "assumptions": [...],
   "candidates": [...],
   "recommended": "V2",
+  "decision_rules": [...],
+  "design_ledger": {...},
+  "feedback_loop": {...},
+  "revision": {...},
+  "preflight": {...},
   "execution_ready": false,
   "blocking_confirmations": ["..."]
 }
@@ -55,7 +63,9 @@ Sections:
 
 ## `variables.csv`
 
-`name, role, operational_definition, unit, measurement, range, levels, status`.
+`name, role, operational_definition, unit, measurement, range, levels, direction,
+target, source, status`. Extra direction/target fields may be blank; no direction
+or threshold is inferred from a variable label.
 
 ## `controls.csv`
 
@@ -73,9 +83,13 @@ lead_time_days, source`. Missing catalogue/price is blank, never a guessed value
 ## `steps.csv` / `timeline.json`
 
 `id, phase, action, equipment, materials, parameters, duration_min, wait_days,
-depends_on, per_sample, output, qc, start_day, finish_day, critical`.
+depends_on, per_sample, output, qc, acceptance, automation, start_day, finish_day,
+critical`. Structured parameter dictionaries and automation specifications are
+JSON-encoded in CSV.
 
-`timeline.json` adds `duration_days`, `critical_path`, `acyclic`.
+`timeline.json` adds `duration_days`, `critical_path`, `acyclic`, `cycles`,
+`duplicate_ids`, `missing_dependencies`, `schedulable` and a timing note. Cyclic
+graphs have no critical path or claimed duration.
 
 ## `risks.csv` / `stopping_rules.json`
 
@@ -98,12 +112,46 @@ depends_on, per_sample, output, qc, start_day, finish_day, critical`.
 duration_days, cost_known, cost_status, unknown_cost_items, within_budget,
 information_score, recommended`.
 
+## `design_ledger.json`
+
+`schema_version`, `chain`, `complete` and `rows[]`. Every row contains hypothesis
+(and null statements), independent/dependent/confounder names, controls and their
+purposes, n/group/total/status, procedure/measurement/analysis step IDs, a full
+decision rule, risk triggers/stop rules, `trace_status` and `missing_links`.
+
+## `feedback_loop.json`
+
+`parameters[]`, `targets[]`, `constraints[]`, `decision_rule_ids[]`, `loop[]`,
+`records[]`, accepted/rejected indices and counts, `state`, `next_action`,
+`recommendation.status=not_generated` and accepted input formats. Each record
+contains raw/extracted values, source pointer, schema/missing/unit/domain/QC
+checks and `accepted_for_update`. No implicit model or optimized recommendation
+is claimed.
+
+## `effective_case.json`, `revision_log.json`, `revision.md`
+
+The effective case is the exact regenerated input. Revision fields include stage,
+canonical original/effective/override hashes, `changes[]` with JSON pointer,
+operation and before/after, reason, evidence and completeness, conclusion-scope
+class/impact, and before/after plan signatures. `result.change_records` repeats
+each changed pointer with the same reason/evidence/scope.
+
+## `preflight.json`, `preflight.md`
+
+`status` (`pass|pass_with_confirmations|fail`), `ok`, error/open-confirmation
+counts, blocker IDs, checks (`id`, `ok`, `severity`, `blocking_execution`,
+`message`, `locator`), automation/simulation status and `execution_ready=false`.
+Structural errors fail independent validation; warnings remain explicit open
+execution confirmations. Simulation evidence includes protocol/runlog paths and
+hashes when available; `hardware_execution` is always false in the adapter.
+
 ## Status semantics
 
 - `ok`: protocol has variables, controls, steps, sample size (computed or fixed)
   and safety fields; remaining confirmations are disclosed.
 - `partial`: generic step template, sensitivity grid instead of a single n,
-  missing materials/hazards, or missing budget.
+  missing materials/hazards/budget, incomplete revision evidence, or structural
+  preflight failure.
 - `empty`: no objective.
 - `error`: unreadable case.
 

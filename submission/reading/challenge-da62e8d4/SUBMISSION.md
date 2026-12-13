@@ -27,15 +27,19 @@ python /skills/weekly-skill/scripts/validate.py --input /input --result /app/out
 
 ### 关键设计
 
-- **真的运行**：每个 candidate 用 `subprocess.run`（列表参数、无 shell）在独立
+- **真的运行**：每个 candidate 用 `subprocess.run`（列表参数、无 shell）在每次重新创建的
   `run-NN-id/` 目录运行，带超时、`PYTHONHASHSEED=0`、单线程默认值、可选 per-candidate
-  env；记录 exit code、耗时、stdout/stderr、命令。
+  env；记录 exit code、耗时、stdout/stderr、命令与实际生效的关键环境变量，旧 JSON/CSV
+  不会污染下一次运行。
 - **候选发现**：优先 `case.candidates`；否则扫描 `/input` 的 `.py/.R/.jl`，最多 6 个。
   缺失路径/代码 → `not_attempted`，不伪造运行。
 - **指标解析**：stdout `key=value`/`key: value`、JSON（递归展平）、CSV
-  `metric,value`；解析不到 → `ran_no_metrics` / `not_reported`，不填 0。
-- **事前容差**：参考值来自 case/CSV/正文模式，每条带 `tolerance` 与
-  `tolerance_type`（relative 默认，absolute 可选）；运行后不改容差。
+  `metric,value`；首个值优先，排除 NaN/inf，精确或唯一后缀匹配，不在
+  `train_rmse`/`test_rmse` 间按顺序猜测；解析不到 → `ran_no_metrics` /
+  `not_reported`，不填 0。失败进程打印的目标值仅用于诊断，不能算 pass。
+- **事前容差**：参考值来自 case/CSV/正文模式，每条保留自己的 `tolerance` 与
+  `tolerance_type`（relative 默认，absolute 可选）；candidate 级参考值使用同一规则，
+  输出明确的误差和绝对阈值 `limit`；运行后不改容差。
 - **环境快照**：Python 版本/路径、平台、CPU、cwd、相关环境变量、包版本
   （`importlib.metadata`，不 import 重型包）。明确“快照不是容器”。
 - **差异归因**：`missing_dependency`、`timeout`、`missing_file_or_command`、
@@ -71,7 +75,9 @@ python /skills/weekly-skill/scripts/validate.py --input /input --result /app/out
 | 环境快照 | Python/platform/CPU/packages 均记录 |
 | A-only 分支 | `reproduced`，`status: ok` |
 | 无代码分支 | `not_attempted`，`status: partial`，`missing` 记录实现缺失 |
-| 独立校验 `validate.py` | `ok: true`，0 errors |
+| 独立校验 `validate.py` | `ok: true`，0 errors，并回写 `result.validation` |
+| 扩展合成回归 | CSV 参考/指标、absolute tolerance、候选级参考、timeout/env、重复 work、失败进程、重复/歧义指标均通过 |
+| 负例校验 | 篡改 `abs_error=99` 后 validate exit 1，不能伪造通过 |
 | `output_contract` | 原样保留，`candidates/comparison/reproduction/environment` 可识别键填充 |
 | 示例 mini case | 2 candidates，A pass / B fail，partial，0 errors |
 
@@ -84,6 +90,13 @@ python /skills/weekly-skill/scripts/validate.py --input /input --result /app/out
 日志、比较和归因固定成结构化产物，并把“合成试验≠原作者复现”写成明确边界。差异在
 合成例上可复现；正式案例上的幅度未知，需平台白板对照确认。
 
+### GitHub 方法参考（真实检索；只借鉴做法，不复制代码）
+
+1. https://github.com/ESSS/pytest-regressions —— 将数值表与事前保存的 expected data 对照；
+   本题对应落实为固定 Euler 主结果、每项显式容差/阈值，以及 CSV、失败进程、重复与歧义指标的合成回归。
+2. https://github.com/paperswithcode/releasing-research-code —— 结果表应配精确复现命令并说明依赖；
+   本题对应落实为命令、参数、实际子进程关键环境、日志和比较表共同留痕，而非只报一个“成功”。
+
 ## 文件与复现
 
 - 入口：`SKILL.md`
@@ -93,7 +106,7 @@ python /skills/weekly-skill/scripts/validate.py --input /input --result /app/out
 - 规则：`references/method.md`、`references/output-contract.md`、`references/failure-modes.md`
 - 示例：`examples/mini_case.json`、`mini_candidate_a.py`、`mini_candidate_b.py`、
   `mini_paper.txt`、`examples/expected.md`
-- 版本：1.0.0
+- 版本：1.1.0
 
 不含账号、令牌、API Key；不依赖作者个人文件或手工步骤。
 

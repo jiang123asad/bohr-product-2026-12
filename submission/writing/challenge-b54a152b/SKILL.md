@@ -41,7 +41,7 @@ task file wins for scope and the case wins for facts; the conflict is recorded.
 | `claim_map.json` | sentence to record mapping with locator and status |
 | `lint_report.csv` | defensive spans caught before entry, with action and reason |
 | `checklist.md / checklist.json` | D1-D8 drafting checks and pass/fail details |
-| `result.json` | contract-preserving result with status, counts, uncertainty and missing |
+| `result.json` | contract-preserving result with status, counts, evidence map, uncertainty, missing and optional `edit_gate` |
 
 All paths are under `/app/output`. `result.json` always contains `case_id`,
 `challenge_id`, `status`, `output_contract`, `summary`, `artifacts`, `evidence`,
@@ -51,18 +51,18 @@ All paths are under `/app/output`. `result.json` always contains `case_id`,
 
 ```bash
 SKILL_DIR=/skills/weekly-skill
-python "$SKILL_DIR/scripts/run.py" \
+python -B "$SKILL_DIR/scripts/run.py" \
   --input /input/case.json \
   --task /input/task.md \
   --out /app/output \
   --work /app/work
 
-python "$SKILL_DIR/scripts/validate.py" \
+python -B "$SKILL_DIR/scripts/validate.py" \
   --input /input/case.json \
   --result /app/output/result.json \
   --report /app/output/validation.json
 
-python "$SKILL_DIR/scripts/selftest.py"
+python -B "$SKILL_DIR/scripts/selftest.py"
 ```
 
 `run.py` writes a complete baseline before any optional agent pass. If time is
@@ -75,10 +75,10 @@ example in `examples/`.
 1. Collect records from `materials`, `research_records`, `records`, `findings`, `observations` or readable documents. Split them into sentence units with a parent record id and locator.
 2. Normalize each unit's status: `reported`, `limitation`, `future`, `unverified` or inferred from explicit cues. A status declared in the input wins over a cue.
 3. Assign each unit a role: finding, interpretation, background, limitation, future, conclusion or unverified. Numbers and result verbs make a finding; `suggest`/`indicate` makes an interpretation; a design boundary makes a limitation.
-4. Run the defensive linter on each candidate sentence *before* composition. Remove empty framing and double hedges, suppress unsourced alternative explanations, and clean dangling fragments.
-5. Suppress every `unverified` record and unverified outline item. Record it in `suppressed` and `lint_report.csv` with reason `unverified`; never rewrite it as a defect.
-6. Compose the sections in order: Principal findings, Interpretation, Comparison with prior work, Limitations, Future directions, Conclusion. Omit an empty section rather than filling it with generic prose.
-7. Write the clean body with headings only; keep source markers in a separate annotated copy. Build the claim map and run D1-D8.
+4. Run the named defensive rules on each candidate sentence *before* composition. Canonicalize English/Chinese surface rules to the same decision, remove empty framing and double hedges, suppress unsupported alternatives, and clean dangling clauses. A declared limitation/future record is direct evidence for its own bounded proposition; other sentences cannot corroborate themselves. A generic future plea must name a research gap.
+5. Suppress every `unverified` record and unverified outline item, and exclude both from the evidence pool. Record them in `suppressed` and `lint_report.csv`; never rewrite them as defects or use them to justify another caveat. Never auto-delete a number or citation: if cleanup would lose one, preserve the source sentence and mark `needs_review`.
+6. Compose only non-empty sections in order: Principal findings, Interpretation, Comparison with prior work, Limitations, Future directions, Conclusion. An explicit `language: zh` (including the output contract) localizes the headings; facts and section order do not change.
+7. Write the clean body with headings only; keep source markers in a separate annotated copy. Build both the claim map and `evidence`/`evidence_log` with direct quotes and locators, then run D1-D8. If `--edits` is supplied, admit it atomically only when its structure and every sentence pass the same pre-entry source gate; otherwise keep the safe baseline and return `partial` with rejected spans in `edit_gate`.
 
 Thresholds and status rules:
 
@@ -96,10 +96,10 @@ Thresholds and status rules:
 ## Failure handling
 
 - No records and no outline: `status: empty`; do not write a generic discussion.
-- An outline item is marked unverified or has no matching record: suppress it, list it in `suppressed` and `missing`, and do not turn it into a defect.
+- An outline item is marked unverified: suppress it, exclude it from evidence, list it in `suppressed`, and do not turn it into a defect. Outline prose is never used as a factual substitute for a missing record.
 - A record contains both a finding and a vague caveat: keep the finding, remove the caveat, and record the span in the lint report.
 - A caveat contains a number: never delete the number; keep the sentence or rewrite it without losing the value.
-- An agent-supplied `--edits` draft adds an unsourced sentence: status becomes `partial`, D1 fails and the lint report flags it.
+- An agent-supplied `--edits` draft adds an unsourced sentence or changes the required sections: the entire candidate is blocked before entry, the complete safe baseline remains the clean deliverable, `edit_gate.status` is `rejected`, and the run is `partial` rather than presenting flagged prose as the result.
 
 ## Limits
 
@@ -107,6 +107,11 @@ Thresholds and status rules:
 - The prose can be stitched from record sentences and may need author smoothing; the Skill prioritizes traceability over fluency.
 - Does not search the literature or verify whether a stated limitation is complete.
 - The linter is lexical; subtle hedges that use field-specific phrasing may be missed and are left in place.
+- The optional agent gate is deliberately conservative: it accepts only the baseline section structure and exact source/approved-baseline sentence wording, not a new paraphrase. Rejected candidates remain available only as audit data, never as the clean body.
+
+## Design references
+
+The implementation uses the public architectures of [proselint](https://github.com/amperser/proselint) (named checks, precise spans, structured replacement/diagnostic records, selectable rules) and [write-good](https://github.com/btford/write-good) (narrow lint rules, index/offset suggestions, opt-out and whitelist-style exceptions). These are software-design references, not authorities for deciding whether scientific uncertainty is necessary. Evidence status and the explicit exceptions above always take precedence over a lexical match. No runtime dependency or network call is introduced.
 
 ## Minimal example
 

@@ -51,7 +51,7 @@ def main(argv=None):
 
     window = run.extract_window(case if isinstance(case, dict) else {})
     tz = window["tz"]
-    prev_raw, _prev_meta, cur_raw, _cur_meta, _src = run.extract_snapshots(case if isinstance(case, dict) else case)
+    prev_raw, _prev_meta, cur_raw, _cur_meta, snapshot_tags = run.extract_snapshots(case if isinstance(case, dict) else case)
     records = []
     for i, raw in enumerate(prev_raw):
         records.append(run.normalize_record(raw, "previous", i, tz))
@@ -59,6 +59,7 @@ def main(argv=None):
         records.append(run.normalize_record(raw, "current", i, tz))
     run.assign_unique_ids(records)
     input_ids = {r["id"] for r in records}
+    records_by_id = {r["id"]: r for r in records}
 
     changes = result.get("changes") or []
     if not isinstance(changes, list):
@@ -111,6 +112,8 @@ def main(argv=None):
     for change in changes:
         if change.get("change_type") == "retracted" and not change.get("current_record_ids"):
             errors.append(f"{change.get('work_key')}: retraction without a current record")
+    if prev_raw and not snapshot_tags.get("current_present") and result.get("status") == "ok":
+        errors.append("missing current snapshot was reported as a successful run")
 
     # Alerts
     alerts = result.get("alerts") or {}
@@ -140,15 +143,70 @@ def main(argv=None):
         if len(chain.get("records") or []) < 2:
             warnings.append(f"version chain {chain.get('work_key')} has fewer than two records")
 
-    # Window: if supplied, start must precede end and timezone must be echoed.
+    # Replay evidence: every change must expose exactly its input members and
+    # preserve their normalized identifiers and raw/parsed date provenance.
+    evidence_items = result.get("evidence") or []
+    if not isinstance(evidence_items, list):
+        errors.append("evidence is not a list")
+        evidence_items = []
+    change_evidence = {}
+    for item in evidence_items:
+        if not isinstance(item, dict) or item.get("kind") != "change":
+            continue
+        wk = item.get("work_key")
+        if wk not in work_keys:
+            errors.append(f"change evidence points to unknown work {wk}")
+            continue
+        if wk in change_evidence:
+            errors.append(f"duplicate change evidence for {wk}")
+            continue
+        evidence_records = item.get("records") or []
+        change_evidence[wk] = evidence_records
+        for evidence_rec in evidence_records:
+            if not isinstance(evidence_rec, dict):
+                errors.append(f"{wk}: malformed record evidence")
+                continue
+            rid = evidence_rec.get("record_id")
+            source_rec = records_by_id.get(rid)
+            if source_rec is None:
+                errors.append(f"{wk}: evidence points to unknown record {rid}")
+                continue
+            if evidence_rec.get("snapshot") != source_rec["snapshot"] or evidence_rec.get("snapshot_index") != source_rec["snapshot_index"]:
+                errors.append(f"{wk}: evidence locator mismatch for {rid}")
+            identifiers = evidence_rec.get("identifiers") or {}
+            for field in ("doi", "arxiv_id", "pmid"):
+                if identifiers.get(field, "") != source_rec.get(field, ""):
+                    errors.append(f"{wk}: evidence {field} mismatch for {rid}")
+            dates = evidence_rec.get("dates") or {}
+            for role in ("entry", "update", "publication"):
+                date_evidence = dates.get(role) or {}
+                if (date_evidence.get("raw") != source_rec.get(f"{role}_date_raw")
+                        or date_evidence.get("parsed", "") != run.iso(source_rec.get(f"{role}_date"))
+                        or date_evidence.get("field", "") != source_rec.get(f"{role}_field", "")):
+                    errors.append(f"{wk}: evidence {role} date mismatch for {rid}")
+    for change in changes:
+        wk = change.get("work_key")
+        expected_members = set((change.get("previous_record_ids") or []) + (change.get("current_record_ids") or []))
+        if wk not in change_evidence:
+            errors.append(f"{wk}: change has no replay evidence")
+            continue
+        actual_members = {r.get("record_id") for r in change_evidence[wk] if isinstance(r, dict)}
+        if actual_members != expected_members:
+            errors.append(f"{wk}: replay evidence does not cover exactly the change members")
+
+    # Window: a malformed input window is a partial result, not a structural
+    # output error. It must nevertheless be echoed as invalid and send no alerts.
     if window["provided"]:
         if not result.get("window"):
             errors.append("window missing from result")
         elif not window["valid"]:
-            errors.append("window end is not after window start")
+            if result["window"].get("valid") is not False:
+                errors.append("invalid input window was not echoed as invalid")
+            if to_send:
+                errors.append("alerts were sent for an invalid input window")
         elif (result["window"].get("timezone") or "UTC") != window["timezone"]:
             errors.append("window timezone was not preserved")
-        if result["window"].get("boundary_rule") != "[start, end)":
+        if (result.get("window") or {}).get("boundary_rule") != "[start, end)":
             errors.append("window boundary rule is not half-open")
 
     # No invented DOI: every change DOI must exist in the input records.

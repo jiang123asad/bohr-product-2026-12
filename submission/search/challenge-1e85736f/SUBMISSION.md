@@ -39,18 +39,24 @@ python "/skills/weekly-skill/scripts/run.py" --input /input/case.json --task /in
 2. **稳定身份**：每条记录生成 DOI/arXiv/PMID/标题+作者+年份键；聚类优先
    arXiv 根（预印本→正式版不换 key）、最早 DOI、PMID、标题哈希。跨快照模糊匹配要求
    标题相似度 ≥0.95、第一作者一致、年份差 ≤2；同一快照内不做纯标题模糊合并。
+   标题 fallback 遇到同类型持久标识冲突时不合并；标题形式的显式关系只在目标唯一时连接，
+   多重匹配保持分离，避免把不同论文传递合并。
 3. **变更判定**：签名由标题、DOI、arXiv、PMID、版本、状态、摘要哈希、期刊、类型组成，
    不含日期。分类为 `new`/`updated`/`retracted`/`unchanged`/`absent`；
    `updated` 再分 `preprint_to_published`、`new_version`、`correction_or_erratum`、
    `metadata_update`。
 4. **时间窗**：半开区间 `[start,end)`，支持 IANA 时区；naive 时间按窗口时区解释，
    带 `Z`/偏移的时间先转换再比较。窗口原值与 ISO 偏移同时保留。
-5. **误报压制**：`newly_indexed_old`（窗口内入库、窗口前发表）默认不提醒；无日期、
-   窗口外、已投递、冷却期内、超出预算都有独立 reason。撤稿为 critical，优先于预算排序。
+5. **误报压制**：`newly_indexed_old` 必须同时满足发表日严格早于窗口起点、真实
+   entry/index 日期在窗内；未来发表不算旧文献，`updated_at` 不冒充入库日期。默认不提醒；
+   无日期、窗口外、已投递、冷却期内、超出预算都有独立 reason。撤稿为 critical，优先排序。
 6. **版本链与回放**：`version_chains` 记录 preprint→published→correction/retraction
    的角色、日期与跳转；每个 change 带 `key_derivation`、前后签名、快照索引和
-   `alert_id`（确定性哈希），可独立复算。
-7. **幂等**：同一输入重复运行得到相同 changes、alert ids、计数与 artifact 字节；
+   `alert_id`（确定性哈希）。结构化 evidence 逐条保留记录 id、来源/URL、标识符、
+   原始字段名和 raw/parsed 日期，validator 独立对照输入。
+7. **失败与幂等**：只有 previous 而 current 缺失时为 `partial`，明确列入 `missing`；
+   显式空 current 与缺失 current 分开。非法窗口不发送提醒但仍是可校验的 partial 输出。
+   同一输入重复运行得到相同 changes、alert ids、计数与 artifact 字节；
    `--state` 只读，不会二次推送。
 
 ### 适用条件
@@ -81,6 +87,11 @@ python "/skills/weekly-skill/scripts/run.py" --input /input/case.json --task /in
 | 状态回放 | 用第一次 `result.json` 作 `--state` → 0 条新提醒，5 条 `already_delivered` |
 | 重复运行 | changes、alert ids、计数完全一致 |
 | 独立校验 | `validate.py` → `ok: true`，0 errors，0 warnings |
+| 日期语义 | 窗后发表 → `new_publication`；真实 added_at 在窗内、updated_at 在窗外且早已发表 → `newly_indexed_old` |
+| 去重边界 | 唯一标题关系连接 preprint→published；一对多标题关系不合并；同标题但 DOI 冲突保持不同 work |
+| 来源证据 | 每个 change 的 evidence 精确覆盖成员；保留 source/URL、原始 `2026-02-28T16:30:00Z` 与解析后 `+08:00` 日期，validator 通过 |
+| current 失败状态 | current 键缺失 → `partial` + `missing=current snapshot`；显式 `current_snapshot=[]` → 与缺失区分 |
+| 非法窗口 | `status=partial`、`window.valid=false`、0 条发送，独立 validator 仍通过结构校验 |
 | 空快照 | `status: empty`，不补造记录 |
 | 缺失输入 | `status: error`，写明路径 |
 | 中文/UTF-8 | 日期与 JSON 输出均为 UTF-8 |
@@ -96,6 +107,6 @@ python "/skills/weekly-skill/scripts/run.py" --input /input/case.json --task /in
 - `references/method.md`、`output-contract.md`、`failure-modes.md`
 - `examples/mini_case.json`、`expected.md`（合成，明确标注）
 
-版本 1.0.0。不含账号、令牌、API Key；不依赖作者个人文件或手工步骤。
+版本 1.1.0。不含账号、令牌、API Key；不依赖作者个人文件或手工步骤。
 
 公开作品链接已写入 `GITHUB_URL.txt`：https://github.com/jiang123asad/bohr-product-2026-12/tree/main/submission/search/challenge-1e85736f

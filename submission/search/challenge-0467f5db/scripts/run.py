@@ -18,6 +18,7 @@ import csv
 import difflib
 import hashlib
 import json
+import math
 import re
 import sys
 import unicodedata
@@ -25,7 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 CHALLENGE_ID = "challenge-0467f5db"
 
 TITLE_KEYS = ("title", "article_title", "paper_title", "document_title", "display_name")
@@ -92,7 +93,8 @@ DOI_RE = re.compile(r"^10\.\d{4,9}/\S+$", re.I)
 
 MISS_CATEGORIES = (
     "time_window_gap", "source_unavailable", "source_gap", "field_restriction",
-    "query_term_gap", "title_variant", "identifier_gap", "not_retrieved_unknown",
+    "query_term_gap", "title_variant", "identifier_gap", "unmatchable_reference",
+    "not_retrieved_unknown",
 )
 
 
@@ -514,6 +516,58 @@ def normalize_reference(raw, index):
     }
 
 
+def metadata_present(value) -> bool:
+    return value is not None and value != "" and value != [] and value != {}
+
+
+def merge_duplicate_metadata(rep, members):
+    """Fill missing metadata without overwriting a non-empty representative value."""
+    merged_from, variants = {}, []
+    scalar_fields = ("title", "abstract", "year", "doi", "pmid", "arxiv_id",
+                     "venue", "source_db", "ref_source", "full_text_available")
+    for field in scalar_fields:
+        entries = [{"ref_id": m["ref_id"], "value": m.get(field)}
+                   for m in members if metadata_present(m.get(field))]
+        if not entries:
+            continue
+        distinct = unique_keep_order([entry["value"] for entry in entries])
+        if not metadata_present(rep.get(field)):
+            value = entries[0]["value"]
+            rep[field] = dict(value) if isinstance(value, dict) else value
+            merged_from[field] = [entries[0]["ref_id"]]
+        if len(distinct) > 1:
+            variants.append({"field": field, "values": entries})
+
+    author_entries = [{"ref_id": m["ref_id"], "value": m.get("authors", [])}
+                      for m in members if m.get("authors")]
+    combined_authors = unique_keep_order(
+        [author for m in members for author in m.get("authors", [])]
+    )
+    if combined_authors != rep.get("authors", []):
+        old = set(rep.get("authors", []))
+        contributors = [entry["ref_id"] for entry in author_entries
+                        if any(author not in old for author in entry["value"])]
+        rep["authors"] = combined_authors
+        merged_from["authors"] = contributors
+    if len({canonical_json(entry["value"]) for entry in author_entries}) > 1:
+        variants.append({"field": "authors", "values": author_entries})
+
+    rep["source_dbs"] = unique_keep_order(
+        [m["source_db"] for m in members if m.get("source_db")]
+    )
+    rep["ref_sources"] = unique_keep_order(
+        [m["ref_source"] for m in members if m.get("ref_source")]
+    )
+    rep["metadata_merged_from"] = merged_from
+    rep["metadata_variants"] = variants
+    rep["title_key"] = norm_title(rep["title"])
+    rep["first_author"] = first_author_key(rep["authors"])
+    rep["matchable"] = bool(rep["title"] or rep["doi"] or rep["pmid"] or rep["arxiv_id"])
+    rep["status"] = ("ineligible" if not rep["included"] else
+                     ("unmatchable" if not rep["matchable"] else "unmatched"))
+    return {"merged_from": merged_from, "metadata_variants": variants}
+
+
 def dedup_references(refs):
     n = len(refs)
     parent = list(range(n))
@@ -569,6 +623,7 @@ def dedup_references(refs):
         eligible_members = [m for m in members if m["included"]]
         rep = (eligible_members or members)[0]
         retracted_ids = [m["ref_id"] for m in members if m.get("is_retracted")]
+        merge_info = merge_duplicate_metadata(rep, members)
         rep["is_retracted"] = bool(retracted_ids)
         rep["retracted_member_ids"] = retracted_ids
         rep["source_ids"] = [m["ref_id"] for m in members]
@@ -589,10 +644,8 @@ def dedup_references(refs):
                 "retracted": bool(retracted_ids),
                 "retracted_member_ids": retracted_ids,
                 "member_flags": member_flags,
+                **merge_info,
             })
-        if not rep["included"] and any(m["included"] for m in members):
-            rep["included"] = True
-            rep["status"] = "unmatched" if rep["matchable"] else "unmatchable"
         unique_refs.append(rep)
     return unique_refs, duplicate_groups
 
@@ -1136,6 +1189,30 @@ def missing_terms(stats, ref):
     return [t for t in tokenize(ref["title"]) if not term_match(t, covered)][:12]
 
 
+def unmatchable_miss(ref):
+    """An eligible metadata gap is an omission, not a silently dropped row."""
+    return {
+        "ref_id": ref["ref_id"],
+        "title": ref["title"],
+        "year": ref["year"],
+        "doi": ref["doi"],
+        "category": "unmatchable_reference",
+        "confidence": 1.0,
+        "query_id": "",
+        "query": "",
+        "field": "title,doi,pmid,arxiv_id",
+        "source": "reference_set",
+        "time_window": None,
+        "missing_terms": [],
+        "title_coverage": 0.0,
+        "abstract_coverage": 0.0,
+        "evidence": "eligible reference has no title and no DOI/PMID/arXiv id; it remains in the eligible denominator and omission list",
+        "suggested_fix": "supply a title or persistent identifier, then rerun matching; do not treat the missing metadata as irrelevant",
+        "best_candidate": None,
+        "omission_scope": "eligible_unmatchable",
+    }
+
+
 def attribute_miss(ref, units, source_rows, best_candidate):
     stats = [unit_stats(u, ref) for u in units if u["query"]]
     if not stats:
@@ -1415,16 +1492,45 @@ _RECORD_BY_ID = {}
 # Contract adapter
 # ---------------------------------------------------------------------------
 
+CONTRACT_CONTAINERS = ("required_fields", "fields", "properties", "required")
+CONTRACT_ALIASES = {
+    "records": "retrieval.records_index",
+    "retrievedrecords": "retrieval.records_index",
+    "retrievalrecords": "retrieval.records_index",
+    "recordsindex": "retrieval.records_index",
+    "recordcount": "retrieval.records",
+    "match": "references",
+    "matches": "references",
+    "matching": "references",
+    "matchresults": "references",
+    "referencematches": "references",
+    "perreferencematches": "references",
+    "matchedreferences": "hits",
+    "missedreferences": "missed",
+    "omittedreferences": "missed",
+    "omissions": "missed",
+    "omissionanalysis": "miss_analysis",
+    "unmatchablereferences": "unmatchable",
+    "querylog": "retrieval.queries",
+    "searchlog": "retrieval.queries",
+    "sourcestatus": "retrieval.source_status",
+    "referencecount": "counts.reference_unique",
+    "coverageratio": "coverage.coverage_matchable",
+    "matchablecoverage": "coverage.coverage_matchable",
+    "baselinecoverage": "coverage.baseline_coverage_matchable",
+    "absolutegain": "coverage.absolute_gain",
+}
+
 ALIAS_PATTERNS = [
     (r"case(_id)?$", "case_id"),
     (r"status|state$", "status"),
-    (r"coverage|recall|percent", "coverage"),
+    (r"categor|taxonom", "miss_categories"),
     (r"denominator|reference_set|known", "reference_set"),
+    (r"supplement|补检|round", "supplemental_search"),
+    (r"quer|request|search_log", "retrieval.queries"),
     (r"miss|omission|gap|漏", "miss_analysis"),
     (r"hit|match|found", "references"),
-    (r"categor|taxonom", "miss_categories"),
-    (r"supplement|补检|round", "supplemental_search"),
-    (r"quer|request|search_log", "queries"),
+    (r"coverage|recall|percent", "coverage"),
     (r"source|database", "sources"),
     (r"evidence|reason|justif", "evidence"),
     (r"uncertain|caveat|limitation", "uncertainty"),
@@ -1433,36 +1539,141 @@ ALIAS_PATTERNS = [
 ]
 
 
-def apply_contract(contract, result):
-    if contract is None:
-        return None, {"present": False, "filled": {}, "unmapped": []}
+def contract_fields(contract):
+    """Yield (key, type/schema specification) without mutating the contract."""
     if not isinstance(contract, dict):
-        return contract, {"present": True, "filled": {}, "unmapped": [], "note": "non-object contract echoed"}
-    filled, unmapped = {}, []
-    keys = [k for k in contract.keys() if k not in ("required_fields", "fields", "properties", "required")]
-    for container in ("required_fields", "fields", "properties", "required"):
+        return []
+    rows = []
+    for key, spec in contract.items():
+        if key in CONTRACT_CONTAINERS or key == "$schema":
+            continue
+        if key == "type" and ("properties" in contract or "required" in contract):
+            continue
+        rows.append((key, spec))
+    for container in CONTRACT_CONTAINERS:
         value = contract.get(container)
         if isinstance(value, list):
-            keys.extend([x for x in value if isinstance(x, str)])
+            rows.extend((key, None) for key in value if isinstance(key, str))
         elif isinstance(value, dict):
-            keys.extend([x for x in value.keys() if isinstance(x, str)])
-    for key in unique_keep_order(keys):
-        if key in result:
-            filled[key] = key
-            continue
-        low = key.lower()
-        target = None
-        for pattern, candidate in ALIAS_PATTERNS:
-            if re.search(pattern, low):
-                target = candidate
-                break
-        if target and target in result:
-            result[key] = result[target]
-            filled[key] = target
-        else:
+            rows.extend((key, spec) for key, spec in value.items() if isinstance(key, str))
+    seen, out = set(), []
+    for key, spec in rows:
+        if key not in seen:
+            seen.add(key)
+            out.append((key, spec))
+    return out
+
+
+def contract_declared_type(spec) -> str:
+    value = spec.get("type") if isinstance(spec, dict) else spec
+    if isinstance(value, list):
+        value = next((item for item in value if item != "null"), "")
+    text = norm_space(value).lower().replace("-", "_")
+    aliases = {"str": "string", "text": "string", "list": "array",
+               "dict": "object", "mapping": "object", "int": "integer",
+               "float": "number", "bool": "boolean"}
+    first = text.split(None, 1)[0] if text else ""
+    if first in aliases or first in ("string", "array", "object", "integer", "number", "boolean"):
+        return aliases.get(first, first)
+    return ""
+
+
+def contract_type_matches(value, expected) -> bool:
+    if not expected:
+        return True
+    if expected == "string":
+        return isinstance(value, str)
+    if expected == "array":
+        return isinstance(value, list)
+    if expected == "object":
+        return isinstance(value, dict)
+    if expected == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if expected == "number":
+        return (isinstance(value, (int, float)) and not isinstance(value, bool)
+                and math.isfinite(value))
+    if expected == "boolean":
+        return isinstance(value, bool)
+    return True
+
+
+def coerce_contract_type(value, expected):
+    """Conservative JSON-type adaptation; never hide an incompatible value."""
+    if contract_type_matches(value, expected):
+        return value, True
+    try:
+        if expected == "array" and isinstance(value, (tuple, set)):
+            return list(value), True
+        if expected == "object" and isinstance(value, list) and all(isinstance(v, dict) for v in value):
+            id_key = next((key for key in ("record_id", "ref_id", "query_id")
+                           if all(metadata_present(v.get(key)) for v in value)), None)
+            if id_key:
+                return {str(v[id_key]): v for v in value}, True
+        if expected == "string" and isinstance(value, (str, int, float, bool)):
+            return norm_space(value), True
+        if expected == "integer" and not isinstance(value, bool):
+            converted = int(value)
+            if float(value) == converted:
+                return converted, True
+        if expected == "number" and not isinstance(value, bool):
+            converted = float(value)
+            if math.isfinite(converted):
+                return converted, True
+        if expected == "boolean" and isinstance(value, (str, int)):
+            text = norm_space(value).lower()
+            if text in ("true", "yes", "1"):
+                return True, True
+            if text in ("false", "no", "0"):
+                return False, True
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return value, False
+
+
+def result_path(result, path):
+    value = result
+    for part in path.split("."):
+        if not isinstance(value, dict) or part not in value:
+            return None
+        value = value[part]
+    return value
+
+
+def contract_target(key, result):
+    if key in result:
+        return key
+    normalised = re.sub(r"[^a-z0-9]+", "", key.lower())
+    if normalised in CONTRACT_ALIASES:
+        return CONTRACT_ALIASES[normalised]
+    low = key.lower()
+    for pattern, candidate in ALIAS_PATTERNS:
+        if re.search(pattern, low):
+            return candidate
+    return None
+
+
+def apply_contract(contract, result):
+    if contract is None:
+        return None, {"present": False, "filled": {}, "unmapped": [], "types": {}, "type_errors": []}
+    if not isinstance(contract, dict):
+        return contract, {"present": True, "filled": {}, "unmapped": [], "types": {},
+                          "type_errors": [], "note": "non-object contract echoed"}
+    filled, unmapped, types, type_errors = {}, [], {}, []
+    for key, spec in contract_fields(contract):
+        target = contract_target(key, result)
+        if target is None:
             result[key] = None
             unmapped.append(key)
-    return contract, {"present": True, "filled": filled, "unmapped": unmapped}
+            continue
+        expected = contract_declared_type(spec)
+        value, type_ok = coerce_contract_type(result_path(result, target), expected)
+        result[key] = value
+        filled[key] = target
+        types[key] = {"declared": expected or "unspecified", "ok": type_ok}
+        if not type_ok:
+            type_errors.append({"key": key, "target": target, "expected": expected})
+    return contract, {"present": True, "filled": filled, "unmapped": unmapped,
+                      "types": types, "type_errors": type_errors}
 
 
 # ---------------------------------------------------------------------------
@@ -1482,18 +1693,33 @@ def self_check(result, refs, records):
         errors.append("coverage denominator is not derived from the frozen reference set")
     if result["coverage"]["numerator"] > denom:
         errors.append("coverage numerator exceeds denominator")
+    expected_missed = {r["ref_id"] for r in refs
+                       if r["included"] and r["status"] in ("missed", "unmatchable")}
+    if set(result.get("missed") or []) != expected_missed:
+        errors.append("missed does not contain every eligible non-hit, including unmatchable")
+    expected_baseline = {r["ref_id"] for r in refs
+                         if r.get("baseline_status") in ("missed", "unmatchable")}
+    if set(result.get("baseline_missed") or []) != expected_baseline:
+        errors.append("baseline_missed does not contain every eligible baseline non-hit")
+    if set(result.get("unmatchable") or []) != {
+            r["ref_id"] for r in refs if r["included"] and not r["matchable"]}:
+        errors.append("unmatchable list differs from eligible references without match metadata")
     expected_ratio = round(len(hits) / denom, 4) if denom else None
     if result["coverage"].get("coverage_matchable") != expected_ratio:
         errors.append("coverage_matchable does not equal numerator / denominator")
     for ref in refs:
         if ref["status"] == "hit" and not ref.get("matched_record_ids"):
             errors.append(f"{ref['ref_id']}: hit without matched_record_ids")
-        if ref["status"] == "missed" and ref.get("miss_category") not in MISS_CATEGORIES:
+        if ref["status"] in ("missed", "unmatchable") and ref.get("miss_category") not in MISS_CATEGORIES:
             errors.append(f"{ref['ref_id']}: invalid miss category")
+        if ref["status"] == "unmatchable" and ref.get("miss_category") != "unmatchable_reference":
+            errors.append(f"{ref['ref_id']}: unmatchable eligible reference missing explicit omission")
     if result["counts"].get("reference_unique") != len(refs):
         errors.append("counts.reference_unique mismatch")
     if result["counts"].get("retrieved_records") != len(records):
         errors.append("counts.retrieved_records mismatch")
+    for issue in (result.get("contract_compliance") or {}).get("type_errors", []):
+        errors.append(f"contract field {issue.get('key')} is not {issue.get('expected')}")
     return {"ok": not errors, "errors": errors, "warnings": warnings, "checked_at": now_iso()}
 
 
@@ -1557,10 +1783,14 @@ def run(case_path: Path, task_path: Path, out_dir: Path) -> dict:
         s["source"] for s in source_rows if s["status"] not in ("ok", "empty")
     }
     main_source_rows = [s for s in source_rows if s["source"] in main_source_names]
-    baseline_misses = [ref for ref in refs if ref.get("baseline_status") == "missed"]
+    baseline_matchable_misses = [ref for ref in refs if ref.get("baseline_status") == "missed"]
+    baseline_unmatchable = [ref for ref in refs if ref.get("baseline_status") == "unmatchable"]
+    baseline_misses = [ref for ref in refs
+                       if ref.get("baseline_status") in ("missed", "unmatchable")]
     miss_analysis = []
     for ref in baseline_misses:
-        miss = attribute_miss(ref, main_units, main_source_rows, ref.get("best_candidate"))
+        miss = (unmatchable_miss(ref) if ref.get("baseline_status") == "unmatchable"
+                else attribute_miss(ref, main_units, main_source_rows, ref.get("best_candidate")))
         miss["resolved_by_supplemental"] = False
         miss["resolved_by_query_id"] = ""
         miss_analysis.append(miss)
@@ -1602,7 +1832,8 @@ def run(case_path: Path, task_path: Path, out_dir: Path) -> dict:
     unmatchable = [r for r in eligible if not r["matchable"]]
     matchable = [r for r in eligible if r["matchable"]]
     hits = [r for r in matchable if r["status"] == "hit"]
-    missed = [r for r in matchable if r["status"] == "missed"]
+    matchable_missed = [r for r in matchable if r["status"] == "missed"]
+    missed = [r for r in eligible if r["status"] in ("missed", "unmatchable")]
     denom = len(matchable)
     denom_eligible = len(eligible)
     coverage = {
@@ -1617,10 +1848,13 @@ def run(case_path: Path, task_path: Path, out_dir: Path) -> dict:
         "coverage_all": round(len(hits) / total_unique, 4) if total_unique else None,
         "absolute_gain": round((len(hits) - len(baseline_hits)) / denom, 4) if denom else None,
         "missed_count": len(missed),
+        "matchable_missed_count": len(matchable_missed),
         "baseline_missed_count": len(baseline_misses),
+        "baseline_matchable_missed_count": len(baseline_matchable_misses),
         "resolved_by_supplemental": len(resolved),
         "unmatchable_count": len(unmatchable),
         "ineligible_count": len(ineligible),
+        "omission_scope": "all eligible references, including unmatchable",
         "denominator_origin": "frozen reference set supplied in case.json",
         "denominator_retrieval_dependent": False,
         "reference_set_sha256": reference_hash,
@@ -1652,7 +1886,9 @@ def run(case_path: Path, task_path: Path, out_dir: Path) -> dict:
         "reference_matchable": denom,
         "reference_hits": len(hits),
         "reference_missed": len(missed),
+        "reference_matchable_missed": len(matchable_missed),
         "reference_missed_baseline": len(baseline_misses),
+        "reference_matchable_missed_baseline": len(baseline_matchable_misses),
         "reference_resolved_by_supplemental": len(resolved),
         "retrieved_records": len(records),
         "retrieval_units": len(units),

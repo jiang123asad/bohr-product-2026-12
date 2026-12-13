@@ -75,8 +75,8 @@ def main():
         assert not result["contract_compliance"]["unmapped"]
         final = (out / "figure.svg").read_text(encoding="utf-8")
         assert ">Treated<" in final
-        assert "fill: #cc3300" in final
-        assert "stroke-width: 2.0" in final
+        assert 'fill="#cc3300"' in final
+        assert 'stroke-width="2.0"' in final
         assert ">Object 2<" in final and 'id="bg"' in final
         sa = [fk.attr_span(original_svg, "obj1"), fk.inner_span(original_svg, "lbl1"),
               fk.attr_span(original_svg, "obj2")]
@@ -90,9 +90,37 @@ def main():
         assert "Treated" in (out / "diff.patch").read_text(encoding="utf-8")
         info = fk.png_info(out / "figure.png")
         assert info["width"] > 100 and info["nonwhite_fraction"] > 0.005
+        comparison = json.loads((out / "comparison.json").read_text(encoding="utf-8"))
+        assert comparison["pixel_diff"]["comparable"] is True
+        assert comparison["pixel_diff"]["pixels_changed"] > 1000
+        assert comparison["before"]["size"] == comparison["after"]["size"]
+        assert result["visual_comparison"]["comparison"] == "comparison.png"
+        # The visual proof must include the colour edit, not only the text edit.
+        from PIL import Image
+        with Image.open(out / "before.png") as before_image, Image.open(out / "figure.png") as after_image:
+            cx = round(140 / 360 * (before_image.width - 1))
+            cy = round(130 / 240 * (before_image.height - 1))
+            old_pixel = before_image.convert("RGB").getpixel((cx, cy))
+            new_pixel = after_image.convert("RGB").getpixel((cx, cy))
+            assert old_pixel != new_pixel and new_pixel[0] > 150 and new_pixel[2] < 80
         v = run([str(HERE / "validate.py"), "--input", str(tmp / "case.json"),
                  "--result", str(out / "result.json"), "--report", str(out / "validation.json")])
         assert v.returncode == 0, v.stdout + v.stderr
+
+        # Tampering with the advertised visual count is caught independently.
+        comparison_path = out / "comparison.json"
+        comparison_bytes = comparison_path.read_bytes()
+        tampered = copy.deepcopy(comparison)
+        tampered["pixel_diff"]["pixels_changed"] += 1
+        try:
+            comparison_path.write_text(json.dumps(tampered), encoding="utf-8")
+            vt = run([str(HERE / "validate.py"), "--input", str(tmp / "case.json"),
+                      "--result", str(out / "result.json"), "--report", str(out / "validation_tampered.json")])
+            assert vt.returncode == 1, vt.stdout + vt.stderr
+            tamper_report = json.loads((out / "validation_tampered.json").read_text(encoding="utf-8"))
+            assert any(e.startswith("comparison-pixel-count") for e in tamper_report["errors"])
+        finally:
+            comparison_path.write_bytes(comparison_bytes)
 
         # A later round that names a non-existent base must not be applied.
         bad = copy.deepcopy(original_case)
@@ -103,7 +131,7 @@ def main():
         assert rb["status"] == "partial", rb["status"]
         assert rb["version_manifest"]["rounds"][-1]["status"] == "base_mismatch"
         fb = (out_bad / "figure.svg").read_text(encoding="utf-8")
-        assert "stroke-width: 2.0" not in fb and ">Treated<" in fb
+        assert 'stroke-width="2.0"' not in fb and ">Treated<" in fb
 
         # Even when every declared catalogue file is missing, auto-discovery
         # must not silently turn another SVG in the directory into that base.
@@ -178,7 +206,110 @@ def main():
         assert rf["status"] == "partial" and not rf["validation"]["ok"]
         assert mf["rounds"][0]["status"] == "applied_with_failures"
         assert len(cf["applied"]) == 1 and len(cf["failures"]) == 1
-        assert "fill: #cc3300" in (out_failed / "figure.svg").read_text(encoding="utf-8")
+        assert 'fill="#cc3300"' in (out_failed / "figure.svg").read_text(encoding="utf-8")
+
+        # Expanded deterministic attributes accept valid SVG syntax and reject
+        # active content, external references and malformed geometry up front.
+        valid_attributes = [
+            ("rect", "fill", "url(#gradient) #ffffff"),
+            ("line", "stroke-linecap", "round"),
+            ("path", "d", "M0 0 L10 5 A1 1 0 0 1 3 3 Z"),
+            ("polygon", "points", "0,0 10,0 10,10"),
+            ("rect", "transform", "translate(4 -2) rotate(15)"),
+            ("use", "href", "#local-shape"),
+            ("text", "letter-spacing", "normal"),
+            ("text", "font-family", "Noto Sans CJK SC"),
+        ]
+        for tag, attr, value in valid_attributes:
+            assert runner.validate_svg_attribute(tag, attr, value) == attr
+        invalid_attributes = [
+            ("rect", "onclick", "alert(1)"),
+            ("rect", "fill", "url(https://example.invalid/paint)"),
+            ("use", "href", "https://example.invalid/asset.svg"),
+            ("rect", "width", "-2"),
+            ("rect", "fill", "#abcde"),
+            ("rect", "fill", "red;stroke:#000000"),
+            ("path", "d", "M0 0 A1 1 0 2 0 3 3"),
+            ("rect", "transform", "translate(1 2) scale()"),
+            ("rect", "stroke-dasharray", "5 -2"),
+        ]
+        for tag, attr, value in invalid_attributes:
+            try:
+                runner.validate_svg_attribute(tag, attr, value)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"unsafe/invalid attribute accepted: {(tag, attr, value)}")
+
+        # Existing direct and inline declarations are synchronized, while an
+        # unrelated inline declaration survives the start-tag-local edit.
+        styled = '<svg><rect id="target" fill="#000000" style="fill: #111111; stroke: #222222"/></svg>'
+        styled_after, styled_record = runner.apply_svg_edit(
+            styled, {"target": "target", "attribute": "fill", "value": "#ffffff"})
+        assert styled_record["kind"] == "attribute"
+        assert 'fill="#ffffff"' in styled_after and "fill: #ffffff" in styled_after
+        assert "stroke: #222222" in styled_after
+
+        safe_case = copy.deepcopy(original_case)
+        safe_case["rounds"] = [{"id": "safe", "base_version": "v0", "edits": [
+            {"id": "geometry", "target": "obj2", "attribute": "rx", "value": "8"},
+            {"id": "move", "target": "obj1", "attribute": "transform", "value": "translate(2 0)"},
+            {"id": "spacing", "target": "lbl2", "attribute": "letter-spacing", "value": "0.5"},
+        ]}]
+        safe_case["output_contract"].update({
+            "before_after": "real comparison", "pixel_diff": "exact visual diff",
+            "comparison_report": "comparison metrics", "before_png": "base preview",
+            "after_png": "final preview",
+        })
+        safe_path = write_case(tmp / "safe_attributes.json", safe_case)
+        out_safe = tmp / "out_safe"
+        _, rs = invoke(safe_path, out_safe)
+        assert rs["status"] == "ok", rs
+        assert rs["before_after"] == "comparison.png"
+        assert rs["pixel_diff"] == "pixel_diff.png"
+        assert rs["comparison_report"] == "comparison.json"
+        assert rs["before_png"] == "before.png" and rs["after_png"] == "figure.png"
+        safe_final = (out_safe / "figure.svg").read_text(encoding="utf-8")
+        assert 'rx="8"' in safe_final and 'transform="translate(2 0)"' in safe_final
+        assert 'letter-spacing="0.5"' in safe_final
+        vs = run([str(HERE / "validate.py"), "--input", str(safe_path),
+                  "--result", str(out_safe / "result.json"),
+                  "--report", str(out_safe / "validation.json")])
+        assert vs.returncode == 0, vs.stdout + vs.stderr
+
+        unsafe_case = copy.deepcopy(original_case)
+        unsafe_case["rounds"] = [{"id": "unsafe", "base_version": "v0", "edits": [
+            {"id": "event", "target": "obj1", "attribute": "onclick", "value": "alert(1)"}]}]
+        unsafe_path = write_case(tmp / "unsafe_attribute.json", unsafe_case)
+        out_unsafe = tmp / "out_unsafe"
+        _, ru = invoke(unsafe_path, out_unsafe)
+        assert ru["status"] == "partial"
+        assert (out_unsafe / "figure.svg").read_text(encoding="utf-8") == original_svg
+        assert not (out_unsafe / "versions" / "unsafe.svg").exists()
+
+        # A legitimate canvas-size edit has no same-layout pixel diff.  Report
+        # that limitation and remove stale output instead of resizing a fake one.
+        layout_svg = original_svg.replace("<svg ", '<svg id="root" ', 1)
+        (tmp / "layout.svg").write_text(layout_svg, encoding="utf-8")
+        layout_case = copy.deepcopy(original_case)
+        layout_case["protected"] = []  # isolate layout handling from root-ancestor protection
+        layout_case["versions"] = [{"id": "v0", "path": "layout.svg"}]
+        layout_case["rounds"] = [{"id": "layout", "base_version": "v0", "edits": [
+            {"id": "width", "target": "root", "attribute": "width", "value": "100mm"}]}]
+        layout_path = write_case(tmp / "layout.json", layout_case)
+        out_layout = tmp / "out_layout"
+        out_layout.mkdir()
+        (out_layout / "pixel_diff.png").write_bytes(b"stale synthetic placeholder")
+        _, rl = invoke(layout_path, out_layout)
+        layout_comparison = json.loads((out_layout / "comparison.json").read_text(encoding="utf-8"))
+        assert rl["status"] == "ok" and rl["validation"]["ok"]
+        assert layout_comparison["pixel_diff"]["comparable"] is False
+        assert layout_comparison["pixel_diff"]["pixels_changed"] is None
+        assert not (out_layout / "pixel_diff.png").exists()
+        vl = run([str(HERE / "validate.py"), "--input", str(layout_path),
+                  "--result", str(out_layout / "result.json"),
+                  "--report", str(out_layout / "validation.json")])
+        assert vl.returncode == 0, vl.stdout + vl.stderr
 
         # Rendering and required-contract failures also forbid overall status=ok.
         real_render = fk.render_svg_to_png
@@ -200,6 +331,13 @@ def main():
         assert rc["status"] == "partial"
         assert "required_but_unknown" in rc["contract_compliance"]["required_unmapped"]
         assert not rc["validation"]["ok"]
+
+        # Pillow compatibility keeps the old fallback while preferring the
+        # non-deprecated flattened-data API when available.
+        class LegacyPixels:
+            def getdata(self):
+                return [(1, 2, 3, 4)]
+        assert list(fk.pixel_data(LegacyPixels())) == [(1, 2, 3, 4)]
 
         # Full-channel pixel scan catches RGB and alpha changes even when the
         # historical RGBA difference getbbox() would report an empty bbox.

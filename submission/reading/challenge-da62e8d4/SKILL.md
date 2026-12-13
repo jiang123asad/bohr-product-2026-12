@@ -54,7 +54,10 @@ Candidate schema:
   `{work}`, `{input}` are substituted.
 - No command -> Python/R/Julia launcher based on suffix.
 - `code` can supply source text inline; it is materialized under `/app/work`.
-- `reference` overrides the global reference list for that candidate.
+- `reference` overrides the global reference list for that candidate; list/dict
+  entries retain `tolerance`, `tolerance_type` and provenance fields.
+- `timeout`/`timeout_s` and `env` are candidate-specific; selected effective
+  thread/hash variables are recorded without dumping arbitrary environment secrets.
 
 Reference schema:
 
@@ -110,7 +113,9 @@ A missing path/code -> candidate `not_attempted` with reason; no fake run.
 ### 2. Execution
 
 - `subprocess.run` with a list of arguments, no shell.
-- `cwd` = isolated run directory; `PYTHONPATH` includes `/input` and run dir.
+- `cwd` = a freshly recreated isolated run directory; stale JSON/CSV metrics
+  from an earlier invocation are removed before execution.
+- `PYTHONPATH` includes `/input` and run dir.
 - Timeout per candidate (default 120 s, case/CLI override).
 - Environment: `PYTHONHASHSEED=0`, `OMP_NUM_THREADS=1`,
   `MKL_NUM_THREADS=1`, plus candidate-specific `env`.
@@ -126,8 +131,12 @@ still arbitrary, so run in a disposable environment when possible.
 
 Priority: stdout `key=value` / `key: value`, then JSON files under the run
 directory (flattened), then CSV with `metric/name/key` + `value/result`.
-Metric names are lowercased; dots/underscores are tolerated. A process that
-exits 0 with no metric -> `ran_no_metrics`.
+Metric names are lowercased; dots/underscores are tolerated. First occurrence
+wins, non-finite numbers are ignored, and matching is exact or a unique suffix:
+ambiguous names such as `train_rmse` plus `test_rmse` are `not_reported`, never
+selected by arbitrary substring order. A process that exits 0 with no metric ->
+`ran_no_metrics`. Metrics printed by a failed/timed-out process remain diagnostic
+but cannot produce a passing comparison.
 
 ### 4. Comparison
 
@@ -247,7 +256,7 @@ python "$SKILL_DIR/scripts/validate.py" --input "$SKILL_DIR/examples/mini_case.j
 SKILL.md
 scripts/run.py                 discovery, subprocess run, metrics, comparison, attribution
 scripts/validate.py            run/comparison/classification integrity
-scripts/selftest.py            two-candidate + pass-only + missing-code test
+scripts/selftest.py            Euler demo + CSV/tolerance/isolation/failure/matching regressions
 scripts/reading_common.py      shared IO/PDF/validation helpers
 references/method.md           execution, tolerance and attribution rules
 references/output-contract.md  schema and invariants
@@ -259,5 +268,5 @@ examples/mini_paper.txt        synthetic reference statement
 examples/expected.md           expected synthetic output
 ```
 
-Version 1.0.0. Python 3.10+; subprocess/R/Julia support depends on installed
+Version 1.1.0. Python 3.10+; subprocess/R/Julia support depends on installed
 runtimes.

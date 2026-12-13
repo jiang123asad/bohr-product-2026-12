@@ -91,9 +91,15 @@ def main(argv=None):
             raise RuntimeError(f"protected subtree changed: #{eid}")
     print("事务规则：目标为保护元素/其后代，或保护复验失败时，候选版本不会进入上述版本链。")
 
+    comparison = json.loads(real_file(output / "comparison.json").read_text(encoding="utf-8"))
+    pixel = comparison.get("pixel_diff") or {}
+    print("\n--- 真实前后对照（由本次 base/final 渲染） ---")
+    print(f"comparison.png: BEFORE | AFTER | EXACT RGBA DIFF; "
+          f"changed_pixels={pixel.get('pixels_changed')}, changed_bbox={pixel.get('changed_bbox')}")
+
     print("\n--- 可打开的产物 ---")
-    for name in ("figure.svg", "figure.png", "diff.patch", "changes.json",
-                 "version_manifest.json", "result.json"):
+    for name in ("figure.svg", "figure.png", "before.png", "comparison.png", "pixel_diff.png",
+                 "comparison.json", "diff.patch", "changes.json", "version_manifest.json", "result.json"):
         print(real_file(output / name))
     preview = fk.png_info(output / "figure.png")
     if preview.get("format") != "PNG" or preview.get("width", 0) <= 0:

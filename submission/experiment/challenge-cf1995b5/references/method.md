@@ -139,4 +139,105 @@ Every row has:
 ## 11. Determinism
 
 No random seed. Candidate versions are deterministic functions of the inputs.
-The same case produces the same n, timeline and candidate table.
+The same case produces the same n, timeline and candidate table. Timestamps and
+absolute source paths are provenance, not scientific outputs.
+
+## 12. Hypothesis-to-evidence ledger and decision rules
+
+`design_ledger.json` preserves this chain for every primary hypothesis:
+
+```
+hypothesis → independent/dependent/confounder variables → controls
+→ n/group and total n → procedure/measurement/analysis steps
+→ primary contrast + statistical/effect/QC gates → failure triggers/stop rules
+```
+
+Missing links are listed instead of being filled by a generic narrative. A
+non-significant primary test is not evidence of equivalence. Failed blank,
+positive or other QC controls invalidate the affected run; they do not support a
+null biological conclusion. Alpha defaults used for planning are labelled, and
+multiplicity/model/acceptance limits remain confirmations when not supplied.
+
+## 13. Parameter/target/constraint measurement feedback
+
+The feedback schema follows the useful separation in
+[BayBE](https://github.com/emdgroup/baybe): independent **parameters** have
+finite domains, measured **targets** have units and operational definitions, and
+**constraints** remain explicit. BayBE's documented loop recommends parameter
+configurations, accepts target measurements with `add_measurements`, and then
+refines recommendations; this Skill adopts the auditable measurement boundary,
+not an implicit Bayesian model.
+
+Source: [BayBE README, Quick Start and Optimization Loop](https://github.com/emdgroup/baybe#quick-start)
+and [BayBE documentation](https://emdgroup.github.io/baybe/) (accessed 2026-12-13).
+
+Accepted input records may be flat (parameter/target names as keys) or nested:
+
+```json
+{
+  "parameters": {"dose": 10},
+  "targets": {"response": 1.25},
+  "units": {"dose": "µM", "response": "g/plant"},
+  "qc_pass": true
+}
+```
+
+For each row, the Skill checks declared parameter/target presence, explicit unit
+compatibility, finite levels/ranges and QC. Rejected rows are quarantined with
+`input:case.json#/measurements/<index>` provenance. Unreadable or absent domains
+are not treated as satisfied. Constraint expressions are preserved for a
+recommender/preflight check and are not claimed to be evaluated when they are
+not. Accepted rows can be cited in a later finalize revision; no next optimized
+configuration, surrogate fit or measured future response is generated implicitly.
+
+## 14. Revision evidence and conclusion scope
+
+`protocol_overrides.json` uses case-shaped fields plus an optional `_revision`
+object with `reason`, `evidence[]` and `conclusion_scope`. Metadata is removed
+before the deep merge and therefore never becomes a scientific input. Dictionaries
+merge recursively; lists and scalar values replace their predecessors.
+
+The revision log contains:
+
+- SHA-256 of canonical original, effective and override JSON;
+- deterministic JSON-pointer `added|removed|changed` records with before/after;
+- reason and operator-supplied evidence (not independently verified);
+- compact before/after arm/domain/response/n/timeline/budget/candidate signatures;
+- `estimand_or_domain_changed`, `measurement_evidence_updated`,
+  `resource_or_procedure_only` or `no_input_change` scope classification;
+- a statement preventing inference beyond revised domains and accepted evidence.
+
+`effective_case.json` allows independent recomputation of every diff and hash.
+Every change also enters `result.change_records`. Changed inputs without both a
+reason and evidence fail `validate.py`. Invalid override JSON returns an honest
+error instead of being silently ignored.
+
+## 15. Structured preflight and offline Opentrons simulation
+
+`preflight.json` separates **structural errors** (duplicate IDs, missing
+dependencies, cycles, rejected measurement rows, failed simulation) from **open
+execution confirmations** (undefined variables/domains, unconfirmed controls,
+missing step parameters/durations, safety/ethics gaps or absent simulation).
+`ok` means no structural error; it never means approved or executable. The
+critical path is suppressed for cyclic graphs, and unknown dependencies are not
+silently deleted. Declared zero durations remain zero; missing durations yield
+only a disclosed lower-bound timing calculation.
+
+For automation, steps should specify API/robot requirements, labware and deck
+slots, pipette/instrument and mounts, source/destination wells, transfer volumes,
+mixing/repetitions, tip handling, and expected output/QC. These details come from
+the supplied protocol; they are not guessed.
+
+The optional adapter follows the
+[Opentrons Python API tutorial](https://docs.opentrons.com/python-api/tutorial/)
+and [Executing and Simulating reference](https://docs.opentrons.com/python-api/reference/execute-simulate/)
+(accessed 2026-12-13). It calls `opentrons.simulate.simulate` on an explicit
+protocol file and saves `format_runlog` output. The reference documents both
+`opentrons_simulate` and `python -m opentrons.simulate`; this adapter provides an
+equivalent file-based entry point with structured evidence. It returns nonzero
+for missing protocol, unavailable dependency or simulation exception.
+
+A verified pass requires `status=passed`, the current protocol file hash and the
+runlog hash. Missing evidence or a hash mismatch cannot become a pass. Offline
+simulation does not connect to hardware and does not establish calibration,
+physical liquid behaviour, biological validity, safety or authorization.

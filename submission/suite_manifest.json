@@ -69,10 +69,10 @@
       "title": "Generating and Refining Experimental Plans",
       "track": "experiment",
       "package": "submission/experiment/challenge-cf1995b5",
-      "files": 13,
-      "bytes": 131582,
+      "files": 15,
+      "bytes": 229959,
       "selftest": "PASS",
-      "skill_sha256": "bf2e0e0b293c6eeb7cd2e3db97ee7bbef651a18295964db6004fbef0e4fd166f"
+      "skill_sha256": "22a7c1b4e3b8b666cbf932060dd17a529d9219f056a59a80abbae2a8a7a9ade4"
     },
     {
       "id": "challenge-ec02b694",
@@ -90,9 +90,9 @@
       "track": "graphics",
       "package": "submission/graphics/challenge-0000dcf9",
       "files": 15,
-      "bytes": 162809,
+      "bytes": 204608,
       "selftest": "PASS",
-      "skill_sha256": "1f24bba76ee1ab1dbfdf706624eb161bcbdcebc1b8258968cba9be76e00b3e06"
+      "skill_sha256": "6a90427b89eb377219695920c3b324672b8f453d553bcfcf92056b385a56b718"
     },
     {
       "id": "challenge-1233bebf",
@@ -220,9 +220,9 @@
       "track": "library",
       "package": "submission/library/challenge-c050aaed",
       "files": 17,
-      "bytes": 113858,
+      "bytes": 152543,
       "selftest": "PASS",
-      "skill_sha256": "d4090b19b1cf82aa15e19ca2f2660b9b7f4cd96de81489654761c03d2bcfc43c"
+      "skill_sha256": "8506550ed43698c6b2212a93f441d493cb7bba16cc3803da1d25bdd0a4f8c277"
     },
     {
       "id": "challenge-8dcf809c",
@@ -270,9 +270,9 @@
       "track": "reading",
       "package": "submission/reading/challenge-da62e8d4",
       "files": 16,
-      "bytes": 109252,
+      "bytes": 130366,
       "selftest": "PASS",
-      "skill_sha256": "cb58cdd2e52fe1ba863e58b49c8b6bf121c9829b0bf936f597987df0118c8c36"
+      "skill_sha256": "f56d3fc3a276790c60940885e9fe9795200e86c50c38786d1bd41a2e9b944c3a"
     },
     {
       "id": "challenge-f35e4ca5",
@@ -390,9 +390,9 @@
       "track": "review",
       "package": "submission/review/challenge-9e7302fd",
       "files": 17,
-      "bytes": 129772,
+      "bytes": 156738,
       "selftest": "PASS",
-      "skill_sha256": "3bd04212424ae8ce6dad1d84ee38363cb42c0ccacaab50d84e63e45295ac2810"
+      "skill_sha256": "1be40c665af44081375cf68faf9985d16bfc9ccde43d283629b73f256e10c2af"
     },
     {
       "id": "challenge-cbe96f01",
@@ -410,9 +410,9 @@
       "track": "search",
       "package": "submission/search/challenge-0467f5db",
       "files": 15,
-      "bytes": 203587,
+      "bytes": 246534,
       "selftest": "PASS",
-      "skill_sha256": "172306a51b049a44931e0556518e187a0bf0ae13fa3eb8071636bb9eccc4e4d0"
+      "skill_sha256": "31e56b57646384654e209bc81cec4a3d1ccb432b7e89328824a7e4673a94c30a"
     },
     {
       "id": "challenge-1e85736f",
@@ -420,9 +420,9 @@
       "track": "search",
       "package": "submission/search/challenge-1e85736f",
       "files": 13,
-      "bytes": 149644,
+      "bytes": 174026,
       "selftest": "PASS",
-      "skill_sha256": "0d06a0a1ce10eaf9e9318b4f86e85dcd868347da2cceb88d9c55890fc83c4585"
+      "skill_sha256": "1c4829e41203b4884709726bdfd0ead7ec23d02f631bc227a33b16d0084e75d0"
     },
     {
       "id": "challenge-2dd1f64c",
@@ -530,9 +530,9 @@
       "track": "writing",
       "package": "submission/writing/challenge-44dab433",
       "files": 17,
-      "bytes": 172538,
+      "bytes": 200747,
       "selftest": "PASS",
-      "skill_sha256": "3e5e205d5ba0a2bca3ce0cd5e08c03585ae78c3523ba8bf018a7622ac8137a06"
+      "skill_sha256": "3bd1bdf058f68672a52e4fb8478d3dc5f116875d4278386686abf0490d116748"
     },
     {
       "id": "challenge-4ca18f1d",
@@ -550,9 +550,9 @@
       "track": "writing",
       "package": "submission/writing/challenge-7817b701",
       "files": 15,
-      "bytes": 123994,
+      "bytes": 149276,
       "selftest": "PASS",
-      "skill_sha256": "805d8e90b2464106e37877fdb07be4469b992d240be1c09caa6a04917b461e1a"
+      "skill_sha256": "3fbd5af3f2aef09ed110570e385fbc523a67dca8feec4bbb0b7b6dd103f59c66"
     },
     {
       "id": "challenge-b54a152b",
@@ -560,9 +560,9 @@
       "track": "writing",
       "package": "submission/writing/challenge-b54a152b",
       "files": 15,
-      "bytes": 112791,
+      "bytes": 149593,
       "selftest": "PASS",
-      "skill_sha256": "ffcf99ef9c2704035190f6ec8e983ed30e0637c2b752449ff093f225bd2433fe"
+      "skill_sha256": "7d3d6ca7b4b23fd85968e74faee05eff74f1627a3298e14719b74d62302faf01"
     },
     {
       "id": "product-arena-07-865de7e4",

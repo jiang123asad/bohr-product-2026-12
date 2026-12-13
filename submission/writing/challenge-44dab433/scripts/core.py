@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Iterable
 from xml.etree import ElementTree as ET
 
-SKILL_VERSION = "1.1.0"
+SKILL_VERSION = "1.1.1"
 MAX_TEXT_BYTES = 4 * 1024 * 1024
 TEXT_SUFFIXES = {
     ".md", ".markdown", ".txt", ".text", ".rst", ".tex", ".bib",

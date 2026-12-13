@@ -28,8 +28,11 @@ difference with a confidence and a note that it is a hypothesis.
 
 A second branch runs A only: classification `reproduced`, `status: ok`. A third
 branch supplies no candidates: classification `not_attempted`, `status: partial`,
-and `missing` records the absent implementation. These are all exercised by
-`scripts/selftest.py`.
+and `missing` records the absent implementation. `scripts/selftest.py` also
+exercises CSV absolute tolerances, candidate-scoped references, candidate
+timeout/env, clean reuse of a work directory, crashed processes, duplicate and
+ambiguous metric names, and validator tamper detection. These additional cases
+do not change the demo values above.
 
 Run:
 

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
 import json
 import os
 import re
@@ -25,7 +26,7 @@ import tempfile
 import unicodedata
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 STATUSES = ("ok", "partial", "empty", "error")
 TEXT_EXTS = {".txt", ".md", ".markdown", ".json", ".jsonl", ".csv", ".tsv", ".xml", ".html", ".htm", ".tex", ".yaml", ".yml"}
 PDF_EXTS = {".pdf"}
@@ -51,6 +52,11 @@ def load_json(path, default=None):
         return json.loads(read_text(p))
     except Exception:
         return default
+
+
+def read_csv(path):
+    """Read a UTF/legacy-encoded CSV without dropping quoted embedded newlines."""
+    return list(csv.DictReader(io.StringIO(read_text(path), newline="")))
 
 
 def dump_json(obj, path, indent=2) -> Path:

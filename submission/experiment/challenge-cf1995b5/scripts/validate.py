@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common as C  # noqa: E402
+import design as D  # noqa: E402
 import run as R  # noqa: E402
 
 CHALLENGE_ID = "challenge-cf1995b5"
@@ -56,8 +57,10 @@ def main(argv=None) -> int:
             check(f"artifact-hash:{art['path']}", C.sha256_file(p) == art["sha256"], "hash mismatch")
 
     if res.get("status") in {"ok", "partial"}:
-        for f in ("protocol.md", "protocol.json", "sample_size.json", "timeline.json", "variables.csv",
-                  "controls.csv", "steps.csv", "materials.csv", "risks.csv", "assumptions.csv", "candidates.csv"):
+        for f in ("protocol.md", "protocol.json", "effective_case.json", "sample_size.json", "timeline.json", "variables.csv",
+                  "controls.csv", "steps.csv", "materials.csv", "risks.csv", "assumptions.csv", "candidates.csv",
+                  "design_ledger.json", "feedback_loop.json", "revision_log.json", "revision.md",
+                  "preflight.json", "preflight.md"):
             check(f"file:{f}", (out / f).exists(), f"{f} missing")
         proto = res.get("protocol") or {}
         ss = res.get("sample_size") or {}
@@ -87,6 +90,12 @@ def main(argv=None) -> int:
         check("duration-arithmetic", tl.get("duration_days") is not None and
               abs(tl["duration_days"] - max((s.get("finish_day") or 0) for s in steps)) < 0.05,
               "duration is not the max finish day")
+        graph = D.analyze_step_graph(steps)
+        check("timeline-acyclic", graph["acyclic"] and tl.get("acyclic") is True,
+              f"cycles={graph['cycles']}")
+        check("timeline-graph-diagnostics", tl.get("duplicate_ids") == graph["duplicate_ids"] and
+              tl.get("missing_dependencies") == graph["missing_dependencies"],
+              "timeline diagnostics differ from the step graph")
         # materials: catalogue and price are either supplied or blank, never fabricated
         for m in proto.get("materials") or []:
             check(f"catalog:{m.get('item')}", m.get("catalog") is None or bool(str(m.get("catalog")).strip()),
@@ -101,6 +110,84 @@ def main(argv=None) -> int:
             check(f"cand-power:{cand['version']}", cand.get("power") is None or 0 <= cand["power"] <= 1, "power out of range")
         check("assumptions-kind", all(a.get("kind") in {"fact", "assumption", "to_confirm"} for a in res.get("assumptions") or []),
               "unknown assumption kind")
+
+        # Hypothesis-to-evidence traceability and measurement feedback.
+        ledger = res.get("design_ledger") or {}
+        ledger_rows = ledger.get("rows") or []
+        variable_names = {v.get("name") for v in proto.get("variables") or []}
+        decision_ids = {r.get("id") for r in res.get("decision_rules") or []}
+        check("ledger-present", bool(ledger_rows), "no hypothesis-to-evidence rows")
+        check("ledger-chain", ledger.get("chain") == "hypothesis -> variables -> controls -> sample -> steps -> decision -> risks",
+              "unexpected trace chain")
+        for row in ledger_rows:
+            vv = row.get("variables") or {}
+            linked_variables = set(vv.get("independent") or []) | set(vv.get("dependent") or []) | set(vv.get("confounders") or [])
+            check(f"ledger-variables:{row.get('decision_rule_id')}", linked_variables <= variable_names,
+                  "ledger references an unknown variable")
+            linked_steps = set((row.get("steps") or {}).get("all_ids") or [])
+            check(f"ledger-steps:{row.get('decision_rule_id')}", linked_steps <= ids,
+                  "ledger references an unknown step")
+            check(f"ledger-decision:{row.get('decision_rule_id')}", row.get("decision_rule_id") in decision_ids,
+                  "ledger decision rule is missing")
+            sample = row.get("sample") or {}
+            check(f"ledger-sample:{row.get('decision_rule_id')}",
+                  sample.get("n_per_group") == ss.get("n_per_group") and sample.get("total_n") == ss.get("total_n"),
+                  "ledger sample allocation differs from sample_size")
+        feedback = res.get("feedback_loop") or {}
+        records = feedback.get("records") or []
+        accepted = [r.get("record_index") for r in records if r.get("accepted_for_update")]
+        check("feedback-record-count", feedback.get("record_count") == len(records), "measurement record count mismatch")
+        check("feedback-accepted-indices", feedback.get("accepted_record_indices") == accepted,
+              "accepted measurement indices are inconsistent")
+        check("feedback-accepted-count", feedback.get("accepted_count") == len(accepted), "accepted measurement count mismatch")
+        for row in records:
+            if row.get("accepted_for_update"):
+                check(f"feedback-valid:{row.get('record_index')}",
+                      not (row.get("schema_errors") or row.get("missing_parameters") or row.get("missing_targets") or
+                           row.get("unit_errors") or row.get("out_of_domain_parameters") or row.get("qc_failed")),
+                      "an incomplete/out-of-domain/QC-failed row was accepted")
+        check("no-implicit-optimizer-claim", (feedback.get("recommendation") or {}).get("status") == "not_generated",
+              "an unsupported optimizer recommendation was claimed")
+
+        # Revision records must be complete and bound to the actual revised case.
+        revision = res.get("revision") or {}
+        changes = revision.get("changes") or []
+        check("revision-change-count", revision.get("change_count") == len(changes), "revision diff count mismatch")
+        effective_case = C.read_json(out / "effective_case.json") if (out / "effective_case.json").exists() else {}
+        check("revision-base-hash", revision.get("base_case_sha256") == D.canonical_hash(case),
+              "revision log does not hash the original input case")
+        check("revision-case-hash", revision.get("revised_case_sha256") == D.canonical_hash(effective_case),
+              "revision log does not hash the effective revised case")
+        check("revision-independent-diff", changes == D.diff_json(case, effective_case) if revision.get("stage") == "finalize" else not changes,
+              "revision JSON-pointer diff differs from original/effective inputs")
+        check("revision-change-schema", all(c.get("path") and c.get("operation") in {"added", "removed", "changed"} and
+                                             "before" in c and "after" in c for c in changes),
+              "revision diff lacks path/operation/before/after")
+        check("revision-evidence-complete", revision.get("evidence_status") == "complete" and
+              revision.get("evidence_complete") is True,
+              "changed inputs lack revision reason/evidence")
+        change_record_paths = {c.get("path") for c in res.get("change_records") or []}
+        check("revision-native-change-records", all(c.get("path") in change_record_paths for c in changes),
+              "result.change_records does not preserve every revision diff")
+
+        # Structured preflight is a real consistency check, not a decorative pass.
+        preflight = res.get("preflight") or {}
+        preflight_checks = preflight.get("checks") or []
+        pre_errors = [c for c in preflight_checks if not c.get("ok") and c.get("severity") == "error"]
+        pre_warnings = [c for c in preflight_checks if not c.get("ok") and c.get("severity") == "warning"]
+        check("preflight-error-count", preflight.get("error_count") == len(pre_errors), "preflight error count mismatch")
+        check("preflight-warning-count", preflight.get("open_confirmation_count") == len(pre_warnings), "preflight confirmation count mismatch")
+        check("preflight-ok-semantics", preflight.get("ok") == (not pre_errors), "preflight ok does not match structural errors")
+        check("preflight-structural-ok", preflight.get("ok") is True,
+              f"structural preflight failed: {[c.get('id') for c in pre_errors]}")
+        check("preflight-not-execution", preflight.get("execution_ready") is False,
+              "preflight must not authorize execution")
+        automation = preflight.get("automation") or {}
+        if automation.get("required"):
+            verified = D.verify_simulation_evidence(preflight.get("simulation_evidence"))
+            check("automation-evidence-consistency", automation.get("simulation_evidence_verified") == verified["verified"],
+                  f"simulation evidence state mismatch: {verified['reason']}")
+            check("automation-simulation-passed", verified["verified"], verified["reason"], warning_only=True)
         check("protocol-md", (out / "protocol.md").exists() and "planning document" in C.read_text(out / "protocol.md"),
               "planning disclaimer missing")
         if res.get("status") == "ok":

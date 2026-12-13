@@ -26,15 +26,15 @@ per-package file counts, sizes and integrity hashes.
 ## Award-priority packages
 
 The five packages below have one-command synthetic demos, roadshow scripts and
-regression-tested code improvements. Their latest optimized submissions are
-listed in `AWARD_PORTFOLIO.md`; public scores below are the pre-optimization
-best scores from the 2026-12-13 snapshot.
+regression-tested code improvements. The separate `TOP10_GITHUB_OPTIMIZATION.md`
+records the latest ten-package reference review, code changes and submissions.
+Public scores below are the best final scores before the latest Top-10 round.
 
-- `graphics/challenge-0000dcf9` — local editing/version protection (93.0, 13/30)
-- `review/challenge-9e7302fd` — methods/statistics review (85.0, 5/49)
-- `writing/challenge-44dab433` — defensive-language editor (81.5, 3/31)
+- `graphics/challenge-0000dcf9` — local editing/version protection (97.0, 12/31)
+- `review/challenge-9e7302fd` — methods/statistics review (85.0, 5/50)
+- `writing/challenge-44dab433` — defensive-language editor (81.8, 3/31)
 - `search/challenge-0467f5db` — search coverage/omission audit (80.0, 4/47)
-- `search/challenge-2dd1f64c` — literature screening/ranking (70.0, 11/52)
+- `search/challenge-2dd1f64c` — literature screening/ranking (70.0, 12/52)
 
 See `AWARD_PORTFOLIO.md` for the recommended roadshow order and the honest
 scope of the award claims.

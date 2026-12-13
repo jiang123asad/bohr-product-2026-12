@@ -3,9 +3,11 @@
 """End-to-end self-test for the coverage/omission Skill.
 
 All references and records are synthetic. Checks the frozen denominator, hit
-matching, duplicate reference merging, four miss categories tied to a query /
-field / source / window, supplemental marginal gain with a fixed denominator,
-the no-retrieval and no-supplemental cases, determinism and the validator.
+matching, duplicate reference metadata/provenance merging, eligible-unmatchable
+omissions, explicit records/match contract mappings and declared types, four miss
+categories tied to a query / field / source / window, supplemental marginal gain
+with a fixed denominator, raw-input anti-tamper validation, the no-retrieval and
+no-supplemental cases, determinism and the validator.
 """
 
 from __future__ import annotations
@@ -251,11 +253,138 @@ def regression_attribution_and_supplemental(failures):
            "empty supplemental denominator crashed or produced a false saturation claim")
 
 
+def regression_metadata_contract_raw_validation(failures, tmp):
+    case = {
+        "case_id": "synthetic-metadata-contract-audit",
+        "reference_set": {"references": [
+            {"ref_id": "d1", "title": "Shared Work", "authors": ["Alice One"],
+             "year": 2020, "doi": "10.1000/shared", "source_db": "crossref"},
+            {"ref_id": "d2", "title": "Shared Work.", "authors": ["Alice One", "Bob Two"],
+             "year": 2020, "doi": "10.1000/shared", "pmid": "12345678",
+             "abstract": "Metadata supplied only by the duplicate.", "venue": "Merged Venue",
+             "source_db": "pubmed", "ref_source": "synthetic guideline"},
+            {"ref_id": "u1", "authors": ["Metadata Missing"], "year": 2021},
+        ]},
+        "retrieval": {"queries": [{
+            "query_id": "q1", "query": "Shared Work", "source": "test",
+            "records": [
+                {"id": "rec1", "title": "Shared Work", "authors": ["Alice One", "Bob Two"],
+                 "year": 2020, "doi": "10.1000/shared"},
+                {"id": "other", "title": "Other Work", "authors": ["Other Author"],
+                 "year": 2020, "doi": "10.1000/other"},
+            ],
+        }]},
+        "output_contract": {
+            "type": "object",
+            "required": ["records", "match", "record_count", "unmatchable_references"],
+            "properties": {
+                "records": {"type": "array"},
+                "match": {"type": "array"},
+                "record_count": {"type": "integer"},
+                "unmatchable_references": {"type": "array"},
+            },
+        },
+    }
+    case_path = tmp / "metadata_contract.json"
+    case_path.write_text(json.dumps(case, ensure_ascii=False), encoding="utf-8")
+    out = tmp / "metadata_contract"
+    code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(case_path),
+                                "--task", str(tmp / "none.md"), "--out", str(out)])
+    if code != 0:
+        expect(failures, False, f"metadata/contract regression run failed: {stderr or stdout}")
+        return
+    result = load(out / "result.json")
+    refs = {r["ref_id"]: r for r in result["references"]}
+    merged = refs.get("d1", {})
+    expect(failures, result["counts"].get("reference_unique") == 2
+           and result["counts"].get("reference_duplicates") == 1,
+           "DOI duplicate was not merged in metadata regression")
+    expect(failures, merged.get("abstract") == "Metadata supplied only by the duplicate."
+           and merged.get("pmid") == "12345678" and merged.get("venue") == "Merged Venue"
+           and merged.get("authors") == ["Alice One", "Bob Two"],
+           "duplicate complementary metadata/authors were not merged")
+    expect(failures, merged.get("source_db") == "crossref"
+           and merged.get("source_dbs") == ["crossref", "pubmed"]
+           and merged.get("metadata_merged_from", {}).get("abstract") == ["d2"],
+           "duplicate representative was overwritten or merge provenance was lost")
+    groups = result["reference_set"].get("duplicate_groups", [])
+    expect(failures, len(groups) == 1 and groups[0].get("merged_from", {}).get("pmid") == ["d2"]
+           and any(v.get("field") == "source_db" for v in groups[0].get("metadata_variants", [])),
+           "duplicate group lacks merge evidence or source variants")
+    expect(failures, refs.get("u1", {}).get("status") == "unmatchable"
+           and result.get("missed") == ["u1"] and result.get("baseline_missed") == ["u1"]
+           and result["coverage"].get("missed_count") == 1
+           and result["coverage"].get("matchable_missed_count") == 0
+           and result["coverage"].get("denominator_eligible") == 2
+           and result["coverage"].get("denominator_matchable") == 1,
+           "eligible unmatchable row is absent from the eligible omission accounting")
+    misses = result.get("miss_analysis", [])
+    expect(failures, len(misses) == 1 and misses[0].get("ref_id") == "u1"
+           and misses[0].get("category") == "unmatchable_reference"
+           and misses[0].get("omission_scope") == "eligible_unmatchable",
+           "eligible unmatchable row lacks explicit miss_analysis evidence")
+    expect(failures, result.get("records") == result["retrieval"].get("records_index")
+           and result.get("match") == result.get("references")
+           and result.get("record_count") == 2 and result.get("unmatchable_references") == ["u1"],
+           "explicit records/match contract aliases have wrong content")
+    expect(failures, isinstance(result.get("records"), list)
+           and isinstance(result.get("match"), list)
+           and isinstance(result.get("record_count"), int)
+           and not result["contract_compliance"].get("type_errors")
+           and result["contract_compliance"].get("filled", {}).get("records") == "retrieval.records_index"
+           and result["contract_compliance"].get("filled", {}).get("match") == "references",
+           "contract declared types or explicit mapping provenance are wrong")
+    object_result = {"references": copy.deepcopy(result["references"]),
+                     "retrieval": copy.deepcopy(result["retrieval"])}
+    _contract, object_compliance = engine.apply_contract({"properties": {
+        "records": {"type": "object"}, "match": {"type": "object"}}}, object_result)
+    expect(failures, isinstance(object_result.get("records"), dict)
+           and set(object_result["records"]) == {"m:rec1", "m:other"}
+           and isinstance(object_result.get("match"), dict)
+           and set(object_result["match"]) == {"d1", "u1"}
+           and not object_compliance.get("type_errors"),
+           "declared object type did not produce ID-keyed records/match mappings")
+    code, stdout, stderr = run([sys.executable, str(VALIDATE), "--input", str(case_path),
+                                "--result", str(out / "result.json")])
+    expect(failures, code == 0 and not json.loads(stdout).get("errors"),
+           f"metadata/contract valid result was rejected: {stderr or stdout}")
+
+    def reject(name, mutate, needle):
+        bad = copy.deepcopy(result)
+        mutate(bad)
+        path = tmp / f"{name}.json"
+        path.write_text(json.dumps(bad, ensure_ascii=False), encoding="utf-8")
+        code, stdout, stderr = run([sys.executable, str(VALIDATE), "--input", str(case_path),
+                                    "--result", str(path)])
+        expect(failures, code != 0 and needle in (stdout + stderr),
+               f"validator accepted {name} or omitted expected error {needle}")
+
+    def inject_record(bad):
+        fake = {"record_id": "m:invented", "title": "Invented", "doi": "10.1000/fake",
+                "pmid": "", "arxiv_id": "", "year": 2020, "source": "test",
+                "query_id": "q1", "phase": "main"}
+        bad["retrieval"]["records_index"].append(fake)
+        bad["records"] = copy.deepcopy(bad["retrieval"]["records_index"])
+
+    def unrelated_match(bad):
+        row = next(r for r in bad["references"] if r["ref_id"] == "d1")
+        row["matched_record_ids"] = ["m:other"]
+        bad["match"] = copy.deepcopy(bad["references"])
+
+    reject("invented_raw_record", inject_record, "records_index raw-input mismatch")
+    reject("unrelated_raw_match", unrelated_match, "matched_record_ids does not match raw-input matching")
+    reject("wrong_records_type", lambda bad: bad.__setitem__("records", {}),
+           "contract field records must be array")
+    reject("dropped_unmatchable_omission", lambda bad: bad.__setitem__("missed", []),
+           "missed mismatch")
+
+
 def main():
     failures = []
     regression_api_and_matching(failures)
     regression_attribution_and_supplemental(failures)
     tmp = Path(tempfile.mkdtemp(prefix="coverage-selftest-"))
+    regression_metadata_contract_raw_validation(failures, tmp)
     out1, out2 = tmp / "run1", tmp / "run2"
 
     code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(CASE),

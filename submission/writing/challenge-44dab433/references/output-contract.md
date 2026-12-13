@@ -22,12 +22,17 @@ challenge-44dab433
 
 ## Task-specific fields
 
-- `text` is always the complete revised manuscript string; `manuscript` and
-  `revised_manuscript` expose the same full text for contract compatibility.
+- `text` is always the complete revised manuscript string; `manuscript`,
+  `revised_manuscript` and `main_result` expose the same full text for contract
+  compatibility. The validator rejects any truncated or stale alias.
 - `original_manuscript` is the untouched input and is independently re-read from
   the case by `validate.py`.
-- `rationale` is the per-span decision list; CSV and JSON are equivalent.
-- `fidelity` reports number, citation and necessary-limitation checks.
+- `rationale` is the per-span decision list; CSV and JSON are equivalent. Each
+  row carries `sentence_text`, absolute source span/sentence offsets,
+  `proposed_action` and final `action`. For an accepted alternative agent
+  rewrite, `replacement_scope: sentence` identifies the complete final sentence.
+- `fidelity` reports number, citation and necessary-limitation checks plus
+  `defensive_targets` and `decision_coverage` final-response audits.
 - `diff_text` is the unified diff; `diff.patch` is the file.
 
 ## Status semantics
@@ -55,6 +60,13 @@ challenge-44dab433
    two identical values is still detected as a loss.
 9. No-edit input and all bytes outside the authorized edit range are preserved;
    locked text is never patched. Unresolved constraints produce `partial`.
+10. A final `remove`/`rewrite` row is valid only when its recorded source target
+    actually changed. All other changed bytes must remain inside actionable
+    defensive sentences; retained/flagged spans and necessary limitations are
+    not silently rewritten by `--edits`.
+11. A rejected `--edits` candidate leaves the complete deterministic revision in
+    every public response view and records `edits_rejected`; baseline decisions
+    are never presented as edits applied by an unchanged candidate.
 
 ## Contract aliases
 

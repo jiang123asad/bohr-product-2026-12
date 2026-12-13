@@ -7,13 +7,16 @@
 Given annotation records (JSON inline or `annotations.json`/`.csv`) and optional
 document metadata, the Skill:
 
-1. parses highlights, underlines, margin notes and handwritten marks;
-2. keeps page/paragraph/bbox anchors and flags unlocated records;
-3. normalises tags through a visible synonym table;
-4. groups duplicate document downloads by SHA-256 and merges duplicate
-   annotations on the same copy/page/type/text;
-5. builds a tag/text/concept/page index;
-6. answers retrieval queries with locators and match reasons, or `no_match`.
+1. parses plain JSON/CSV and Zotero/Pyzotero API annotation items;
+2. keeps page label/index/position/sort-order anchors and verbatim quote/comment text;
+3. records the actual matched source excerpt when document text is available;
+4. normalises string or object tags through a visible synonym table;
+5. groups duplicate document downloads by SHA-256 and conservatively merges
+   annotations on the same copy/non-null-page/type/text; repeated document ids
+   produce explicit `document_conflicts` rather than silent overwrites;
+6. builds a tag/text/concept/page index;
+7. answers retrieval queries with locators, original evidence and match reasons,
+   or `no_match`; supports exact-phrase ranking and AND tag filters.
 
 ## Quick start
 
@@ -27,11 +30,14 @@ Evaluator path: `/skills/weekly-skill/scripts/...`.
 
 ## Inputs
 
-- `annotations[]` or `annotations.json`/`.csv`: id, document_id, page, quote,
-  note, tags, type, color, bbox.
+- `annotations[]` or `annotations.json`/`.csv`: id/key, document_id/parentItem,
+  page/annotationPageLabel, quote/annotationText, note/annotationComment,
+  tags (strings or `{"tag": ...}`), type/annotationType, color, bbox,
+  annotationPosition and annotationSortIndex. Pyzotero `data` wrappers are read.
 - `documents[]`: document_id, path, title, version, sha256.
 - `queries[]`: `{id, query, mode}` with modes `tag`, `text`, `concept`, `hybrid`
-  and optional filters (`document_id`, `page`, `type`, `tag`).
+  and optional filters (`document_id`, `page`, `type`, `tag`, `tags`). Multiple
+  `tags` use AND. An omitted id is assigned deterministically (`Q001`, ...).
 - Optional `tag_synonyms` and `output_contract`.
 
 ## Outputs
@@ -41,13 +47,17 @@ Evaluator path: `/skills/weekly-skill/scripts/...`.
 
 ## Dependencies
 
-Python 3.10+, standard library only. No PDF parser is required because the Skill
-consumes an annotation export, not raw PDF objects.
+Python 3.10+, standard library for JSON/CSV. No PDF parser is required because the
+Skill consumes an annotation export, not raw PDF annotation objects. If `pypdf` is
+already installed, supplied PDF text can also be used for source verification;
+otherwise the evidence is honestly `source_unavailable`.
 
 ## Limits
 
 - Does not extract annotations from PDFs; requires an export.
-- Page anchors are only as reliable as the supplied metadata.
+- Page anchors are only as reliable as the supplied metadata; `pageIndex` is used
+  only as an explicit zero-based fallback and the display label is retained.
+- Source matching allows case/whitespace differences only; mismatches are flagged.
 - Tag normalisation is table-driven; unseen synonyms stay separate.
 - Concept clusters are co-occurrence, not an ontology or embeddings.
 - Retrieval is lexical + tag matching.
@@ -68,4 +78,4 @@ consumes an annotation export, not raw PDF objects.
 `examples/fixtures/annotations.csv` are invented. They are **not** a formal case
 answer. See `examples/expected.md`.
 
-Version 1.0.0.
+Version 1.1.0.

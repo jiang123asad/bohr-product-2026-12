@@ -40,11 +40,15 @@ python -B scripts/demo.py
 
 SVG 输入输出 `versions/*.svg`、`figure.svg`、`figure.png`、`diff.patch`、`version_manifest.json`、`changes.json`、`result.json`。PNG 输入输出 `figure.png`，JPEG 输入输出 `figure.jpg`；校验器不会为栅格输入索要 `figure.svg`。栅格版本保持对应真实格式，JPEG 重编码漂移单独报告。
 
-保护校验失败不提交候选版本；必需编辑失败、渲染失败或必需契约字段未映射时整体状态为 `partial`/`error`，不会标成 `ok`。
+最终图可用时另交付 `before.png`、`comparison.png`、`comparison.json`；同尺寸前后图另有 `pixel_diff.png`。三联图来自实际 base/final 渲染或解码，差异图以品红标出精确 RGBA 变化，JSON 记录源哈希、尺寸、变化数和 bbox。校验器独立重算这些指标；尺寸不同时明确不生成像素 diff，而非缩放后伪造一致。
+
+属性编辑采用元素/属性白名单和值校验，支持常见 presentation、几何、`d`、`points`、`transform` 与本地 `#id` 引用；拒绝事件属性、外部/活动 URI 和 CSS 拼接。presentation 修改写真实 SVG 属性，并按需同步既有 inline 声明。`replace_with` 和外部素材替换仍不支持。
+
+保护校验失败不提交候选版本；必需编辑失败、渲染/对照生成失败或必需契约字段未映射时整体状态为 `partial`/`error`，不会标成 `ok`。
 
 ## 依赖
 
-Python 3.10+；标准库 ElementTree、difflib。SVG 预览渲染优先使用 PyMuPDF/cairosvg 等已安装渲染器；栅格编辑与独立像素验收需要 Pillow，不强制 numpy。
+Python 3.10+；标准库 ElementTree、difflib。SVG 预览渲染优先使用 PyMuPDF/cairosvg 等已安装渲染器；栅格编辑、前后对照与独立像素验收需要 Pillow，不强制 numpy，也不调用 ODiff/SVGO/SVG-Edit/Inkscape 作为新依赖。
 
 ## 说明
 

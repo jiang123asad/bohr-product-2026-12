@@ -11,6 +11,7 @@ are kept separate; catalogue numbers and prices are never invented.
 from __future__ import annotations
 
 import argparse
+import copy
 import csv
 import json
 import math
@@ -21,6 +22,7 @@ from statistics import NormalDist
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common as C  # noqa: E402
+import design as D  # noqa: E402
 
 CHALLENGE_ID = "challenge-cf1995b5"
 ND = NormalDist()
@@ -136,6 +138,9 @@ def build_variables(case: dict) -> tuple[list[dict], list[dict]]:
             "measurement": f.get("measurement") or f.get("assay") or "TO CONFIRM",
             "range": f.get("range") or f.get("domain") or "",
             "levels": ", ".join(str(x) for x in (f.get("levels") or [])) or f.get("levels") or "",
+            "direction": f.get("direction") or "",
+            "target": f.get("target"),
+            "source": f.get("source") or "input:factors",
             "status": "defined" if (f.get("definition") or f.get("measurement")) else "to_confirm",
         })
     response = get(case, "response", "primary_response", "outcome", "outcomes", default=None)
@@ -153,6 +158,9 @@ def build_variables(case: dict) -> tuple[list[dict], list[dict]]:
             "measurement": r.get("measurement") or r.get("assay") or "TO CONFIRM",
             "range": r.get("range") or "",
             "levels": "",
+            "direction": r.get("direction") or r.get("mode") or "",
+            "target": r.get("target") if r.get("target") is not None else r.get("threshold"),
+            "source": r.get("source") or "input:response",
             "status": "defined" if (r.get("definition") or r.get("measurement")) else "to_confirm",
         })
     for c in as_list(get(case, "confounders", default=[])):
@@ -330,14 +338,19 @@ def build_steps(case: dict, variables: list[dict], materials: list[dict], equipm
         for i, s in enumerate(raw, start=1):
             if not isinstance(s, dict):
                 s = {"action": str(s)}
-            steps.append({"id": s.get("id") or f"S{i:02d}", "phase": s.get("phase") or "execution",
+            duration_raw = s.get("duration_min") if s.get("duration_min") is not None else s.get("duration")
+            depends_raw = s.get("depends_on") if s.get("depends_on") is not None else ([f"S{i-1:02d}"] if i > 1 else [])
+            steps.append({"id": str(s.get("id") or f"S{i:02d}"), "phase": s.get("phase") or "execution",
                           "action": s.get("action") or s.get("step") or "unnamed step",
                           "equipment": s.get("equipment") or "", "materials": s.get("materials") or "",
-                          "parameters": s.get("parameters") or "", "duration_min": num(s.get("duration_min") or s.get("duration")),
+                          "parameters": s.get("parameters") if s.get("parameters") is not None else (s.get("parameter_values") or ""),
+                          "duration_min": num(duration_raw),
                           "wait_days": num(s.get("wait_days"), 0) or 0,
-                          "depends_on": s.get("depends_on") or ([f"S{i-1:02d}"] if i > 1 else []),
+                          "depends_on": D.id_list(depends_raw),
                           "per_sample": bool(s.get("per_sample")), "output": s.get("output") or "",
-                          "qc": s.get("qc") or ""})
+                          "qc": s.get("qc") or "",
+                          "acceptance": s.get("acceptance") or s.get("acceptance_criteria") or "",
+                          "automation": s.get("automation") or s.get("opentrons") or s.get("robot") or ""})
     else:
         templated = True
         eq = ", ".join(e["item"] for e in equipment[:3]) if equipment else "TO CONFIRM"
@@ -367,53 +380,50 @@ def build_steps(case: dict, variables: list[dict], materials: list[dict], equipm
              "duration_min": 120, "wait_days": 0, "depends_on": ["S05"], "per_sample": False,
              "output": "locked dataset and analysis report", "qc": "analysis script versioned"},
         ]
-    # topological timing
-    by_id = {s["id"]: s for s in steps}
+    # Topological timing preserves dependency errors for preflight instead of
+    # silently dropping unknown edges or claiming that a cyclic DAG is valid.
     for s in steps:
-        s["depends_on"] = [d for d in (s.get("depends_on") or []) if d in by_id]
-    order, seen = [], set()
-
-    def visit(n, stack):
-        if n in seen:
-            return True
-        if n in stack:
-            return False
-        stack.add(n)
-        for d in by_id[n].get("depends_on") or []:
-            if not visit(d, stack):
-                return False
-        stack.discard(n)
-        seen.add(n)
-        order.append(n)
-        return True
-
-    acyclic = all(visit(n, set()) for n in list(by_id))
-    if not acyclic:
-        order = list(by_id)
+        s.setdefault("acceptance", "")
+        s.setdefault("automation", "")
+    graph = D.analyze_step_graph(steps)
+    by_id = {s["id"]: s for s in steps}
+    order = graph["order"] if graph["acyclic"] else list(by_id)
     finish = {}
-    for n in order:
-        s = by_id[n]
-        start = max([finish.get(d, 0) for d in s.get("depends_on") or []], default=0)
-        dur_h = ((s.get("duration_min") or 0) / 60.0) / 8.0
-        s["start_day"] = round(start, 2)
-        s["finish_day"] = round(start + dur_h + (s.get("wait_days") or 0), 2)
-        finish[n] = s["finish_day"]
-    crit, cur = [], max(finish, key=finish.get) if finish else None
-    while cur:
-        crit.append(cur)
-        preds = by_id[cur].get("depends_on") or []
-        cur = max(preds, key=lambda x: finish.get(x, 0)) if preds else None
+    if graph["acyclic"]:
+        for n in order:
+            s = by_id[n]
+            start = max([finish.get(d, 0) for d in s.get("depends_on") or [] if d in by_id], default=0)
+            dur_h = ((s.get("duration_min") or 0) / 60.0) / 8.0
+            s["start_day"] = round(start, 2)
+            s["finish_day"] = round(start + dur_h + (s.get("wait_days") or 0), 2)
+            finish[n] = s["finish_day"]
+        crit, cur = [], max(finish, key=finish.get) if finish else None
+        while cur:
+            crit.append(cur)
+            preds = [p for p in (by_id[cur].get("depends_on") or []) if p in by_id]
+            cur = max(preds, key=lambda x: finish.get(x, 0)) if preds else None
+    else:
+        crit = []
+        for s in steps:
+            s["start_day"], s["finish_day"] = None, None
     for s in steps:
         s["critical"] = s["id"] in crit
     return steps, templated
 
 
 def timeline_summary(steps: list[dict]) -> dict:
-    if not steps:
-        return {"duration_days": None, "critical_path": [], "acyclic": True}
+    graph = D.analyze_step_graph(steps)
+    if not steps or not graph["acyclic"]:
+        return {"duration_days": None, "critical_path": [], "acyclic": graph["acyclic"],
+                "cycles": graph["cycles"], "duplicate_ids": graph["duplicate_ids"],
+                "missing_dependencies": graph["missing_dependencies"],
+                "schedulable": False}
     finish = max((s.get("finish_day") or 0) for s in steps)
+    schedulable = graph["valid"] and all(s.get("duration_min") is not None for s in steps)
     return {"duration_days": round(finish, 2), "critical_path": [s["id"] for s in steps if s.get("critical")],
-            "acyclic": True}
+            "acyclic": True, "cycles": [], "duplicate_ids": graph["duplicate_ids"],
+            "missing_dependencies": graph["missing_dependencies"], "schedulable": schedulable,
+            "timing_note": "Known durations give a planning lower bound when any duration is missing; missing durations are not treated as measured zeroes."}
 
 
 # --------------------------------------------------------------------------- #
@@ -465,17 +475,31 @@ def build_safety(case: dict) -> dict:
     ethics = get(case, "ethics", default={}) or {}
     if not isinstance(ethics, dict):
         ethics = {"note": str(ethics)}
-    human = bool(re.search(r"human|patient|participant|blood|serum|plasma|tissue", C.text_blob(case), re.I))
-    animal = bool(re.search(r"mouse|mice|rat|rabbit|animal|in vivo|zebrafish", C.text_blob(case), re.I))
+    human = bool(re.search(r"\b(?:human|patient|participant|blood|serum|plasma|tissue)\b", C.text_blob(case), re.I))
+    # Word boundaries avoid classifying "concentration" or "preparation" as rat research.
+    animal = bool(re.search(r"\b(?:mouse|mice|rat|rats|rabbit|rabbits|animal|animals|zebrafish)\b|\bin\s+vivo\b",
+                            C.text_blob(case), re.I))
+    approval_status = ethics.get("approval_status") or "TO CONFIRM"
+    approval_id = ethics.get("approval_id") or None
+    consent = ethics.get("consent") or ("TO CONFIRM" if human else "not applicable / confirm")
+    approval_open = (human or animal) and (
+        str(approval_status).lower() not in {"approved", "current", "valid"} or not approval_id or
+        (human and str(consent).upper() == "TO CONFIRM")
+    )
+    sds_missing = [r["hazard"] for r in rows if not r["sds"]]
+    confirmations = (["current ethics approval and consent form"] if approval_open else [])
+    if not rows:
+        confirmations.append("hazard inventory")
+    elif sds_missing:
+        confirmations.append("SDS for: " + ", ".join(sds_missing))
     return {"hazards": rows, "hazard_count": len(rows),
-            "sds_missing": [r["hazard"] for r in rows if not r["sds"]],
+            "sds_missing": sds_missing,
             "human_material_involved": human, "animal_involved": animal,
-            "approval_status": ethics.get("approval_status") or "TO CONFIRM",
-            "approval_id": ethics.get("approval_id") or None,
-            "consent": ethics.get("consent") or ("TO CONFIRM" if human else "not applicable / confirm"),
+            "approval_status": approval_status,
+            "approval_id": approval_id,
+            "consent": consent,
             "notes": ethics.get("notes") or "",
-            "to_confirm": (["current ethics approval and consent form"] if human or animal else []) +
-                          (["SDS for every hazardous reagent"] if rows else ["hazard inventory"])}
+            "to_confirm": confirmations}
 
 
 def build_data_management(case: dict) -> dict:
@@ -546,14 +570,39 @@ def build_candidates(case: dict, ss: dict, timeline: dict, materials: list[dict]
     return out
 
 
+def plan_summary(case: dict) -> dict:
+    """Compact before/after signature used by the revision evidence log."""
+    variables, _ = build_variables(case)
+    ss = sample_size(case)
+    materials, _ = build_materials(case)
+    equipment = build_equipment(case)
+    steps, _ = build_steps(case, variables, materials, equipment)
+    timeline = timeline_summary(steps)
+    budget = num(get(case, "budget", "budget_total", "max_cost"))
+    candidates = build_candidates(case, ss, timeline, materials, equipment, budget)
+    return {
+        "arms": [str(a) for a in as_list(get(case, "arms", "groups", default=[]))],
+        "parameter_domains": {v["name"]: v.get("levels") or v.get("range") or "TO CONFIRM"
+                              for v in variables if v.get("role") == "independent"},
+        "responses": [v["name"] for v in variables if v.get("role") == "dependent"],
+        "n_per_group": ss.get("n_per_group"), "total_n": ss.get("total_n"),
+        "duration_days": timeline.get("duration_days"), "budget": budget,
+        "recommended": next((c["version"] for c in candidates if c.get("recommended")), None),
+        "candidate_cost_status": {c["version"]: c.get("cost_status") for c in candidates},
+    }
+
+
 # --------------------------------------------------------------------------- #
 # prose
 # --------------------------------------------------------------------------- #
 
 
 def protocol_markdown(case: dict, obj: str, hyp: list[str], variables, controls, ss, materials,
-                      equipment, steps, timeline, risks, safety, dm, assumptions, candidates, rec) -> str:
-    L = ["# Experiment protocol", "", f"**Objective.** {obj or 'TO CONFIRM'}", ""]
+                      equipment, steps, timeline, risks, safety, dm, assumptions, candidates, rec,
+                      ledger, feedback, revision, preflight) -> str:
+    L = ["# Experiment protocol", "", f"**Objective.** {obj or 'TO CONFIRM'}", "",
+         f"**Structured preflight.** {preflight['status']}: {preflight['error_count']} structural error(s), "
+         f"{preflight['open_confirmation_count']} open confirmation(s). Planning only; execution is not authorized.", ""]
     L += ["## 1. Testable question and hypotheses", ""]
     L += [f"- H{i}: {h}" for i, h in enumerate(hyp, start=1)] or ["- TO CONFIRM: no hypothesis supplied."]
     L += ["", "## 2. Variables and operational definitions", "",
@@ -615,7 +664,66 @@ def protocol_markdown(case: dict, obj: str, hyp: list[str], variables, controls,
           "| Item | Kind | Value | Source | Impact if wrong |", "|---|---|---|---|---|"]
     for a in assumptions:
         L.append(f"| {a['item']} | {a['kind']} | {a['value']} | {a['source']} | {a['impact']} |")
-    L += ["", "> This is a planning document. It does not claim that approvals, vendor quotes, equipment bookings or safety sign-off exist. Execute only after the listed confirmations are closed.", ""]
+
+    L += ["", "## 13. Hypothesis-to-evidence ledger and measurement feedback", "",
+          "Each row preserves the chain **hypothesis → variables → controls → sample → steps → decision → risks**.", "",
+          "| Hypothesis | Variables (I/D/C) | Controls | Sample | Measurement/analysis steps | Decision | Risk triggers | Trace |",
+          "|---|---|---|---|---|---|---|---|"]
+    for row in ledger.get("rows") or []:
+        vv = row["variables"]
+        variables_text = f"I: {', '.join(vv['independent']) or 'TO CONFIRM'}; D: {', '.join(vv['dependent']) or 'TO CONFIRM'}; C: {', '.join(vv['confounders']) or 'none declared'}"
+        controls_text = ", ".join(c["type"] for c in row["controls"]) or "TO CONFIRM"
+        sample = row["sample"]
+        sample_text = f"{sample['n_per_group'] or 'TO CONFIRM'}/group; total {sample['total_n'] or 'TO CONFIRM'} ({sample['status']})"
+        step_text = f"measure: {', '.join(row['steps']['measurement_ids']) or 'TO CONFIRM'}; analysis: {', '.join(row['steps']['analysis_ids']) or 'TO CONFIRM'}"
+        risk_text = "; ".join(f"{r['failure_mode']}: {r['trigger']}" for r in row["risks"][:3])
+        L.append(f"| {row['hypothesis']['id']}: {row['hypothesis']['statement']} | {variables_text} | {controls_text} | {sample_text} | {step_text} | {row['decision_rule_id']} | {risk_text} | {row['trace_status']} |")
+        decision = row["decision"]
+        L += ["", f"**{row['decision_rule_id']} decision gates.** Contrast: {decision.get('primary_contrast')}. "
+              f"Statistical: `{json.dumps(C.json_safe(decision.get('statistical_gate')), ensure_ascii=False)}`. "
+              f"Effect: {decision.get('effect_gate')} QC: {decision.get('qc_gate')} Decision: {decision.get('decision')}", ""]
+    L += ["", "### Closed-loop state", "",
+          f"- State: **{feedback['state']}**; supplied rows: {feedback['record_count']}; accepted for update: {feedback['accepted_count']}; rejected: {len(feedback['rejected_record_indices'])}.",
+          f"- Parameters/domains: `{json.dumps(C.json_safe(feedback['parameters']), ensure_ascii=False)}`.",
+          f"- Targets: `{json.dumps(C.json_safe(feedback['targets']), ensure_ascii=False)}`.",
+          f"- Constraints: `{json.dumps(C.json_safe(feedback['constraints']), ensure_ascii=False)}`.",
+          f"- Next action: {feedback['next_action']}",
+          "- No surrogate recommendation is claimed. Accepted measurements are evidence for a reasoned revision, not proof of a future response or automatic constraint satisfaction.", "",
+          "| Record | Parameters | Targets | Accepted | Problems |", "|---:|---|---|---|---|"]
+    for row in feedback.get("records") or []:
+        problems = []
+        for key in ("schema_errors", "missing_parameters", "missing_targets", "unit_errors", "out_of_domain_parameters"):
+            if row.get(key):
+                problems.append(f"{key}={row[key]}")
+        if row.get("qc_failed"):
+            problems.append("QC failed")
+        L.append(f"| {row['record_index']} | `{json.dumps(C.json_safe(row['parameter_values']), ensure_ascii=False)}` | "
+                 f"`{json.dumps(C.json_safe(row['target_values']), ensure_ascii=False)}` | {row['accepted_for_update']} | {'; '.join(problems) or '-'} |")
+
+    L += ["", "## 14. Revision evidence and conclusion scope", "",
+          f"- Stage: **{revision['stage']}**; input changes: **{revision['change_count']}**; evidence: **{revision['evidence_status']}**.",
+          f"- Reason: {revision['reason']}",
+          f"- Conclusion scope ({revision['conclusion_scope_class']}): {revision['conclusion_scope_impact']}",
+          f"- Operator evidence (not independently verified): `{json.dumps(C.json_safe(revision['evidence']), ensure_ascii=False)}`.", "",
+          "| JSON pointer | Operation | Before | After |", "|---|---|---|---|"]
+    if not revision.get("changes"):
+        L.append("| - | no input change | - | - |")
+    for change in revision.get("changes") or []:
+        before = json.dumps(C.json_safe(change.get("before")), ensure_ascii=False, sort_keys=True)
+        after = json.dumps(C.json_safe(change.get("after")), ensure_ascii=False, sort_keys=True)
+        L.append(f"| `{change['path']}` | {change['operation']} | `{before}` | `{after}` |")
+
+    L += ["", "## 15. Structured preflight and automation simulation", "",
+          f"Status: **{preflight['status']}**; structural errors: **{preflight['error_count']}**; open confirmations: **{preflight['open_confirmation_count']}**.", "",
+          "| Check | Result | Severity | Blocking | Message |", "|---|---|---|---|---|"]
+    for check in preflight["checks"]:
+        if not check["ok"]:
+            L.append(f"| {check['id']} | OPEN | {check['severity']} | {'yes' if check['blocking_execution'] else 'no'} | {check['message']} |")
+    automation = preflight.get("automation") or {}
+    L += ["", f"Automation required: **{automation.get('required')}**; simulation status: **{automation.get('simulation_status')}**; "
+          f"evidence verified: **{automation.get('simulation_evidence_verified')}**.",
+          "For Opentrons, simulation is offline only: `python -B /skills/weekly-skill/scripts/opentrons_simulate.py --protocol <protocol.py> --out /app/work/opentrons_simulation.json --runlog /app/work/opentrons_runlog.txt`. A successful structural preflight or simulation is not a hardware run or safety approval.", "",
+          "> This is a planning document. It does not claim that approvals, vendor quotes, equipment bookings or safety sign-off exist. Execute only after the listed confirmations are closed.", ""]
     return "\n".join(L)
 
 
@@ -629,19 +737,25 @@ def run(args) -> int:
     input_path = Path(args.input)
     input_dir = Path(args.input_dir) if args.input_dir else (input_path.parent if input_path.exists() else Path("/input"))
     case, err = C.load_case(args.input)
+    base_case = copy.deepcopy(case)
+    override_data, revision_metadata = None, {}
     if not err and args.stage == "finalize" and Path(args.work, "protocol_overrides.json").exists():
         try:
-            override = C.read_json(Path(args.work) / "protocol_overrides.json")
-            if isinstance(override, dict):
-                def merge(dst, src):
-                    for k, v in src.items():
-                        if isinstance(v, dict) and isinstance(dst.get(k), dict):
-                            merge(dst[k], v)
-                        else:
-                            dst[k] = v
-                merge(case, override)
-        except Exception:
-            pass
+            raw_override = C.read_json(Path(args.work) / "protocol_overrides.json")
+            if not isinstance(raw_override, dict):
+                raise ValueError("override root must be a JSON object")
+            override_data, revision_metadata = D.extract_revision_metadata(raw_override)
+
+            def merge(dst, src):
+                for k, v in src.items():
+                    if isinstance(v, dict) and isinstance(dst.get(k), dict):
+                        merge(dst[k], v)
+                    else:
+                        dst[k] = v
+            merge(case, override_data)
+        except Exception as exc:
+            err = f"invalid protocol_overrides.json: {exc}"
+            case = copy.deepcopy(base_case)
     rb = C.ResultBuilder(case, CHALLENGE_ID, out_dir, input_dir)
     if err:
         rb.data["uncertainty"].append(err)
@@ -653,6 +767,8 @@ def run(args) -> int:
     rb.add_source(args.input)
     if args.task and Path(args.task).exists():
         rb.add_source(args.task)
+    if override_data is not None:
+        rb.add_source(Path(args.work) / "protocol_overrides.json", note="reasoned finalize override; _revision metadata is preserved in revision_log.json")
 
     obj = str(get(case, "objective", "goal", "research_goal", "aim", default="") or "")
     if not obj:
@@ -686,6 +802,39 @@ def run(args) -> int:
     candidates = build_candidates(case, ss, timeline, materials, equipment, budget)
     rec = next((c["version"] for c in candidates if c["recommended"]), "V2")
 
+    decision_rules = D.build_decision_rules(case, hyp, variables, ss)
+    ledger = D.build_design_ledger(case, hyp, variables, controls, ss, steps, risks, decision_rules)
+    feedback = D.build_feedback_loop(case, variables, decision_rules)
+    after_summary = {
+        "arms": [str(a) for a in as_list(get(case, "arms", "groups", default=[]))],
+        "parameter_domains": {v["name"]: v.get("levels") or v.get("range") or "TO CONFIRM"
+                              for v in variables if v.get("role") == "independent"},
+        "responses": [v["name"] for v in variables if v.get("role") == "dependent"],
+        "n_per_group": ss.get("n_per_group"), "total_n": ss.get("total_n"),
+        "duration_days": timeline.get("duration_days"), "budget": budget, "recommended": rec,
+        "candidate_cost_status": {c["version"]: c.get("cost_status") for c in candidates},
+    }
+    before_summary = plan_summary(base_case) if args.stage == "finalize" and override_data is not None else {}
+    revision = D.build_revision(args.stage, base_case, case, override_data, revision_metadata,
+                                before_summary, after_summary)
+    simulation_path = Path(args.work) / "opentrons_simulation.json"
+    simulation = None
+    simulation_error = None
+    if simulation_path.exists():
+        try:
+            simulation = C.read_json(simulation_path)
+        except Exception as exc:
+            simulation_error = f"Unreadable Opentrons simulation record: {exc}"
+            simulation = {"status": "failed", "error": simulation_error,
+                          "protocol_path": None, "runlog_path": None}
+        rb.add_source(simulation_path, note="offline simulation record; never hardware execution")
+        if isinstance(simulation, dict) and simulation.get("protocol_path") and Path(simulation["protocol_path"]).is_file():
+            rb.add_source(simulation["protocol_path"], note="simulated Opentrons protocol")
+        if isinstance(simulation, dict) and simulation.get("runlog_path") and Path(simulation["runlog_path"]).is_file():
+            rb.add_source(simulation["runlog_path"], note="offline Opentrons runlog")
+    preflight = D.build_preflight(case, hyp, variables, controls, ss, steps, timeline, safety,
+                                  candidates, decision_rules, feedback, revision, simulation, templated)
+
     assumptions = []
     assumptions.append({"item": "research objective", "kind": "fact", "value": obj[:200],
                         "source": source_ref(input_path, "objective"), "impact": "primary driver"})
@@ -717,10 +866,14 @@ def run(args) -> int:
                 "steps": steps, "timeline": timeline, "risks": risks, "safety": safety,
                 "data_management": dm, "parameters": [v for v in variables if v["role"] == "independent"],
                 "assumptions": assumptions, "candidates": candidates, "recommended": rec,
+                "decision_rules": decision_rules, "design_ledger": ledger,
+                "feedback_loop": feedback, "revision": revision, "preflight": preflight,
                 "execution_ready": False,
-                "blocking_confirmations": [a["item"] for a in assumptions if a["kind"] == "to_confirm"]}
+                "blocking_confirmations": [a["item"] for a in assumptions if a["kind"] == "to_confirm"] +
+                                          [c["id"] for c in preflight["checks"] if c["blocking_execution"]]}
 
     C.write_json(out_dir / "protocol.json", protocol)
+    C.write_json(out_dir / "effective_case.json", case)
     C.write_json(out_dir / "sample_size.json", ss)
     C.write_json(out_dir / "timeline.json", {"steps": steps, **timeline})
     C.write_json(out_dir / "stopping_rules.json", {"rules": [{"trigger": r["detection"], "action": r["stop_rule"],
@@ -735,10 +888,17 @@ def run(args) -> int:
     C.write_csv(out_dir / "assumptions.csv", assumptions)
     C.write_csv(out_dir / "candidates.csv", candidates)
     C.write_json(out_dir / "safety.json", safety)
+    C.write_json(out_dir / "design_ledger.json", ledger)
+    C.write_json(out_dir / "feedback_loop.json", feedback)
+    C.write_json(out_dir / "revision_log.json", revision)
+    C.write_json(out_dir / "preflight.json", preflight)
+    C.write_text(out_dir / "revision.md", D.revision_markdown(revision))
+    C.write_text(out_dir / "preflight.md", D.preflight_markdown(preflight))
     C.write_text(out_dir / "data_management.md", "\n".join(f"- **{k}**: {v}" for k, v in dm.items() if k != "metadata") + "\n")
     C.write_text(out_dir / "protocol.md", protocol_markdown(case, obj, hyp, variables, controls, ss, materials,
                                                             equipment, steps, timeline, risks, safety, dm,
-                                                            assumptions, candidates, rec))
+                                                            assumptions, candidates, rec, ledger, feedback,
+                                                            revision, preflight))
     plan_dir = C.ensure_dir(out_dir / "candidate_plans")
     for c in candidates:
         lines = [f"# Candidate {c['version']} — {c['label']}", "",
@@ -754,7 +914,12 @@ def run(args) -> int:
     counts = {"variables": len(variables), "controls": len(controls), "steps": len(steps),
               "materials": len(materials), "equipment": len(equipment), "risks": len(risks),
               "candidates": len(candidates), "to_confirm": sum(1 for a in assumptions if a["kind"] == "to_confirm"),
-              "hazards_without_sds": len(safety["sds_missing"]), "timeline_days": timeline.get("duration_days")}
+              "hazards_without_sds": len(safety["sds_missing"]), "timeline_days": timeline.get("duration_days"),
+              "ledger_rows": len(ledger.get("rows") or []), "accepted_measurements": feedback.get("accepted_count"),
+              "rejected_measurements": len(feedback.get("rejected_record_indices") or []),
+              "preflight_errors": preflight.get("error_count"),
+              "preflight_open_confirmations": preflight.get("open_confirmation_count"),
+              "revision_changes": revision.get("change_count")}
     rb.data["counts"] = counts
     rb.data["protocol"] = protocol
     rb.data["sample_size"] = ss
@@ -768,6 +933,17 @@ def run(args) -> int:
     rb.data["candidates"] = candidates
     rb.data["recommended"] = rec
     rb.data["assumptions"] = assumptions
+    rb.data["decision_rules"] = decision_rules
+    rb.data["design_ledger"] = ledger
+    rb.data["feedback_loop"] = feedback
+    rb.data["revision"] = revision
+    rb.data["preflight"] = preflight
+    rb.data["change_records"].extend({
+        "at": C.utc_now(), "action": "protocol input revised", "path": change["path"],
+        "operation": change["operation"], "before": change["before"], "after": change["after"],
+        "reason": revision["reason"], "evidence": revision["evidence"],
+        "conclusion_scope_impact": revision["conclusion_scope_impact"],
+    } for change in revision.get("changes") or [])
     rb.add_evidence("Sample size is computed from the stated effect size and SD, not copied from a template.",
                     "sample_size.json", ss.get("formula") or "fixed/unknown")
     rb.add_evidence("Every material catalogue number shown comes from the input; missing numbers are null.",
@@ -776,6 +952,14 @@ def run(args) -> int:
                     f"{timeline.get('duration_days')} working days")
     rb.add_evidence("Three versioned plans are compared on n, power, duration and known cost.",
                     "candidates.csv", f"recommended {rec}")
+    rb.add_evidence("Hypotheses are linked to variables, controls, sample, steps, decision rules and risks.",
+                    "design_ledger.json", f"{len(ledger.get('rows') or [])} ledger row(s)")
+    rb.add_evidence("Measurement rows are accepted only after completeness, unit, parameter-domain and QC checks.",
+                    "feedback_loop.json", f"accepted={feedback['accepted_count']}; rejected={len(feedback['rejected_record_indices'])}")
+    rb.add_evidence("Revision changes retain reason, evidence, JSON-pointer diffs and conclusion-scope impact.",
+                    "revision_log.json", f"stage={revision['stage']}; changes={revision['change_count']}", revision["reason"])
+    rb.add_evidence("Structured preflight reports structural errors separately from open execution confirmations.",
+                    "preflight.json", preflight["status"])
 
     if templated:
         rb.data["uncertainty"].append("No procedure steps were supplied; the step list is a generic phase template and must be replaced with the lab SOP before execution.")
@@ -793,22 +977,37 @@ def run(args) -> int:
         rb.data["uncertainty"].append("Step durations were not supplied; the timeline is not schedulable.")
     if not timeline.get("critical_path"):
         rb.data["uncertainty"].append("No critical path could be derived.")
+    if feedback.get("rejected_record_indices"):
+        rb.data["uncertainty"].append(f"Rejected measurement row(s) {feedback['rejected_record_indices']}; they were not used as revision evidence.")
+    if not revision.get("evidence_complete"):
+        rb.data["uncertainty"].append("A finalize revision changed inputs without complete reason/evidence metadata.")
+    if simulation_error:
+        rb.data["uncertainty"].append(simulation_error)
+    if not preflight.get("ok"):
+        rb.data["uncertainty"].append(f"Structured preflight failed: {preflight['open_execution_blockers']}.")
 
     status = "ok"
-    if templated or ss.get("status") == "assumption_grid" or not materials or not safety["hazards"]:
+    if (templated or ss.get("status") == "assumption_grid" or not materials or not safety["hazards"]
+            or budget is None or not preflight.get("ok") or not revision.get("evidence_complete")):
         status = "partial"
     rb.finish(status, f"Protocol with {len(variables)} variables, {len(controls)} controls, {len(steps)} steps, "
                       f"n={ss.get('n_per_group') or 'TBD'}/group, {len(candidates)} versions; "
                       f"{counts['to_confirm']} confirmation item(s); recommended {rec}.")
     rb.apply_contract({"protocol": "protocol", "sample_size": "sample_size", "timeline": "timeline",
-                       "candidates": "candidates", "counts": "counts"})
+                       "candidates": "candidates", "counts": "counts", "design_ledger": "design_ledger",
+                       "feedback_loop": "feedback_loop", "preflight": "preflight", "revision": "revision"})
     for p, kind in [(out_dir / "protocol.md", "protocol"), (out_dir / "protocol.json", "protocol"),
+                    (out_dir / "effective_case.json", "effective_input"),
                     (out_dir / "variables.csv", "table"), (out_dir / "controls.csv", "table"),
                     (out_dir / "materials.csv", "table"), (out_dir / "equipment.csv", "table"),
                     (out_dir / "steps.csv", "table"), (out_dir / "timeline.json", "timeline"),
                     (out_dir / "risks.csv", "table"), (out_dir / "stopping_rules.json", "rules"),
                     (out_dir / "safety.json", "safety"), (out_dir / "assumptions.csv", "table"),
-                    (out_dir / "candidates.csv", "table"), (out_dir / "data_management.md", "plan")]:
+                    (out_dir / "candidates.csv", "table"), (out_dir / "design_ledger.json", "traceability"),
+                    (out_dir / "feedback_loop.json", "measurement_feedback"),
+                    (out_dir / "revision_log.json", "revision"), (out_dir / "revision.md", "revision"),
+                    (out_dir / "preflight.json", "preflight"), (out_dir / "preflight.md", "preflight"),
+                    (out_dir / "data_management.md", "plan")]:
         if p.exists():
             rb.add_artifact(p, kind)
     rb.write()

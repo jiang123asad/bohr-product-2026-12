@@ -5,7 +5,10 @@
 All records are synthetic. Checks change classification, timezone-safe window
 boundaries, version chains, retraction vs absence, newly-indexed-old handling,
 alert suppression (missing date, outside window, cooldown, budget, delivered),
-determinism, state replay and the validator.
+determinism, state replay and the validator. Regressions also cover distinct
+publication/entry/update semantics, relation-title ambiguity, identifier
+conflicts, raw source evidence, missing versus empty current snapshots, and
+invalid windows.
 """
 
 from __future__ import annotations
@@ -27,6 +30,7 @@ CASE = ROOT / "examples" / "mini_case.json"
 def run(cmd):
     env = os.environ.copy()
     env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                           errors="replace", env=env)
     return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
@@ -40,6 +44,23 @@ def main():
     failures = []
     tmp = Path(tempfile.mkdtemp(prefix="tracking-selftest-"))
     out1, out2 = tmp / "run1", tmp / "run2"
+
+    def exercise(name, case, check_validator=True):
+        case_path = tmp / f"{name}.json"
+        out_dir = tmp / name
+        case_path.write_text(json.dumps(case, ensure_ascii=False), encoding="utf-8")
+        code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(case_path),
+                                    "--task", str(tmp / "none.md"), "--out", str(out_dir)])
+        if code != 0:
+            failures.append(f"{name} run failed: {stderr or stdout}")
+            return None
+        result = load(out_dir / "result.json")
+        if check_validator:
+            code, stdout, stderr = run([sys.executable, str(VALIDATE), "--input", str(case_path),
+                                        "--result", str(out_dir / "result.json")])
+            if code != 0:
+                failures.append(f"{name} validator failed: {stderr or stdout}")
+        return result
 
     code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(CASE),
                                 "--task", str(tmp / "none.md"), "--out", str(out1)])
@@ -112,6 +133,25 @@ def main():
         failures.append("output_contract was not preserved verbatim")
     if result.get("notes") != result.get("summary"):
         failures.append("contract alias 'notes' was not filled")
+
+    # Structured provenance must cover every cluster member and retain the raw
+    # source date, not just a display-time event string.
+    change_evidence = {e.get("work_key"): e for e in result.get("evidence", [])
+                       if e.get("kind") == "change"}
+    if set(change_evidence) != set(changes):
+        failures.append("change evidence does not cover every work exactly once")
+    for work_key, change in changes.items():
+        item = change_evidence.get(work_key, {})
+        expected_members = set(change["previous_record_ids"] + change["current_record_ids"])
+        actual_members = {r.get("record_id") for r in item.get("records", [])}
+        if actual_members != expected_members:
+            failures.append(f"evidence members mismatch for {work_key}")
+    c8_evidence = change_evidence.get("doi:10.1000/track.2026.014", {})
+    c8_record = next((r for r in c8_evidence.get("records", []) if r.get("record_id") == "c:c8"), {})
+    if c8_record.get("dates", {}).get("entry", {}).get("raw") != "2026-02-28T16:30:00Z":
+        failures.append("raw entry-date provenance was not preserved")
+    if c8_record.get("dates", {}).get("entry", {}).get("parsed") != "2026-03-01T00:30:00+08:00":
+        failures.append("parsed entry-date provenance is not timezone-safe")
 
     code, stdout, stderr = run([sys.executable, str(VALIDATE), "--input", str(CASE),
                                 "--result", str(out1 / "result.json")])
@@ -213,6 +253,100 @@ def main():
     else:
         if load(out7 / "result.json")["status"] != "error":
             failures.append("missing case did not produce status error")
+
+    window = {"start": "2026-03-01T00:00:00Z", "end": "2026-04-01T00:00:00Z", "timezone": "UTC"}
+
+    # Date semantics: future publications are not old literature, and an
+    # updated_at value cannot substitute for the actual indexing/entry date.
+    date_case = {
+        "case_id": "synthetic-date-semantics",
+        "window": window,
+        "previous_snapshot": [],
+        "current_snapshot": [
+            {"id": "future", "title": "Future publication", "authors": ["A U Thor"],
+             "doi": "10.1000/future", "publication_date": "2026-05-01", "added_at": "2026-03-10",
+             "source": {"display_name": "Crossref"}, "url": "https://example.invalid/future"},
+            {"id": "late", "title": "Late indexed old work", "authors": ["A U Thor"],
+             "doi": "10.1000/late-old", "publication_date": "2025-01-01",
+             "added_at": "2026-03-10", "updated_at": "2026-02-01"},
+        ],
+    }
+    dated = exercise("date-semantics", date_case)
+    if dated:
+        by_key = {c["work_key"]: c for c in dated["changes"]}
+        future = by_key.get("doi:10.1000/future")
+        late = by_key.get("doi:10.1000/late-old")
+        if not future or future["change_subtype"] != "new_publication":
+            failures.append("future publication was misclassified as newly_indexed_old")
+        if not late or late["change_subtype"] != "newly_indexed_old":
+            failures.append("updated_at replaced the actual entry date in late-index detection")
+        evidence = next((e for e in dated["evidence"]
+                         if e.get("kind") == "change" and e.get("work_key") == "doi:10.1000/future"), {})
+        source_record = next((r for r in evidence.get("records", []) if r.get("record_id") == "c:future"), {})
+        if source_record.get("source") != "Crossref" or source_record.get("url") != "https://example.invalid/future":
+            failures.append("record source/url provenance was not preserved")
+
+    # Explicit title-valued relations link versions only when the target title
+    # resolves to one unambiguous work cluster.
+    relation_case = {
+        "case_id": "synthetic-title-relation",
+        "window": window,
+        "previous_snapshot": [{"id": "p", "title": "Alpha beta gamma", "authors": ["A U Thor"],
+                               "publication_type": "preprint", "status": "preprint", "added_at": "2026-02-01"}],
+        "current_snapshot": [{"id": "c", "title": "Alpha beta gamma journal version", "authors": ["A U Thor"],
+                              "publication_type": "journal-article", "status": "published",
+                              "is_version_of": "Alpha beta gamma", "added_at": "2026-03-10"}],
+    }
+    related = exercise("title-relation", relation_case)
+    if related:
+        if (related["counts"]["updated"], related["counts"]["new"], related["counts"]["absent"]) != (1, 0, 0):
+            failures.append("unambiguous title-valued version relation did not link the work")
+        elif related["changes"][0]["change_subtype"] != "preprint_to_published":
+            failures.append("title-linked version lost its preprint_to_published subtype")
+    ambiguous_case = copy.deepcopy(relation_case)
+    ambiguous_case["case_id"] = "synthetic-ambiguous-title-relation"
+    ambiguous_case["previous_snapshot"] = [
+        {"id": "p1", "title": "Alpha beta gamma", "authors": ["A U Thor"], "doi": "10.1000/one", "added_at": "2026-02-01"},
+        {"id": "p2", "title": "Alpha beta gamma", "authors": ["A U Thor"], "doi": "10.1000/two", "added_at": "2026-02-01"},
+    ]
+    ambiguous = exercise("ambiguous-title-relation", ambiguous_case)
+    if ambiguous and (ambiguous["counts"]["new"], ambiguous["counts"]["updated"], ambiguous["counts"]["absent"]) != (1, 0, 2):
+        failures.append("ambiguous title-valued relation over-merged distinct work clusters")
+
+    # A missing current snapshot is a failed retrieval, not a successful empty
+    # result. An explicitly empty current snapshot remains a valid observation.
+    previous_record = {"id": "p", "title": "Previous only", "authors": ["A U Thor"],
+                       "doi": "10.1000/previous", "added_at": "2026-02-01"}
+    missing_current = exercise("missing-current", {
+        "case_id": "synthetic-missing-current", "window": window,
+        "previous_snapshot": [previous_record],
+    })
+    if missing_current:
+        if missing_current["status"] != "partial" or "current snapshot" not in missing_current["missing"]:
+            failures.append("missing current snapshot did not produce an explicit partial failure")
+        if missing_current["snapshots"]["current"].get("provided") is not False:
+            failures.append("missing current snapshot was echoed as provided")
+    empty_current = exercise("empty-current", {
+        "case_id": "synthetic-empty-current", "window": window,
+        "previous_snapshot": [previous_record], "current_snapshot": [],
+    })
+    if empty_current and empty_current["status"] != "ok":
+        failures.append("explicitly empty current snapshot was confused with a missing snapshot")
+
+    # Invalid input windows fail closed but remain structurally valid partial
+    # outputs that validate.py can inspect.
+    invalid = exercise("invalid-window", {
+        "case_id": "synthetic-invalid-window",
+        "window": {"start": "2026-04-01T00:00:00Z", "end": "2026-03-01T00:00:00Z", "timezone": "UTC"},
+        "previous_snapshot": [],
+        "current_snapshot": [{"id": "i", "title": "Invalid window", "authors": ["A U Thor"],
+                              "doi": "10.1000/invalid", "added_at": "2026-03-15"}],
+    })
+    if invalid:
+        if invalid["status"] != "partial" or invalid["window"].get("valid") is not False:
+            failures.append("invalid window was not reported as a partial invalid window")
+        if invalid["alerts"]["to_send"]:
+            failures.append("invalid window emitted alerts")
 
     print("SELF-TEST", "PASS" if not failures else "FAIL")
     for item in failures:
