@@ -21,7 +21,10 @@
 | `evidence` | array | `{claim, source, locator}` |
 | `uncertainty` | array | clean-review caveat, unknown design, scope |
 | `missing` | array | absent fields |
-| `sources` | array | input hashes |
+| `sources` | array | input hashes; unavailable declared sources are `not_checked` |
+| `scope` | object | built-in review scope plus task path/status/hash/excerpt |
+| `manuscript_status` | string | reviewed/empty/not_checked |
+| `not_checked` | array | declared source path and reason |
 | `change_records` | array | actions |
 | `validation` | object | rewritten by validator |
 | `contract_compliance` | object | mapped/unmapped |
@@ -77,13 +80,16 @@ the same domain.
 }
 ```
 
-`p_values` and `tests` must be present in the row's quote; every reported p-value
-must appear in the manuscript.
+`p_values` (including the exact comparison operator) and `tests` must be present in
+the row's quote; every reported p-value must appear in the manuscript.
 
 ## Severity
 
-`high` if any high; `medium` if any medium; `low` if any low; `not_assessable` if
-no text. `status` is `partial` when any issue exists, otherwise `ok`.
+`not_assessable` if no text; otherwise `high` if any high, `medium` if any medium,
+and `low` otherwise (including zero issues). Reviewer and validator share this
+function. `status` is `partial` when an issue or unchecked source exists, `ok` for a
+clean reviewed manuscript, `empty` for absent text, and `partial` plus
+`manuscript_status: not_checked` for a declared source such as `missing.pdf`.
 
 ## Artifacts
 
@@ -92,4 +98,7 @@ no text. `status` is `partial` when any issue exists, otherwise `ok`.
 ## Contract aliases
 
 `report → issues`, `issues → issues`, `checklist → checklist`,
-`statistics → stats_inventory`. Unknown keys get `null` + `unmapped`.
+`statistics → stats_inventory`. If an alias key is absent, it is written with a deep
+copy of the mapped value (for example, `result.report == result.issues` and
+`result.statistics == result.stats_inventory`), not merely listed as mapped.
+Unknown keys get `null` + `unmapped`.

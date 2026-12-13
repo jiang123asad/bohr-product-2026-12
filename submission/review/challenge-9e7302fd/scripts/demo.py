@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -22,8 +23,11 @@ if hasattr(sys.stdout, "reconfigure"):
 
 
 def run(cmd: list[str]) -> None:
+    env = os.environ.copy()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     proc = subprocess.run(
-        cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace"
+        cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
+        env=env,
     )
     if proc.returncode != 0:
         sys.stderr.write(proc.stdout or "")
@@ -39,16 +43,16 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
 
     case = ROOT / "examples" / "mini_case.json"
-    task = ROOT / "examples" / "none.md"
+    task = ROOT / "examples" / "task.md"
     result_path = out / "result.json"
     report_path = out / "validation.json"
 
     run([
-        sys.executable, str(ROOT / "scripts" / "run.py"),
+        sys.executable, "-B", str(ROOT / "scripts" / "run.py"),
         "--input", str(case), "--task", str(task), "--out", str(out),
     ])
     run([
-        sys.executable, str(ROOT / "scripts" / "validate.py"),
+        sys.executable, "-B", str(ROOT / "scripts" / "validate.py"),
         "--input", str(case), "--result", str(result_path), "--report", str(report_path),
     ])
 

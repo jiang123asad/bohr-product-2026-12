@@ -16,6 +16,7 @@ from it by a documented rule.
 from __future__ import annotations
 
 import argparse
+import copy
 import csv
 import difflib
 import hashlib
@@ -27,7 +28,7 @@ import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 LABELS = ("keep", "maybe", "exclude")
 RELEVANCE = ("direct", "indirect", "irrelevant")
 SUBLABELS = (
@@ -103,7 +104,8 @@ QUESTION_KEYS = (
     "objective", "aim", "topic", "query", "task", "title",
 )
 CRITERIA_KEYS = (
-    "inclusion_criteria", "exclusion_criteria", "criteria", "eligibility",
+    "inclusion_criteria", "exclusion_criteria", "exclusion_terms",
+    "exclusion_term", "exclude_terms", "criteria", "eligibility",
     "eligibility_criteria", "scope", "constraints", "pico", "population",
     "intervention", "comparator", "outcome", "outcomes", "time_range",
     "date_range", "study_design", "publication_types", "language",
@@ -146,7 +148,7 @@ RCT_CUES = (
     "随机对照", "随机分组", "临床试验",
 )
 ANIMAL_CUES = (
-    "mice", "mouse", "murine", "rat", "rats", "rabbit", "zebrafish", "pig",
+    "animal", "animals", "mice", "mouse", "murine", "rat", "rats", "rabbit", "zebrafish", "pig",
     "canine", "animal model", "in vivo animal", "小鼠", "大鼠", "动物模型", "兔",
 )
 HUMAN_CUES = (
@@ -386,10 +388,11 @@ def norm_type(raw: str) -> str:
 
 
 def normalize_record(raw: dict, index: int):
+    # A missing title stays missing.  In particular, never manufacture a title
+    # by truncating the abstract: downstream missing-metadata reports rely on
+    # this distinction.
     title = strip_html(first_str(raw, TITLE_KEYS))
     abstract = strip_html(first_str(raw, ABSTRACT_KEYS))
-    if not title and len(abstract) > 40:
-        title = abstract[:120]
 
     year = parse_year(first_value(raw, YEAR_KEYS))
     doi = norm_doi(first_value(raw, DOI_KEYS))
@@ -411,14 +414,26 @@ def normalize_record(raw: dict, index: int):
 
     text = f"{title} {abstract}".lower()
     venue_l = venue.lower()
-    is_preprint = (
-        pub_type == "preprint"
-        or any(cue in venue_l for cue in PREPRINT_CUES)
-        or any(cue in text for cue in PREPRINT_CUES)
-        or doi.startswith("10.1101/")
+    preprint_venue = any(cue in venue_l for cue in PREPRINT_CUES)
+    preprint_doi = (
+        doi.startswith("10.1101/")
         or doi.startswith("10.21203/")
         or doi.startswith("10.48550/")
-        or bool(arxiv)
+    )
+    # An arXiv identifier is a cross-version identifier, not proof that the
+    # present record is a preprint.  Explicit preprint metadata wins; otherwise
+    # a formal publication type, ordinary journal venue, or non-preprint DOI
+    # keeps a formally published record published even when it has an arXiv id.
+    formal_type = pub_type in {
+        "primary", "rct", "observational", "review", "systematic_review",
+        "conference_abstract", "protocol", "editorial",
+    }
+    formal_publication = formal_type or bool(venue and not preprint_venue) or bool(doi and not preprint_doi)
+    is_preprint = (
+        pub_type == "preprint"
+        or preprint_venue
+        or preprint_doi
+        or (not formal_publication and (any(cue in text for cue in PREPRINT_CUES) or bool(arxiv)))
     )
     is_review = pub_type in ("review", "systematic_review") or any(cue in text for cue in REVIEW_CUES)
     is_non_research = pub_type == "editorial" or any(cue in text for cue in NON_RESEARCH_CUES)
@@ -614,6 +629,8 @@ class Context:
 
         self.inclusion_terms = []
         self.exclusion_terms = []
+        self.exclusion_clauses = []
+        self.explicit_exclusion_terms = []
         self._split_inclusion_exclusion()
 
         text_l = combined.lower()
@@ -629,8 +646,23 @@ class Context:
         self.wants_human = any(cue in positive for cue in ("patient", "adult", "human", "clinical", "患者", "成人", "临床", "人群"))
         self.wants_animal = any(cue in positive for cue in ("mice", "mouse", "rat", "animal", "小鼠", "大鼠", "动物"))
         self.wants_primary = not self.wants_review
-        self.excludes_review = any(cue in text_l for cue in ("exclude review", "no review", "排除综述", "不纳入综述"))
-        self.excludes_animal = any(cue in text_l for cue in ("exclude animal", "no animal", "排除动物", "不纳入动物"))
+
+        exclusion_text = "\n".join(self.exclusion_clauses + self.explicit_exclusion_terms).lower()
+        self.excludes_review = (
+            bool(re.search(r"\breviews?\b|\bmeta[ -]analys(?:is|es)\b", exclusion_text))
+            or any(cue in exclusion_text for cue in ("综述", "系统评价", "荟萃"))
+            or any(cue in text_l for cue in ("exclude review", "no review", "排除综述", "不纳入综述"))
+        )
+        self.excludes_animal = (
+            any(term_present(cue, exclusion_text) for cue in ANIMAL_CUES)
+            or any(cue in text_l for cue in ("exclude animal", "no animal", "排除动物", "不纳入动物"))
+        )
+        self.excludes_in_vitro = any(term_present(cue, exclusion_text) for cue in IN_VITRO_CUES)
+        self.excludes_preprint = any(
+            any(cue in clause.lower() for cue in PREPRINT_CUES)
+            and not any(cue in clause.lower() for cue in ("duplicat", "published version", "正式版", "重复版本"))
+            for clause in self.exclusion_clauses + self.explicit_exclusion_terms
+        )
 
         years = [int(y) for y in re.findall(r"\b(19\d{2}|20\d{2})\b", combined)]
         self.year_min = min(years) if len(years) >= 2 else None
@@ -638,10 +670,24 @@ class Context:
         if self.year_min and self.year_max and self.year_max - self.year_min > 150:
             self.year_min = self.year_max = None
 
+    @staticmethod
+    def _criterion_values(line: str):
+        """Split flattened criterion lists without mixing them into one phrase."""
+        value = line.split(":", 1)[1] if ":" in line else line
+        values = re.split(r"\s*\|\s*|[;；]", value)
+        return [norm_space(v) for v in values if norm_space(v)]
+
     def _split_inclusion_exclusion(self):
         for line in self.criteria_text.splitlines():
             low = line.lower()
+            if any(cue in low for cue in ("exclusion_terms", "exclusion_term", "exclude_terms")):
+                values = self._criterion_values(line)
+                self.explicit_exclusion_terms = unique_keep_order(self.explicit_exclusion_terms + values)
+                self.exclusion_clauses = unique_keep_order(self.exclusion_clauses + values)
+                self.exclusion_terms = unique_keep_order(self.exclusion_terms + extract_terms(line))
+                continue
             if any(cue in low for cue in ("exclusion_criteria", "exclusion criteria", "exclude:", "排除标准", "排除条件")):
+                self.exclusion_clauses = unique_keep_order(self.exclusion_clauses + self._criterion_values(line))
                 self.exclusion_terms = unique_keep_order(self.exclusion_terms + extract_terms(line))
                 continue
             if any(cue in low for cue in ("inclusion_criteria", "inclusion criteria", "include:", "纳入标准", "纳入条件")):
@@ -650,6 +696,7 @@ class Context:
             for clause in re.split(r"[;；]", line):
                 terms = extract_terms(clause)
                 if any(cue in clause.lower() for cue in ("exclude", "exclusion", "not include", "排除", "不纳入")):
+                    self.exclusion_clauses = unique_keep_order(self.exclusion_clauses + self._criterion_values(clause))
                     self.exclusion_terms = unique_keep_order(self.exclusion_terms + terms)
                 elif any(cue in clause.lower() for cue in ("include", "inclusion", "eligible", "纳入", "符合")):
                     self.inclusion_terms = unique_keep_order(self.inclusion_terms + terms)
@@ -762,6 +809,31 @@ def cue_present(text: str, cues) -> bool:
     return False
 
 
+def explicit_exclusion_match(rec: dict, ctx: Context) -> str:
+    """Return the explicit exclusion term found in this record, if any.
+
+    Unlike exclusion *criteria* (which need interpretation), exclusion_terms
+    are literal screening terms supplied by the caller.  Match complete ASCII
+    words/phrases (including a simple plural ``s``) or CJK substrings.
+    """
+    text = " ".join([
+        rec["title"], rec["abstract"], rec.get("publication_type_raw", ""),
+        rec.get("venue", ""),
+    ]).lower()
+    for phrase in ctx.explicit_exclusion_terms:
+        phrase = norm_space(phrase).lower()
+        phrase = re.sub(r"^(?:exclusion_terms?|exclude_terms?)\s*:\s*", "", phrase)
+        if len(phrase) < 2:
+            continue
+        for variant in term_variants(phrase):
+            if term_present(variant, text):
+                return phrase
+            if variant.isascii() and re.fullmatch(r"[a-z][a-z0-9-]+", variant):
+                if re.search(r"(?<![a-z0-9])" + re.escape(variant) + r"s?(?![a-z0-9])", text):
+                    return phrase
+    return ""
+
+
 def infer_flags(rec: dict):
     text = f"{rec['title']} {rec['abstract']}".lower()
     return {
@@ -804,6 +876,38 @@ def heuristic_judgment(rec: dict, ctx: Context) -> dict:
         reasons.append("R8")
         return _judgment(rec, "irrelevant", "exclude", "non_research", 0.75, facets, reasons, "", "editorial/comment/erratum")
 
+    # Explicit exclusions are hard decisions, not merely negative query terms.
+    # Evaluate them before lexical relevance so a keyword-rich excluded record
+    # cannot be retained just because it overlaps the research question.
+    exclusion_term = explicit_exclusion_match(rec, ctx)
+    exclusion_note = ""
+    if exclusion_term:
+        exclusion_note = f"matches explicit exclusion term: {exclusion_term}"
+    elif flags["review"] and ctx.excludes_review:
+        exclusion_note = "review excluded by the stated criteria"
+        facets["method"] = "mismatch"
+    elif flags["animal"] and ctx.excludes_animal:
+        exclusion_note = "animal study excluded by the stated criteria"
+        facets["population"] = "mismatch"
+    elif flags["in_vitro"] and ctx.excludes_in_vitro:
+        exclusion_note = "in vitro study excluded by the stated criteria"
+        facets["population"] = "mismatch"
+    elif flags["preprint"] and ctx.excludes_preprint:
+        exclusion_note = "preprint excluded by the stated criteria"
+    if exclusion_note:
+        reasons.append("R10")
+        evidence_terms = [exclusion_term] if exclusion_term else ctx.qterms
+        evidence = best_sentence(rec["abstract"] or rec["title"], evidence_terms)
+        return _judgment(rec, "irrelevant", "exclude", "out_of_scope", 0.88, facets, reasons, evidence, exclusion_note)
+
+    if not rec["title"]:
+        reasons.append("R6")
+        evidence = best_sentence(rec["abstract"], ctx.qterms)
+        return _judgment(
+            rec, "indirect", "maybe", "insufficient_info", 0.25, facets,
+            reasons, evidence, "title missing; abstract was not substituted as a title",
+        )
+
     object_match = cov >= 0.12
     facets["object"] = "match" if cov >= 0.3 else ("partial" if object_match else "mismatch")
     if not object_match:
@@ -842,7 +946,7 @@ def heuristic_judgment(rec: dict, ctx: Context) -> dict:
             facets["method"] = "mismatch"
             reasons.append("R3")
     elif flags["review"]:
-        facets["method"] = "partial"
+        facets["method"] = "match" if ctx.wants_review else "partial"
 
     # Time
     year = rec["year"]
@@ -900,8 +1004,19 @@ def heuristic_judgment(rec: dict, ctx: Context) -> dict:
     return _judgment(rec, relevance, label, sublabel, confidence, facets, unique_keep_order(reasons), evidence, "heuristic pre-screen")
 
 
+def enforce_confidence_gate(judgment: dict) -> dict:
+    """A low-confidence direct judgment may enter review, never ``keep``."""
+    if judgment.get("label") == "keep" and float(judgment.get("confidence", 0.0)) < 0.60:
+        judgment["label"] = "maybe"
+        judgment["sublabel"] = "insufficient_info"
+        judgment["reason_codes"] = unique_keep_order((judgment.get("reason_codes") or []) + ["R6"])
+        note = "confidence < 0.60; downgraded from keep for review"
+        judgment["notes"] = (judgment.get("notes", "") + " | " if judgment.get("notes") else "") + note
+    return judgment
+
+
 def _judgment(rec, relevance, label, sublabel, confidence, facets, reason_codes, evidence, notes):
-    return {
+    judgment = {
         "id": rec["id"],
         "relevance": relevance,
         "label": label,
@@ -913,6 +1028,7 @@ def _judgment(rec, relevance, label, sublabel, confidence, facets, reason_codes,
         "notes": notes,
         "judged_by": "heuristic",
     }
+    return enforce_confidence_gate(judgment)
 
 
 # ---------------------------------------------------------------------------
@@ -941,35 +1057,70 @@ class UnionFind:
             self.rank[ra] += 1
 
 
+def _title_pair_compatible(records, i, j) -> bool:
+    """Title evidence cannot override contradictory publication metadata."""
+    a, b = records[i], records[j]
+    if a["doi"] and b["doi"] and a["doi"] != b["doi"]:
+        # A repository preprint and its formally published version commonly
+        # have different DOIs.  Permit that explicit cross-version pair (the
+        # bundled mini case exercises it), but never merge two ordinary records
+        # with contradictory DOIs on title evidence alone.
+        if not (a["is_preprint"] != b["is_preprint"]):
+            return False
+    if a["year"] and b["year"] and abs(a["year"] - b["year"]) > 2:
+        return False
+    return True
+
+
+def _title_cluster_compatible(uf, records, i, j) -> bool:
+    """Prevent an id-less record from bridging two conflicting DOI/year groups."""
+    ri, rj = uf.find(i), uf.find(j)
+    if ri == rj:
+        return True
+    left = [k for k in range(len(records)) if uf.find(k) == ri]
+    right = [k for k in range(len(records)) if uf.find(k) == rj]
+    return all(_title_pair_compatible(records, a, b) for a in left for b in right)
+
+
 def cluster_versions(records):
     n = len(records)
     uf = UnionFind(n)
-    buckets = {}
+    id_buckets = {}
+    title_buckets = {}
 
-    def add(key, idx):
+    def add(buckets, key, idx):
         if not key:
             return
         buckets.setdefault(key, []).append(idx)
 
     for i, rec in enumerate(records):
         if rec["doi"]:
-            add("doi:" + rec["doi"], i)
+            add(id_buckets, "doi:" + rec["doi"], i)
         if rec["arxiv_id"]:
-            add("arxiv:" + rec["arxiv_id"], i)
+            add(id_buckets, "arxiv:" + rec["arxiv_id"], i)
         if rec["pmid"]:
-            add("pmid:" + rec["pmid"], i)
+            add(id_buckets, "pmid:" + rec["pmid"], i)
         if rec["title_key"] and len(rec["title_key"]) >= 18:
-            add("title:" + rec["title_key"] + "|" + rec["first_author_key"], i)
+            add(title_buckets, "title:" + rec["title_key"] + "|" + rec["first_author_key"], i)
 
-    for idxs in buckets.values():
+    # Shared identifiers are decisive.  Title-based evidence is handled
+    # separately so that conflicting DOIs or clearly incompatible years remain
+    # distinct works.
+    for idxs in id_buckets.values():
         for j in idxs[1:]:
             uf.union(idxs[0], j)
+
+    for idxs in title_buckets.values():
+        for offset, i in enumerate(idxs):
+            for j in idxs[offset + 1:]:
+                if uf.find(i) != uf.find(j) and _title_cluster_compatible(uf, records, i, j):
+                    uf.union(i, j)
 
     # Conservative fuzzy title matching when author + year also agree.
     if n <= 400:
         for i in range(n):
             for j in range(i + 1, n):
-                if uf.find(i) == uf.find(j):
+                if uf.find(i) == uf.find(j) or not _title_pair_compatible(records, i, j):
                     continue
                 ti, tj = records[i]["title_key"], records[j]["title_key"]
                 if min(len(ti), len(tj)) < 10:
@@ -977,14 +1128,11 @@ def cluster_versions(records):
                 ai, aj = records[i]["first_author_key"], records[j]["first_author_key"]
                 if ai and aj and ai != aj:
                     continue
-                yi, yj = records[i]["year"], records[j]["year"]
-                if yi and yj and abs(yi - yj) > 2:
-                    continue
                 ratio = difflib.SequenceMatcher(None, ti, tj).ratio()
                 min_len = min(len(ti), len(tj))
                 prefix_threshold = 10 if (CJK_RE.search(ti) or CJK_RE.search(tj)) else 18
                 prefix = (ti.startswith(tj) or tj.startswith(ti)) and min_len >= prefix_threshold
-                if ratio >= 0.94 or prefix:
+                if (ratio >= 0.94 or prefix) and _title_cluster_compatible(uf, records, i, j):
                     uf.union(i, j)
 
     groups = {}
@@ -1005,8 +1153,13 @@ def cluster_versions(records):
         )
         canonical_idx = members_sorted[0]
         canonical = records[canonical_idx]
+        group_seed = canonical["doi"] or canonical["title_key"] or canonical["id"]
+        # Distinct conflict-separated clusters may share a title or DOI-less
+        # canonical key.  Member ids keep their public group ids unique and
+        # deterministic instead of accidentally re-joining them downstream.
+        member_key = "|".join(sorted(records[i]["id"] for i in members))
         group_id = "VG" + hashlib.sha1(
-            (canonical["doi"] or canonical["title_key"] or canonical["id"]).encode("utf-8")
+            (group_seed + "|" + member_key).encode("utf-8")
         ).hexdigest()[:8]
         for i in members:
             records[i]["version_group"] = group_id
@@ -1086,27 +1239,109 @@ def normalize_sublabel(value, label):
     return defaults.get(label, "out_of_scope")
 
 
-def load_judgments(path: Path):
+def load_judgments(path: Path, expected_case_id=None, return_report=False):
+    """Load judgments without turning bad input into a crash or a false ``ok``.
+
+    The original one-argument API still returns an id mapping.  The pipeline
+    asks for ``return_report`` so malformed JSON and case-id failures can be
+    disclosed in the result.  Top-level arrays remain accepted for backwards
+    compatibility, but cannot provide case-id verification.
+    """
+    report = {
+        "path": str(path) if path else "",
+        "attempted": bool(path),
+        "status": "missing",
+        "case_id": "",
+        "case_id_verified": False,
+        "loaded": 0,
+        "error": "",
+    }
+
+    def done(out):
+        return (out, report) if return_report else out
+
     if not path or not path.exists():
-        return {}
-    data = load_json(path)
+        report["error"] = "judgments file not found" if path else "no judgments file supplied"
+        return done({})
+    try:
+        data = load_json(path)
+    except Exception as exc:
+        report["status"] = "error"
+        report["error"] = f"could not read judgments JSON: {type(exc).__name__}: {exc}"
+        return done({})
+
     if isinstance(data, dict):
+        judgment_case_id = norm_space(first_value(data, ("case_id", "caseId")))
+        report["case_id"] = judgment_case_id
+        if expected_case_id is not None:
+            if not judgment_case_id:
+                report["status"] = "rejected"
+                report["error"] = "judgments.case_id is required and must match the input case"
+                return done({})
+            if str(judgment_case_id) != str(expected_case_id):
+                report["status"] = "rejected"
+                report["error"] = (
+                    f"judgments.case_id mismatch: {judgment_case_id!r} != {str(expected_case_id)!r}"
+                )
+                return done({})
+            report["case_id_verified"] = True
         items = data.get("judgments") or data.get("decisions") or data.get("items") or []
         if isinstance(items, dict):
-            items = [dict(v, id=k) for k, v in items.items()]
+            mapped = []
+            for key, value in items.items():
+                if isinstance(value, dict):
+                    mapped.append(dict(value, id=key))
+            items = mapped
     elif isinstance(data, list):
+        # Legacy public input shape: a bare list has no top-level case_id.
         items = data
+        report["case_id_verified"] = False
     else:
-        items = []
+        report["status"] = "error"
+        report["error"] = "judgments JSON must be an object or a list"
+        return done({})
+
+    if not isinstance(items, list):
+        report["status"] = "error"
+        report["error"] = "judgments/items/decisions must be a list or id mapping"
+        return done({})
+
     out = {}
+    invalid_items = 0
     for item in items:
         if not isinstance(item, dict):
+            invalid_items += 1
             continue
         rec_id = norm_space(first_value(item, ("id", "paper_id", "candidate_id", "record_id")))
         if not rec_id:
+            invalid_items += 1
             continue
         out[rec_id] = item
-    return out
+    report["loaded"] = len(out)
+    report["invalid_items"] = invalid_items
+    report["status"] = "ok"
+    return done(out)
+
+
+def heuristic_judgment_fingerprint(raw: dict) -> str:
+    fields = (
+        "id", "relevance", "label", "sublabel", "confidence", "facets",
+        "reason_codes", "evidence", "notes",
+    )
+    payload = {key: raw.get(key) for key in fields}
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return sha256_bytes(encoded.encode("utf-8"))
+
+
+def is_unmodified_heuristic_judgment(raw: dict) -> bool:
+    """Recognize an unconfirmed prepare template, including legacy templates."""
+    # Changing labels while leaving the prefill note is not explicit reviewer
+    # confirmation either.  Replacing that note is the documented confirmation
+    # step; the fingerprint additionally recognizes a byte-for-byte template.
+    if norm_space(raw.get("notes")).startswith("PREFILLED BY HEURISTIC"):
+        return True
+    fingerprint = norm_space(raw.get("_heuristic_fingerprint"))
+    return bool(fingerprint and fingerprint == heuristic_judgment_fingerprint(raw))
 
 
 def merge_judgment(rec, raw, ctx):
@@ -1158,7 +1393,7 @@ def merge_judgment(rec, raw, ctx):
         quote = best_sentence(rec["abstract"] or rec["title"], ctx.qterms)
         if quote:
             clean_evidence = [{"field": "abstract" if rec["abstract"] else "title", "quote": quote}]
-    return {
+    judgment = {
         "id": rec["id"],
         "relevance": relevance,
         "label": label,
@@ -1170,6 +1405,7 @@ def merge_judgment(rec, raw, ctx):
         "notes": norm_space(raw.get("notes") or raw.get("note")),
         "judged_by": "agent",
     }
+    return enforce_confidence_gate(judgment)
 
 
 # ---------------------------------------------------------------------------
@@ -1201,11 +1437,16 @@ def design_score(rec, ctx):
     return 0.45
 
 
-def method_score(judgment, rec):
+def method_score(judgment, rec, ctx=None):
     facet = judgment["facets"].get("method", "unknown")
     mapping = {"match": 1.0, "partial": 0.55, "mismatch": 0.10, "unknown": 0.5}
     score = mapping.get(facet, 0.5)
-    if rec["is_review"] and not judgment.get("context_wants_review"):
+    if ctx is not None:
+        wants_review = ctx.wants_review
+    else:
+        # Preserve the original two-argument public helper behaviour.
+        wants_review = bool(judgment.get("context_wants_review", False))
+    if rec["is_review"] and not wants_review:
         score = min(score, 0.6)
     return score
 
@@ -1243,7 +1484,7 @@ def compute_score(rec, judgment, ctx):
     parts = {
         "relevance": rel,
         "design": design_score(rec, ctx),
-        "method": method_score(judgment, rec),
+        "method": method_score(judgment, rec, ctx),
         "recency": recency_score(rec, ctx),
         "evidence": evidence_score(rec),
         "metadata": rec["metadata_completeness"],
@@ -1254,6 +1495,24 @@ def compute_score(rec, judgment, ctx):
         # any retained record; label group is the primary sort key anyway.
         score = min(score, 59.0)
     return round(score, 2), {k: round(v, 4) for k, v in parts.items()}
+
+
+def assign_tie_groups(rows):
+    """Assign one stable id per (label, score), even if rows are non-adjacent."""
+    counts = {}
+    for row in rows:
+        key = (row["label"], row["score"])
+        counts[key] = counts.get(key, 0) + 1
+    assigned = {}
+    for row in rows:
+        key = (row["label"], row["score"])
+        if counts[key] <= 1:
+            row["tie_group"] = None
+            continue
+        if key not in assigned:
+            assigned[key] = f"T{len(assigned) + 1:02d}"
+        row["tie_group"] = assigned[key]
+    return rows
 
 
 def reason_text(judgment, rec, ctx):
@@ -1393,17 +1652,32 @@ def run(case_path: Path, out_dir: Path, task_path: Path | None, judgments_path: 
     out_dir.mkdir(parents=True, exist_ok=True)
 
     clusters = cluster_versions(records) if records else []
-    raw_judgments = load_judgments(judgments_path) if judgments_path else {}
+    # Prepare is always a fresh heuristic baseline.  Reading the default work
+    # path here would silently resurrect stale judgments from an earlier case.
+    effective_judgments_path = None if stage == "prepare" else judgments_path
+    raw_judgments, judgment_report = load_judgments(
+        effective_judgments_path, expected_case_id=ctx.case_id, return_report=True
+    )
+    judgment_report["requested_path"] = str(judgments_path) if judgments_path else ""
+    judgment_report["ignored_for_prepare"] = bool(stage == "prepare" and judgments_path)
 
     judgments = {}
     unjudged = []
+    unmodified_template = []
     for rec in records:
         raw = raw_judgments.get(rec["id"]) or raw_judgments.get(rec.get("input_id"))
+        if raw and is_unmodified_heuristic_judgment(raw):
+            unmodified_template.append(rec["id"])
+            raw = None
         if raw:
             judgments[rec["id"]] = merge_judgment(rec, raw, ctx)
+            # Invalid/incomplete agent rows still count as heuristic-only.
+            if judgments[rec["id"]]["judged_by"] == "heuristic":
+                unjudged.append(rec["id"])
         else:
             unjudged.append(rec["id"])
             judgments[rec["id"]] = heuristic_judgment(rec, ctx)
+    judgment_report["unmodified_template_ids"] = unmodified_template
 
     # Version-level judgment transfer: a canonical record inherits the best
     # judgment available in its version group when it has none of its own.
@@ -1417,10 +1691,15 @@ def run(case_path: Path, out_dir: Path, task_path: Path | None, judgments_path: 
                     RELEVANCE_ORDER[judgments[r["id"]]["relevance"]] * -1,
                     judgments[r["id"]]["confidence"],
                 ))
-                transferred = dict(judgments[donor["id"]])
+                transferred = copy.deepcopy(judgments[donor["id"]])
                 transferred["id"] = canonical["id"]
                 transferred["judged_by"] = "version_transfer"
-                transferred["notes"] = f"transferred from {donor['id']} in the same version group"
+                for evidence in transferred.get("evidence", []):
+                    # A donor quote may not occur verbatim in the canonical
+                    # version.  Keep its provenance explicit rather than
+                    # presenting it as a quote from the canonical record.
+                    evidence["source_id"] = donor["id"]
+                transferred["notes"] = f"transferred from {donor['id']} in the same version group; evidence source_id={donor['id']}"
                 judgments[canonical["id"]] = transferred
 
     # Duplicate members are excluded as separate works but keep their own row.
@@ -1499,15 +1778,9 @@ def run(case_path: Path, out_dir: Path, task_path: Path | None, judgments_path: 
     for i, row in enumerate(rows, 1):
         row["rank"] = i
 
-    # Tie groups within the same label and identical score.
-    tie_id = 0
-    prev = None
-    for row in rows:
-        key = (row["label"], row["score"])
-        if key != prev:
-            tie_id += 1
-            prev = key
-        row["tie_group"] = f"T{tie_id:02d}" if sum(1 for r in rows if (r["label"], r["score"]) == key) > 1 else None
+    # Tie groups within the same label and identical score.  The sort also uses
+    # exclusion sublabel, so equal scores need not be adjacent.
+    assign_tie_groups(rows)
 
     for row in rows:
         row.pop("_title_key", None)
@@ -1541,12 +1814,28 @@ def run(case_path: Path, out_dir: Path, task_path: Path | None, judgments_path: 
         uncertainty.append("候选集为空：未做任何相关性判断，也未补造文献。")
     if counts["missing_abstract"]:
         uncertainty.append(f"{counts['missing_abstract']} 条记录缺少可引用的摘要证据，相关判断置信度较低。")
+    if counts["missing_title"]:
+        uncertainty.append(f"{counts['missing_title']} 条记录缺少标题；标题保持 missing，未使用摘要截断冒充。")
     if counts["missing_year"]:
         uncertainty.append(f"{counts['missing_year']} 条记录缺少年份，时间范围判断无法执行。")
     if counts["duplicates_merged"]:
         uncertainty.append(f"{counts['duplicates_merged']} 条重复/版本记录已归并；归并依据见 duplicates。")
     if conflicts:
         uncertainty.append(f"{len(conflicts)} 条记录存在输入标注冲突，已升级人工复核。")
+    if judgment_report["status"] in ("error", "rejected"):
+        uncertainty.append(
+            f"Judgments were not used ({judgment_report['error']}); heuristic fallback is marked partial."
+        )
+    if unmodified_template:
+        uncertainty.append(
+            f"{len(unmodified_template)} 条未修改的 heuristic judgment_template 未计为 agent 判断。"
+        )
+    judgment_case_unverified = bool(
+        judgment_report["attempted"] and judgment_report["status"] == "ok"
+        and judgment_report["loaded"] and not judgment_report["case_id_verified"]
+    )
+    if judgment_case_unverified:
+        uncertainty.append("Legacy judgment list has no judgments.case_id; decisions are retained but status is partial.")
     if unjudged:
         uncertainty.append(f"{len(unjudged)} 条记录未获得 agent 判断，使用启发式预筛结果，已标记 judged_by=heuristic。")
     if not ctx.question:
@@ -1557,7 +1846,7 @@ def run(case_path: Path, out_dir: Path, task_path: Path | None, judgments_path: 
     status = "ok"
     if not records:
         status = "empty"
-    elif unjudged or counts["missing_abstract"] or conflicts:
+    elif unjudged or counts["missing_abstract"] or counts["missing_title"] or conflicts or judgment_case_unverified:
         status = "partial"
 
     notes_text = " | ".join(uncertainty) if uncertainty else (
@@ -1600,6 +1889,7 @@ def run(case_path: Path, out_dir: Path, task_path: Path | None, judgments_path: 
             "mode": "finite candidate-set screening; no live database retrieval",
         },
         "counts": counts,
+        "judgment_input": judgment_report,
         "metrics": metrics,
         "candidates": rows,
         "ranked_candidates": rows,
@@ -1649,7 +1939,12 @@ def run(case_path: Path, out_dir: Path, task_path: Path | None, judgments_path: 
                 "at": now_iso(),
                 "action": "screen_and_rank",
                 "skill_version": VERSION,
-                "judgment_source": str(judgments_path) if judgments_path and Path(judgments_path).exists() else "heuristic_only",
+                "judgment_source": (
+                    str(effective_judgments_path)
+                    if any(j["judged_by"] == "agent" for j in judgments.values())
+                    else "heuristic_only"
+                ),
+                "judgment_status": judgment_report["status"],
                 "stage": stage,
                 "record_count": len(records),
                 "weights": WEIGHTS,
@@ -1876,7 +2171,7 @@ def write_judgment_template(ctx, records, judgments, path: Path):
     items = []
     for rec in records:
         j = judgments[rec["id"]]
-        items.append({
+        item = {
             "id": rec["id"],
             "relevance": j["relevance"],
             "label": j["label"],
@@ -1886,11 +2181,14 @@ def write_judgment_template(ctx, records, judgments, path: Path):
             "reason_codes": j["reason_codes"],
             "evidence": j["evidence"],
             "notes": "PREFILLED BY HEURISTIC — verify against the abstract and correct if needed.",
-        })
+        }
+        item["_heuristic_fingerprint"] = heuristic_judgment_fingerprint(item)
+        items.append(item)
     dump_json({
         "case_id": ctx.case_id,
         "instructions": [
-            "Review every candidate against the research question and criteria.",
+            "Review every candidate against the research question and criteria; keep case_id unchanged.",
+            "Replace the PREFILLED BY HEURISTIC note after review. Untouched fingerprinted rows remain heuristic/partial.",
             "Do not rely on title keywords; check object, population, method, outcome and time range.",
             "Quote a verbatim sentence from the title/abstract in evidence[0].quote.",
             "Allowed label: keep | maybe | exclude. Allowed relevance: direct | indirect | irrelevant.",

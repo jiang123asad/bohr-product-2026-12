@@ -31,9 +31,14 @@ title-only entry). Deduplication:
 2. near-identical title (similarity ≥0.97) + first-author last name + year
    difference ≤1.
 
-Each group produces one denominator entry. `source_ids` keeps every raw id;
-`reference_set.duplicate_groups` lists the members. The representative is the
-first eligible member; if all members are ineligible, the first member.
+Different non-empty DOIs are a hard deduplication conflict, including when a
+title-only entry could otherwise bridge two DOI groups. Each group produces one
+denominator entry. `source_ids` keeps every raw id;
+`reference_set.duplicate_groups` lists the members and preserves per-member
+retraction/withdrawal flags (`retracted`, `retracted_member_ids`, `member_flags`).
+The representative is the first eligible member; if all members are ineligible,
+the first member. Nested `reference_set.references` lists may contain bare title
+strings as well as objects.
 
 ## 3. Eligibility and the denominator
 
@@ -60,22 +65,33 @@ records, and supplemental search never changes it.
 
 Retrieved records are normalised like references: DOI lowercase and stripped of
 resolver prefixes, arXiv version removed, PMID digits, title NFKC/lower/punctuation
-stripped, authors parsed, year parsed. A retrieval record also keeps `source`,
-`query_id`, `query`, `field`, `phase` and `round`.
+stripped, authors parsed, year parsed. Crossref `response.message.items` and
+EuropePMC `resultList.result` envelopes are supported, including Crossref
+`published.date-parts` and EuropePMC `pubYear`. Non-conflicting internal record
+ids retain the legacy `phase:source_id` form; collisions receive unit/record
+index suffixes, so identical source ids in different queries never overwrite
+one another. A retrieval record also keeps `source`, `query_id`, `query`, `field`,
+`phase` and `round`.
 
-### 4.2 Ladder
+### 4.2 Conflict filter and ladder
+
+Before matching, discard every candidate with a different non-empty DOI,
+a different known first-author surname, or a known year difference >1. Then
+select from **all** remaining candidates:
 
 1. **Identifier exact** — DOI, then PMID, then arXiv. Confidence 0.99.
-2. **Title exact** — normalised title equal, first-author last names compatible
-   when both exist, year difference ≤1 when both exist. Confidence 0.95.
-3. **Fuzzy** — `max(SequenceMatcher ratio, token Jaccard)` ≥0.92, author/year
-   compatible. Confidence `0.80 + 2×(sim − 0.92)`, capped at 0.96.
+2. **Title exact** — normalised title equal, first-author surnames compatible,
+   year difference ≤1, and author/year present on both sides. Confidence 0.95.
+3. **Fuzzy** — `max(SequenceMatcher ratio, token Jaccard)` ≥0.92 with author/year
+   present on both sides. Confidence `0.80 + 2×(sim − 0.92)`, capped at 0.96.
 4. **Title-only review** — similarity ≥0.96 but author or year missing on one
-   side. Confidence 0.70, `needs_review=true`.
+   side. Confidence 0.70, `needs_review=true`. The same hard-conflict filter
+   applies, so title-only never overrides an author/DOI/year conflict.
 
 A hit keeps up to five matching record ids, the method, source and query. Exact
-identifier wins even when the title differs; that is a metadata conflict, not a
-miss.
+identifier wins even when the title differs, but not through a hard metadata
+conflict. Missing author/year can never produce `title_author_year_exact` or the
+higher-confidence fuzzy method.
 
 ### 4.3 Best candidate for misses
 
@@ -120,7 +136,8 @@ apply.
 The reference declares `source_db` (or `indexed_in`) and that source exists in
 the run but has status `timeout`, `rate_limited`, `permission_denied` or `error`.
 Evidence: source, status, error. Fix: retry the source and merge its records.
-The source failure is also a separate `retrieval.source_status` row.
+The source failure is also a separate `retrieval.source_status` row. This
+attribution works even when the failed request has no query text or query id.
 
 ### 6.3 `source_gap`
 
@@ -132,8 +149,8 @@ otherwise the Skill does not guess.
 ### 6.4 `field_restriction`
 
 A title-only query has query terms that appear in the reference abstract but not
-its title (`query_in_abstract ≥ 0.8`, title coverage ≤0.4). Evidence: query id,
-field, title coverage. Fix: search title+abstract for that query.
+its title (`query_in_abstract ≥ 0.8`, `query_in_title ≤0.4`). Evidence: query id,
+field, query-in-title coverage. Fix: search title+abstract for that query.
 
 ### 6.5 `query_term_gap`
 
@@ -179,12 +196,20 @@ Outputs:
 - `per_round`: round number, aggregated new hits, queries.
 - `new_hits`: all references first found by supplemental search.
 - `coverage_before`, `coverage_after`, `absolute_gain`, `relative_gain`, all on
-  the fixed denominator.
-- `stop_rule`: first round with zero new hits → `no_new_hits`; else last gain
-  <0.01 → `below_threshold`; else `end_of_log`.
+  the fixed denominator. For compatibility these top-level after/gain values are
+  explicitly `coverage_after_scope=full_log`; `full_log` contains the same view.
+- `coverage_at_stop`, `hits_at_stop`, `new_hits_at_stop`, and the corresponding
+  at-stop gains/query/round lists apply the stopping prefix without discarding
+  later supplied evidence from the full-log view.
+- Every round has `marginal_gain = new_hit_count / denominator` in [0,1]. The
+  first successful round with zero gain stops with `no_new_hits`; the first with
+  gain <0.01 stops with `below_threshold`. Failed, partial or unparsed rounds
+  are not saturation evidence and cannot trigger either stop. Otherwise the
+  decision is `end_of_log`.
 
 A query that returns records already found by main search has `new_hit_count=0`.
-It is not reported as a gain.
+It is not reported as a gain. With an empty denominator, gain/coverage values
+are null and no saturation is claimed; report rendering still succeeds.
 
 ## 8. Status and counts
 

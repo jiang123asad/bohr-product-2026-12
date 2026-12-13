@@ -4,10 +4,11 @@
 
 | 文件 | 内容 |
 |---|---|
-| `versions/v*.svg` | 每轮版本快照 |
-| `figure.svg` | 最终版本 |
-| `figure.png` | 最终预览 |
-| `diff.patch` | 逐轮 unified diff |
+| `versions/*` | 每轮已提交版本快照；保持输入对应的 SVG/PNG/JPEG 真实格式 |
+| `figure.svg` | SVG 输入的最终版本；栅格输入不要求此文件 |
+| `figure.png` | SVG 最终预览，或 PNG 输入的最终图 |
+| `figure.jpg` | JPEG 输入的最终图；不伪装成 PNG/SVG |
+| `diff.patch` | SVG base→final unified diff；raster 中指向像素证明 |
 | `version_manifest.json` | 版本链与哈希 |
 | `changes.json` | edit 级结果 |
 | `result.json` | 标准结果契约 |
@@ -35,17 +36,18 @@
 
 ## 状态语义
 
-- `ok`：核心产物齐全，独立校验通过，没有未解决项。
-- `partial`：核心产物存在，但有标注/标定/格式降级或未解决项；必须在 `uncertainty` 说明。
+- `ok`：全部必需编辑完成，核心产物齐全且渲染/真实格式可读，独立校验通过，契约必需字段均已映射，没有未解决项。
+- `partial`：核心产物可能存在，但有必需编辑失败/轮次回滚、渲染失败、格式降级、契约必需字段 `unmapped` 或其他未解决项；必须在 `uncertainty`/`validation` 说明。
 - `empty`：没有可用输入；不生成假图。
 - `error`：输入不可读/结构错误；尽量写 `result.json`，`validate.py` 退出 1。
 
 ## 契约处理
 
 - `case.json` 的 `output_contract` **原样复制**到 `result.json`。
-- 能识别的键写入对应字段；不能识别的键保留 `null`，并在 `contract_compliance.unmapped` 列出。
+- 能识别的键写入对应字段；`diff` 显式映射为 `diff.patch`。
+- 不能识别的必需键保留 `null`，列入 `contract_compliance.unmapped`/`required_unmapped`，并使整体状态不得为 `ok`。
 - 不擅自改契约键名，不把未产出的文件写进 `artifacts`。
 
 ## 校验
 
-`validate.py` 检查：产物存在、sha256、契约原样、问题覆盖、SVG/PNG 尺寸/DPI、任务专用不变量（几何哈希/统计重算/标定/格式读取）。结构错误退出码 1。
+`validate.py` 检查产物存在、sha256、契约原样与必需映射、版本父链/回滚一致性、SVG 保护子树与目标外字节、PNG 全通道像素、JPEG 真实格式和编码漂移，以及渲染结果与整体状态。结构或验收错误退出码 1。

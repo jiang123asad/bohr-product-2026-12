@@ -89,10 +89,10 @@
       "title": "科研绘图·局部修改与连续版本保护",
       "track": "graphics",
       "package": "submission/graphics/challenge-0000dcf9",
-      "files": 13,
-      "bytes": 110321,
+      "files": 15,
+      "bytes": 162809,
       "selftest": "PASS",
-      "skill_sha256": "8ad0a2d261916006e028010468459bbc95074961abdef156ea050607b2333f4e"
+      "skill_sha256": "1f24bba76ee1ab1dbfdf706624eb161bcbdcebc1b8258968cba9be76e00b3e06"
     },
     {
       "id": "challenge-1233bebf",
@@ -389,10 +389,10 @@
       "title": "Reviewing Research Methods and Statistics",
       "track": "review",
       "package": "submission/review/challenge-9e7302fd",
-      "files": 16,
-      "bytes": 105063,
+      "files": 17,
+      "bytes": 129772,
       "selftest": "PASS",
-      "skill_sha256": "a791cd9a714a8617639992504ff227869d78d4d2211ddf28bc85804b4000a5a8"
+      "skill_sha256": "3bd04212424ae8ce6dad1d84ee38363cb42c0ccacaab50d84e63e45295ac2810"
     },
     {
       "id": "challenge-cbe96f01",
@@ -410,9 +410,9 @@
       "track": "search",
       "package": "submission/search/challenge-0467f5db",
       "files": 15,
-      "bytes": 162540,
+      "bytes": 203587,
       "selftest": "PASS",
-      "skill_sha256": "3ca56c3b077126b7db3d54aa5d5c725b6a364907ccb838a16c51a51ab4381d03"
+      "skill_sha256": "172306a51b049a44931e0556518e187a0bf0ae13fa3eb8071636bb9eccc4e4d0"
     },
     {
       "id": "challenge-1e85736f",
@@ -429,10 +429,10 @@
       "title": "文献筛选与智能排序",
       "track": "search",
       "package": "submission/search/challenge-2dd1f64c",
-      "files": 20,
-      "bytes": 168745,
+      "files": 21,
+      "bytes": 206457,
       "selftest": "PASS",
-      "skill_sha256": "d5f93ef4735faaf0f0845f9c83995064728dee23f9ac6649a68381e1c65ca996"
+      "skill_sha256": "61b8ab7e76c4ee3462acca61364cc9edc719a5678ef98e07ed3e6a8a656d3ec0"
     },
     {
       "id": "challenge-5c918ff0",
@@ -530,9 +530,9 @@
       "track": "writing",
       "package": "submission/writing/challenge-44dab433",
       "files": 17,
-      "bytes": 113902,
+      "bytes": 172538,
       "selftest": "PASS",
-      "skill_sha256": "27b93cbe88e3e999b8b7f2d6f1a0e4c4a0d01a31720d4a05384fe148a748b06f"
+      "skill_sha256": "3e5e205d5ba0a2bca3ce0cd5e08c03585ae78c3523ba8bf018a7622ac8137a06"
     },
     {
       "id": "challenge-4ca18f1d",

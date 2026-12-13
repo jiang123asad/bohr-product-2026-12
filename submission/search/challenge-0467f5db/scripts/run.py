@@ -25,12 +25,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 CHALLENGE_ID = "challenge-0467f5db"
 
 TITLE_KEYS = ("title", "article_title", "paper_title", "document_title", "display_name")
 ABSTRACT_KEYS = ("abstract", "summary", "abstract_text", "description")
-YEAR_KEYS = ("year", "publication_year", "published_year", "pub_year")
+YEAR_KEYS = ("year", "publication_year", "published_year", "pub_year", "pubYear",
+             "publicationYear", "publication_date", "published", "issued",
+             "published_print", "published_online")
 DOI_KEYS = ("doi", "DOI", "paper_doi")
 ARXIV_KEYS = ("arxiv_id", "arxiv", "arxivId", "eprint", "eprint_id")
 PMID_KEYS = ("pmid", "pubmed_id", "PMID")
@@ -68,8 +70,16 @@ STATUS_MAP = {
     "permission_denied": "permission_denied", "unauthorized": "permission_denied",
     "forbidden": "permission_denied", "403": "permission_denied",
     "error": "error", "failed": "error", "failure": "error", "exception": "error",
-    "unavailable": "error",
+    "unavailable": "error", "connection_error": "error",
+    "unparsed": "unparsed", "parse_error": "unparsed",
 }
+
+API_RECORD_PATHS = (
+    ("response", "message", "items"),
+    ("message", "items"),
+    ("response", "resultList", "result"),
+    ("resultList", "result"),
+)
 
 STOPWORDS = set("""
 a an and are as at be by for from has have in into is it its of on or that the their
@@ -165,7 +175,25 @@ def pick(raw: dict, keys):
 
 
 def parse_year(value):
-    if value is None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, dict):
+        for key in ("year", "publication_year", "published_year", "pub_year", "pubYear"):
+            if key in value:
+                year = parse_year(value[key])
+                if year is not None:
+                    return year
+        for key in ("date-parts", "date_parts", "date"):
+            if key in value:
+                year = parse_year(value[key])
+                if year is not None:
+                    return year
+        return None
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            year = parse_year(item)
+            if year is not None:
+                return year
         return None
     if isinstance(value, (int, float)):
         year = int(value)
@@ -246,8 +274,44 @@ def last_name_set(authors):
     return {first_author_key([a]) for a in authors or [] if first_author_key([a])}
 
 
+def explicit_failure(meta, _depth=0) -> bool:
+    """Recognise explicit API failure flags, including a response wrapper."""
+    if not isinstance(meta, dict):
+        return False
+    for key in ("success", "ok"):
+        if key not in meta:
+            continue
+        value = meta[key]
+        if value is False or (isinstance(value, str) and value.strip().lower() in
+                              ("false", "no", "failed", "failure", "0")):
+            return True
+    response = meta.get("response")
+    return _depth < 2 and isinstance(response, dict) and explicit_failure(response, _depth + 1)
+
+
+def retrieval_error(meta) -> str:
+    """Extract an error string without stringifying Crossref's message object."""
+    if not isinstance(meta, dict):
+        return ""
+    error = norm_space(pick(meta, ("error", "error_message"))[0])
+    message = meta.get("message")
+    if not error and isinstance(message, str):
+        error = norm_space(message)
+    response = meta.get("response")
+    if isinstance(response, dict):
+        nested = norm_space(pick(response, ("error", "error_message"))[0])
+        if not nested and explicit_failure(response) and isinstance(response.get("message"), str):
+            nested = norm_space(response.get("message"))
+        error = error or nested
+    return error
+
+
 def norm_status(raw, has_records: bool, error: str = "") -> str:
+    if raw is False:
+        return "error"
     text = norm_space(raw).lower().replace(" ", "_").replace("-", "_")
+    if text in ("false", "no", "0"):
+        return "error"
     if text in STATUS_MAP:
         return STATUS_MAP[text]
     if error:
@@ -328,6 +392,14 @@ def dict_of_records(value) -> bool:
 # Reference set
 # ---------------------------------------------------------------------------
 
+def reference_rows(value):
+    """Keep both object references and bare title strings."""
+    if not isinstance(value, list):
+        return None
+    return [{"title": x} if isinstance(x, str) else dict(x)
+            for x in value if isinstance(x, (str, dict))]
+
+
 def extract_reference_source(case):
     """Return (raw_references, meta)."""
     if not isinstance(case, dict):
@@ -337,9 +409,7 @@ def extract_reference_source(case):
         if value in (None, "", [], {}):
             continue
         if isinstance(value, list):
-            if all(isinstance(x, str) for x in value):
-                return [{"title": x} for x in value], {"container": key}
-            return [dict(x) for x in value if isinstance(x, dict)], {"container": key}
+            return reference_rows(value), {"container": key}
         if isinstance(value, dict):
             list_keys = ("references", "records", "items", "studies", "papers",
                          "included_studies", "known_references", "gold_set", "results", "data")
@@ -347,7 +417,7 @@ def extract_reference_source(case):
                 item = value.get(list_key)
                 if isinstance(item, list):
                     meta = {k: v for k, v in value.items() if k != list_key}
-                    return [dict(x) for x in item if isinstance(x, dict)], {**meta, "container": key}
+                    return reference_rows(item), {**meta, "container": key}
                 if dict_of_records(item):
                     meta = {k: v for k, v in value.items() if k != list_key}
                     out = []
@@ -368,8 +438,8 @@ def extract_reference_source(case):
         for key in REFERENCE_CONTAINER_KEYS:
             value = review.get(key)
             if isinstance(value, list):
-                return [dict(x) for x in value if isinstance(x, dict)], {"container": f"review.{key}",
-                                                                        "review_title": review.get("title") or review.get("name")}
+                return reference_rows(value), {"container": f"review.{key}",
+                                               "review_title": review.get("title") or review.get("name")}
     return [], {}
 
 
@@ -400,6 +470,7 @@ def normalize_reference(raw, index):
         included = included.strip().lower() not in ("false", "no", "excluded", "0")
     reason = norm_space(raw.get("exclusion_reason") or raw.get("reason") or "")
     status_raw = norm_space(pick(raw, ("status", "publication_status", "record_status"))[0]).lower()
+    retraction_flag = status_raw in ("retracted", "withdrawn") or raw.get("is_retracted") is True
     ineligible = False
     if raw.get("excluded") is True or raw.get("eligible") is False or included is False:
         ineligible = True
@@ -429,6 +500,8 @@ def normalize_reference(raw, index):
         "keywords": raw.get("keywords") or [],
         "included": not ineligible,
         "ineligible_reason": reason,
+        "publication_status": status_raw,
+        "is_retracted": retraction_flag,
         "full_text_available": raw.get("full_text_available", None),
         "raw_index": index,
         "matchable": bool(title or doi or pmid or arxiv),
@@ -444,6 +517,7 @@ def normalize_reference(raw, index):
 def dedup_references(refs):
     n = len(refs)
     parent = list(range(n))
+    group_dois = [{r["doi"]} if r["doi"] else set() for r in refs]
 
     def find(x):
         while parent[x] != x:
@@ -453,8 +527,13 @@ def dedup_references(refs):
 
     def union(a, b):
         ra, rb = find(a), find(b)
-        if ra != rb:
-            parent[rb] = ra
+        if ra == rb:
+            return
+        # A title-only bridge must never combine two different DOI groups.
+        if group_dois[ra] and group_dois[rb] and group_dois[ra].isdisjoint(group_dois[rb]):
+            return
+        parent[rb] = ra
+        group_dois[ra].update(group_dois[rb])
 
     key_map = {}
     for i, ref in enumerate(refs):
@@ -472,6 +551,8 @@ def dedup_references(refs):
             a, b = refs[i], refs[j]
             if not a["title_key"] or not b["title_key"]:
                 continue
+            if a["doi"] and b["doi"] and a["doi"] != b["doi"]:
+                continue
             if a["first_author"] and b["first_author"] and a["first_author"] != b["first_author"]:
                 continue
             if a["year"] and b["year"] and abs(a["year"] - b["year"]) > 1:
@@ -487,17 +568,28 @@ def dedup_references(refs):
         members = [refs[i] for i in idxs]
         eligible_members = [m for m in members if m["included"]]
         rep = (eligible_members or members)[0]
+        retracted_ids = [m["ref_id"] for m in members if m.get("is_retracted")]
+        rep["is_retracted"] = bool(retracted_ids)
+        rep["retracted_member_ids"] = retracted_ids
+        rep["source_ids"] = [m["ref_id"] for m in members]
+        rep["duplicate_count"] = len(members)
         if len(members) > 1:
-            rep["source_ids"] = [m["ref_id"] for m in members]
-            rep["duplicate_count"] = len(members)
+            member_flags = [{
+                "ref_id": m["ref_id"],
+                "publication_status": m.get("publication_status", ""),
+                "is_retracted": bool(m.get("is_retracted")),
+                "included": m["included"],
+                "ineligible_reason": m["ineligible_reason"],
+            } for m in members]
+            rep["duplicate_member_flags"] = member_flags
             duplicate_groups.append({
                 "ref_id": rep["ref_id"],
                 "member_ids": [m["ref_id"] for m in members],
                 "reason": "same identifier or near-identical title+author+year",
+                "retracted": bool(retracted_ids),
+                "retracted_member_ids": retracted_ids,
+                "member_flags": member_flags,
             })
-        else:
-            rep["source_ids"] = [rep["ref_id"]]
-            rep["duplicate_count"] = 1
         if not rep["included"] and any(m["included"] for m in members):
             rep["included"] = True
             rep["status"] = "unmatched" if rep["matchable"] else "unmatchable"
@@ -550,6 +642,43 @@ def norm_field(value) -> str:
     return ",".join(unique_keep_order(mapped))
 
 
+_MISSING = object()
+
+
+def nested_path(value, path):
+    current = value
+    for key in path:
+        if not isinstance(current, dict) or key not in current:
+            return _MISSING
+        current = current[key]
+    return current
+
+
+def payload_records(value):
+    """Return normalisable record dictionaries, or None for an opaque payload."""
+    if isinstance(value, list):
+        if not value:
+            return []
+        if looks_like_records(value):
+            return [dict(x) for x in value if isinstance(x, dict)]
+        return None
+    if dict_of_records(value):
+        records = []
+        for map_id, rec in value.items():
+            rec = dict(rec)
+            rec.setdefault("_map_id", str(map_id))
+            records.append(rec)
+        return records
+    return None
+
+
+def has_nonempty_payload(meta):
+    if not isinstance(meta, dict):
+        return False
+    return any(key in meta and meta[key] not in (None, "", [], {})
+               for key in RECORD_LIST_KEYS + ("message", "resultList"))
+
+
 def make_unit(meta, records, phase, inherited_source="", inherited_status="", round_no=None):
     source, _ = pick(meta, ("source_db", "database", "db", "source", "provider", "index"))
     source = norm_space(source) or inherited_source
@@ -563,9 +692,16 @@ def make_unit(meta, records, phase, inherited_source="", inherited_status="", ro
     except (TypeError, ValueError):
         round_value = round_no
     status_raw, _ = pick(meta, STATUS_KEYS)
-    error = norm_space(pick(meta, ("error", "error_message", "message"))[0])
+    error = retrieval_error(meta)
+    failed_flag = explicit_failure(meta)
+    if failed_flag and norm_status(status_raw or inherited_status, True, "") in ("ok", "empty"):
+        status_raw = "error"
+        error = error or "retrieval explicitly reported success=false/ok=false"
     records = [dict(r) for r in records if isinstance(r, dict)]
     status = norm_status(status_raw or inherited_status, bool(records), error)
+    if failed_flag and status in ("ok", "empty"):
+        status = "error"
+        error = error or "retrieval explicitly reported success=false/ok=false"
     return {
         "query_id": norm_space(qid) or "",
         "query": norm_space(query) or "",
@@ -600,8 +736,16 @@ def parse_retrieval(value, phase="main", inherited_source="", inherited_status="
     name, _ = pick(value, ("source_db", "database", "db", "name", "source", "provider", "index"))
     name = norm_space(name) or inherited_source
     status_raw, _ = pick(value, STATUS_KEYS)
-    error = norm_space(pick(value, ("error", "error_message", "message"))[0])
-    if status_raw or error or (name and name != inherited_source):
+    if status_raw in (None, "") and isinstance(value.get("response"), dict):
+        status_raw = pick(value["response"], STATUS_KEYS)[0]
+    if inherited_status not in ("", "ok", "empty") and norm_status(status_raw, True, "") in ("ok", "empty"):
+        status_raw = inherited_status
+    error = retrieval_error(value)
+    failed_flag = explicit_failure(value)
+    if failed_flag and norm_status(status_raw or inherited_status, True, "") in ("ok", "empty"):
+        status_raw = "error"
+        error = error or "retrieval explicitly reported success=false/ok=false"
+    if failed_flag or status_raw or error or (name and name != inherited_source):
         sources.append({
             "source": name or "unspecified",
             "status": norm_status(status_raw or inherited_status, bool(pick(value, RECORD_LIST_KEYS)[0]), error),
@@ -630,6 +774,29 @@ def parse_retrieval(value, phase="main", inherited_source="", inherited_status="
         if units:
             return {"units": units, "sources": sources}
 
+    # Common API envelopes. Presence of an empty items/result list is a valid
+    # empty response; a non-empty opaque payload is explicitly unparsed.
+    for path in API_RECORD_PATHS:
+        item = nested_path(value, path)
+        if item is _MISSING:
+            continue
+        records = payload_records(item)
+        if records is None and item in (None, "", [], {}):
+            records = []
+        if records is not None:
+            units.append(make_unit(value, records, phase, name,
+                                   norm_status(status_raw, bool(records), error), round_no))
+        else:
+            unit = make_unit(value, [], phase, name,
+                             norm_status(status_raw, False, error), round_no)
+            if unit["status"] in ("ok", "empty"):
+                unit["status"] = "unparsed"
+            unit["error"] = unit["error"] or (
+                f"non-empty API payload at {'.'.join(path)} could not be parsed as records"
+            )
+            units.append(unit)
+        return {"units": units, "sources": sources}
+
     # Direct record list
     for key in RECORD_LIST_KEYS:
         item = value.get(key)
@@ -646,9 +813,15 @@ def parse_retrieval(value, phase="main", inherited_source="", inherited_status="
             return {"units": units, "sources": sources}
 
     # A query block with zero results is still a query: keep it for attribution.
-    if (any(k in value for k in QUERY_KEYS + QUERY_ID_KEYS)
+    # A non-empty payload that no adapter understood must not masquerade as zero.
+    opaque_payload = has_nonempty_payload(value)
+    if ((any(k in value for k in QUERY_KEYS + QUERY_ID_KEYS) or opaque_payload)
             and not any(k in value for k in TITLE_KEYS + DOI_KEYS + PMID_KEYS)):
-        units.append(make_unit(value, [], phase, name, norm_status(status_raw, False, error), round_no))
+        unit = make_unit(value, [], phase, name, norm_status(status_raw, False, error), round_no)
+        if opaque_payload and unit["status"] in ("ok", "empty"):
+            unit["status"] = "unparsed"
+            unit["error"] = "non-empty retrieval response could not be parsed as records"
+        units.append(unit)
         return {"units": units, "sources": sources}
 
     # Dict of source blocks
@@ -716,8 +889,8 @@ def extract_retrieval(case):
 
 
 def source_status_rows(units, sources):
-    priority = {"ok": 0, "empty": 0, "partial": 1, "timeout": 2, "rate_limited": 2,
-                "permission_denied": 2, "error": 3}
+    priority = {"ok": 0, "empty": 0, "partial": 1, "unparsed": 1, "timeout": 2,
+                "rate_limited": 2, "permission_denied": 2, "error": 3}
     rows = {}
     for src in sources:
         key = src["source"] or "unspecified"
@@ -744,7 +917,7 @@ def source_status_rows(units, sources):
 # Retrieval record normalisation
 # ---------------------------------------------------------------------------
 
-def normalize_retrieved(raw, unit, index):
+def normalize_retrieved(raw, unit, index, unit_index=0, used_ids=None):
     ids = raw.get("ids") or raw.get("identifiers") or raw.get("external_ids")
     if not isinstance(ids, dict):
         ids = {}
@@ -762,8 +935,18 @@ def normalize_retrieved(raw, unit, index):
         arxiv, _ = pick(ids, ("arxiv", "arxiv_id"))
     rid = norm_space(pick(raw, ("record_id", "id", "paper_id", "uid", "_map_id"))[0])
     rid = rid or f"{unit['phase'][0]}-{len(unit['records'])}-{index + 1:04d}"
+    record_id = f"{unit['phase'][0]}:{rid}"
+    if used_ids is not None and record_id in used_ids:
+        scoped = f"{unit['phase'][0]}:u{unit_index + 1:04d}:r{index + 1:04d}:{rid}"
+        record_id = scoped
+        suffix = 2
+        while record_id in used_ids:
+            record_id = f"{scoped}:{suffix}"
+            suffix += 1
+    if used_ids is not None:
+        used_ids.add(record_id)
     return {
-        "record_id": f"{unit['phase'][0]}:{rid}",
+        "record_id": record_id,
         "input_id": rid,
         "title": title,
         "title_key": norm_title(title),
@@ -787,10 +970,11 @@ def normalize_retrieved(raw, unit, index):
 
 def build_retrieval_records(units):
     records = []
-    for unit in units:
+    used_ids = set()
+    for unit_index, unit in enumerate(units):
         unit["record_ids"] = []
         for i, raw in enumerate(unit["records"]):
-            rec = normalize_retrieved(raw, unit, i)
+            rec = normalize_retrieved(raw, unit, i, unit_index, used_ids)
             records.append(rec)
             unit["record_ids"].append(rec["record_id"])
     return records
@@ -808,21 +992,38 @@ def author_year_ok(ref, rec, require_author=True):
     return True
 
 
+def complete_author_year(ref, rec) -> bool:
+    return bool(ref["first_author"] and rec["first_author"] and ref["year"] and rec["year"])
+
+
+def hard_match_conflict(ref, rec) -> bool:
+    """Metadata conflicts disqualify a candidate before any match ladder step."""
+    if ref["doi"] and rec["doi"] and ref["doi"] != rec["doi"]:
+        return True
+    return not author_year_ok(ref, rec, require_author=True)
+
+
+def record_sort_key(rec):
+    return (rec["phase"] != "main", rec["raw_index"], rec["query_id"], rec["record_id"])
+
+
 def match_ref(ref, units, records_by_id):
-    """Return (status, match_info, best_candidate)."""
+    """Return (status, match_info, best_candidate) after conflict filtering."""
     candidates = []
     for unit in units:
         for rid in unit["record_ids"]:
-            candidates.append(records_by_id[rid])
+            if rid in records_by_id:
+                candidates.append(records_by_id[rid])
+    candidates = [r for r in candidates if not hard_match_conflict(ref, r)]
 
     for kind, value, method in (("doi", ref["doi"], "exact_doi"),
                                 ("pmid", ref["pmid"], "exact_pmid"),
                                 ("arxiv_id", ref["arxiv_id"], "exact_arxiv")):
         if not value:
             continue
-        matches = [r for r in candidates if r.get(kind) == value]
+        matches = sorted([r for r in candidates if r.get(kind) == value], key=record_sort_key)
         if matches:
-            best = sorted(matches, key=lambda r: (r["phase"] != "main", r["raw_index"]))[0]
+            best = matches[0]
             return "hit", {
                 "match_method": method,
                 "matched_record_ids": [r["record_id"] for r in matches[:5]],
@@ -832,11 +1033,18 @@ def match_ref(ref, units, records_by_id):
                 "matched_query_id": best["query_id"],
             }, None
 
-    best = None
+    scored = []
     if ref["title_key"]:
-        exact = [r for r in candidates if r["title_key"] == ref["title_key"] and author_year_ok(ref, r)]
+        for rec in candidates:
+            if rec["title_key"]:
+                scored.append((title_similarity(ref["title"], rec["title"]), rec))
+
+        # High-confidence title matches require evidence for BOTH author and year.
+        exact = sorted([r for r in candidates
+                        if r["title_key"] == ref["title_key"] and complete_author_year(ref, r)],
+                       key=record_sort_key)
         if exact:
-            best = sorted(exact, key=lambda r: (r["phase"] != "main", r["raw_index"]))[0]
+            best = exact[0]
             return "hit", {
                 "match_method": "title_author_year_exact",
                 "matched_record_ids": [r["record_id"] for r in exact[:5]],
@@ -846,25 +1054,27 @@ def match_ref(ref, units, records_by_id):
                 "matched_query_id": best["query_id"],
             }, None
 
-        for rec in candidates:
-            if not rec["title_key"]:
-                continue
-            sim = title_similarity(ref["title"], rec["title"])
-            ay = author_year_ok(ref, rec, require_author=bool(ref["first_author"] and rec["first_author"]))
-            if best is None or (sim, ay) > (best[0], best[1]):
-                best = (sim, ay, rec)
-        if best and best[0] >= 0.92 and best[1]:
-            rec = best[2]
+        # Select the best qualified fuzzy match from all candidates, rather than
+        # allowing a higher-similarity incomplete/conflicting record to block it.
+        strong = [(sim, rec) for sim, rec in scored
+                  if sim >= 0.92 and complete_author_year(ref, rec)]
+        if strong:
+            sim, rec = max(strong, key=lambda x: (x[0], x[1]["phase"] == "main",
+                                                  -x[1]["raw_index"], x[1]["record_id"]))
             return "hit", {
                 "match_method": "title_author_year_fuzzy",
                 "matched_record_ids": [rec["record_id"]],
-                "match_confidence": round(0.80 + (best[0] - 0.92) * 2.0, 4),
-                "needs_review": best[0] < 0.95,
+                "match_confidence": round(min(0.96, 0.80 + (sim - 0.92) * 2.0), 4),
+                "needs_review": sim < 0.95,
                 "matched_source": rec["source"],
                 "matched_query_id": rec["query_id"],
             }, None
-        if best and best[0] >= 0.96 and (not ref["first_author"] or not best[2]["first_author"] or not ref["year"] or not best[2]["year"]):
-            rec = best[2]
+
+        # Missing metadata can only produce a review-level title-only match.
+        title_only = [(sim, rec) for sim, rec in scored if sim >= 0.96]
+        if title_only:
+            sim, rec = max(title_only, key=lambda x: (x[0], x[1]["phase"] == "main",
+                                                      -x[1]["raw_index"], x[1]["record_id"]))
             return "hit", {
                 "match_method": "title_only_needs_review",
                 "matched_record_ids": [rec["record_id"]],
@@ -875,8 +1085,9 @@ def match_ref(ref, units, records_by_id):
             }, None
 
     best_candidate = None
-    if best:
-        sim, ay, rec = best
+    if scored:
+        sim, rec = max(scored, key=lambda x: (x[0], x[1]["phase"] == "main",
+                                              -x[1]["raw_index"], x[1]["record_id"]))
         best_candidate = {
             "record_id": rec["record_id"],
             "title": rec["title"],
@@ -928,6 +1139,22 @@ def missing_terms(stats, ref):
 def attribute_miss(ref, units, source_rows, best_candidate):
     stats = [unit_stats(u, ref) for u in units if u["query"]]
     if not stats:
+        # Source failure is independently attributable even when the failed
+        # request has no query text (or no query id at all).
+        failed = {s["source"] for s in source_rows if s["status"] not in ("ok", "empty")}
+        if ref["source_db"] and ref["source_db"] in failed:
+            failed_units = [u for u in units if u["source"] == ref["source_db"]]
+            if failed_units:
+                source_stats = unit_stats(failed_units[0], ref)
+            else:
+                row = next(s for s in source_rows if s["source"] == ref["source_db"])
+                dummy = make_unit({"source": row["source"], "status": row["status"],
+                                   "error": row.get("error", "")}, [], "main")
+                source_stats = unit_stats(dummy, ref)
+            return miss_record(ref, "source_unavailable", units, source_stats, best_candidate, 0.9,
+                               f"reference is indexed in {ref['source_db']}, which failed in this run; "
+                               "no query text is required for this source-level attribution",
+                               f"retry {ref['source_db']} and merge its records", source=ref["source_db"])
         return {
             "ref_id": ref["ref_id"],
             "title": ref["title"],
@@ -970,12 +1197,12 @@ def attribute_miss(ref, units, source_rows, best_candidate):
     # 3. Field restriction: term is in the abstract but the query searched title only
     field_units = [s for s in stats if ("title" in s["unit"]["field"] and "abstract" not in s["unit"]["field"]
                                         and s["unit"]["field"] not in ("all", "all_fields", ""))
-                   and s["query_in_abstract"] >= 0.8 and s["title_coverage"] <= 0.4]
+                   and s["query_in_abstract"] >= 0.8 and s["query_in_title"] <= 0.4]
     if field_units:
-        fs = max(field_units, key=lambda s: (s["query_in_abstract"], -s["title_coverage"]))
+        fs = max(field_units, key=lambda s: (s["query_in_abstract"], -s["query_in_title"]))
         return miss_record(ref, "field_restriction", units, fs, best_candidate, 0.8,
                            f"query {fs['unit']['query_id'] or '(unnamed)'} searched field={fs['unit']['field']}; "
-                           f"the query terms occur in the abstract but title coverage is only {fs['title_coverage']:.2f}",
+                           f"the query terms occur in the abstract but query_in_title is only {fs['query_in_title']:.2f}",
                            f"search title+abstract for query {fs['unit']['query_id'] or '(unnamed)'}",
                            field=fs["unit"]["field"])
 
@@ -1037,7 +1264,6 @@ def miss_record(ref, category, units, stats, best_candidate, confidence, evidenc
 # ---------------------------------------------------------------------------
 
 def evaluate_supplemental(refs, units, baseline_hits, records_by_id):
-    main_units = [u for u in units if u["phase"] == "main"]
     sup_units = [u for u in units if u["phase"] == "supplemental"]
     if not sup_units:
         return {
@@ -1047,59 +1273,135 @@ def evaluate_supplemental(refs, units, baseline_hits, records_by_id):
             "denominator_fixed": True,
         }
 
-    # Match each supplemental unit in order to refs that are not yet hit.
+    # The legacy/top-level gain remains a full-log measurement. A separate
+    # at-stop view applies the saturation rule without discarding later evidence.
     hit_ids = set(baseline_hits)
     per_query, per_round = [], {}
     for unit in sup_units:
-        unit_records = [r for r in unit.get("record_ids", [])]
+        unit_records = list(unit.get("record_ids", []))
+        unit_index = {rid: records_by_id[rid] for rid in unit_records if rid in records_by_id}
         new_hits = []
         for ref in refs:
             if not ref["included"] or not ref["matchable"] or ref["ref_id"] in hit_ids:
                 continue
-            status, info, _best = match_ref(ref, [unit], {rid: records_by_id[rid] for rid in unit_records})
+            status, info, _best = match_ref(ref, [unit], unit_index)
             if status == "hit":
                 new_hits.append(ref["ref_id"])
                 hit_ids.add(ref["ref_id"])
+        rno = unit["round"] if unit["round"] is not None else 1
         entry = {
             "query_id": unit["query_id"],
             "query": unit["query"],
             "source": unit["source"],
             "field": unit["field"],
             "date_range": unit["date_range"],
-            "round": unit["round"],
+            "round": rno,
+            "status": unit["status"],
             "new_hit_count": len(new_hits),
             "new_hits": new_hits,
             "cumulative_hits": len(hit_ids),
         }
         per_query.append(entry)
-        rno = unit["round"] if unit["round"] is not None else 1
-        per_round.setdefault(rno, {"round": rno, "new_hit_count": 0, "new_hits": [], "queries": []})
-        per_round[rno]["new_hit_count"] += len(new_hits)
-        per_round[rno]["new_hits"].extend(new_hits)
-        per_round[rno]["queries"].append(unit["query_id"])
+        round_row = per_round.setdefault(rno, {
+            "round": rno, "new_hit_count": 0, "new_hits": [], "queries": [], "statuses": [],
+        })
+        round_row["new_hit_count"] += len(new_hits)
+        round_row["new_hits"].extend(new_hits)
+        round_row["queries"].append(unit["query_id"])
+        round_row["statuses"].append(unit["status"])
 
     denominator = sum(1 for r in refs if r["included"] and r["matchable"])
-    before = len(baseline_hits) / denominator if denominator else None
+    baseline_count = len(set(baseline_hits))
+    before = baseline_count / denominator if denominator else None
     after = len(hit_ids) / denominator if denominator else None
     rounds = [per_round[k] for k in sorted(per_round)]
+    for row in rounds:
+        row["marginal_gain"] = (round(row["new_hit_count"] / denominator, 4)
+                                if denominator else None)
+        row["stop_evaluable"] = bool(denominator) and all(
+            status in ("ok", "empty") for status in row["statuses"]
+        )
+        row["status"] = "ok" if all(status in ("ok", "empty") for status in row["statuses"]) else "partial"
+
     min_gain = 0.01
-    stop = {"decision": "end_of_log", "at_round": len(rounds), "reason": "all supplied supplemental rounds were evaluated", "min_gain": min_gain}
-    for r in rounds:
-        if r["new_hit_count"] == 0:
-            stop = {"decision": "stop", "at_round": r["round"], "reason": "no_new_hits", "min_gain": min_gain}
+    stop_index = len(rounds) - 1
+    stop = {
+        "decision": "end_of_log",
+        "at_round": rounds[-1]["round"] if rounds else None,
+        "reason": "all supplied supplemental rounds were evaluated",
+        "min_gain": min_gain,
+        "gain_unit": "coverage_fraction",
+        "gain_range": [0, 1],
+        "saturated": False,
+    }
+    for index, row in enumerate(rounds):
+        if not row["stop_evaluable"]:
+            continue
+        gain = row["marginal_gain"]
+        if gain == 0:
+            stop_index = index
+            stop.update({"decision": "stop", "at_round": row["round"],
+                         "reason": "no_new_hits", "saturated": True})
             break
-    if stop["decision"] == "end_of_log" and after is not None and before is not None and (after - before) < min_gain:
-        stop = {"decision": "stop", "at_round": len(rounds), "reason": "below_threshold", "min_gain": min_gain}
+        if gain < min_gain:
+            stop_index = index
+            stop.update({"decision": "stop", "at_round": row["round"],
+                         "reason": "below_threshold", "saturated": True})
+            break
+    if stop["decision"] == "end_of_log":
+        if not denominator:
+            stop["reason"] = "empty_denominator; saturation gain is undefined"
+        elif not any(row["stop_evaluable"] for row in rounds):
+            stop["reason"] = "no successful round was evaluable; failed rounds are not saturation"
+        elif any(not row["stop_evaluable"] for row in rounds):
+            stop["reason"] = "all supplied rounds evaluated; failed rounds were not treated as saturation"
+
+    included_rounds = {row["round"] for row in rounds[:stop_index + 1]}
+    queries_at_stop = [q for q in per_query if q["round"] in included_rounds]
+    hits_at_stop = set(baseline_hits)
+    for query in queries_at_stop:
+        hits_at_stop.update(query["new_hits"])
+    at_stop = len(hits_at_stop) / denominator if denominator else None
+    absolute_at_stop = at_stop - before if at_stop is not None and before is not None else None
+    relative_at_stop = (absolute_at_stop / (1 - before)
+                        if absolute_at_stop is not None and before is not None and before < 1 else None)
+    stop["evaluated_rounds"] = [row["round"] for row in rounds[:stop_index + 1]]
+    stop["ignored_failed_rounds"] = [row["round"] for row in rounds if not row["stop_evaluable"]]
+
+    absolute_gain = after - before if after is not None and before is not None else None
+    relative_gain = (absolute_gain / (1 - before)
+                     if absolute_gain is not None and before is not None and before < 1 else None)
+    full_log = {
+        "hits_after": len(hit_ids),
+        "new_hits": sorted(hit_ids - set(baseline_hits)),
+        "new_hit_count": len(hit_ids) - baseline_count,
+        "coverage_before": round(before, 4) if before is not None else None,
+        "coverage_after": round(after, 4) if after is not None else None,
+        "absolute_gain": round(absolute_gain, 4) if absolute_gain is not None else None,
+        "relative_gain": round(relative_gain, 4) if relative_gain is not None else None,
+        "per_query": per_query,
+        "per_round": rounds,
+    }
     return {
         "performed": True,
         "per_query": per_query,
         "per_round": rounds,
         "new_hits": sorted(hit_ids - set(baseline_hits)),
-        "new_hit_count": len(hit_ids) - len(baseline_hits),
+        "new_hit_count": len(hit_ids) - baseline_count,
         "coverage_before": round(before, 4) if before is not None else None,
         "coverage_after": round(after, 4) if after is not None else None,
-        "absolute_gain": round(after - before, 4) if (after is not None and before is not None) else None,
-        "relative_gain": round((after - before) / (1 - before), 4) if (before is not None and after is not None and before < 1) else None,
+        "coverage_after_scope": "full_log",
+        "absolute_gain": round(absolute_gain, 4) if absolute_gain is not None else None,
+        "relative_gain": round(relative_gain, 4) if relative_gain is not None else None,
+        "coverage_at_stop": round(at_stop, 4) if at_stop is not None else None,
+        "hits_at_stop": len(hits_at_stop),
+        "new_hits_at_stop": sorted(hits_at_stop - set(baseline_hits)),
+        "new_hit_count_at_stop": len(hits_at_stop) - baseline_count,
+        "absolute_gain_at_stop": round(absolute_at_stop, 4) if absolute_at_stop is not None else None,
+        "relative_gain_at_stop": round(relative_at_stop, 4) if relative_at_stop is not None else None,
+        "per_query_at_stop": queries_at_stop,
+        "per_round_at_stop": rounds[:stop_index + 1],
+        "full_log": full_log,
         "denominator_fixed": True,
         "denominator": denominator,
         "stop_rule": stop,
@@ -1180,7 +1482,12 @@ def self_check(result, refs, records):
         errors.append("coverage denominator is not derived from the frozen reference set")
     if result["coverage"]["numerator"] > denom:
         errors.append("coverage numerator exceeds denominator")
+    expected_ratio = round(len(hits) / denom, 4) if denom else None
+    if result["coverage"].get("coverage_matchable") != expected_ratio:
+        errors.append("coverage_matchable does not equal numerator / denominator")
     for ref in refs:
+        if ref["status"] == "hit" and not ref.get("matched_record_ids"):
+            errors.append(f"{ref['ref_id']}: hit without matched_record_ids")
         if ref["status"] == "missed" and ref.get("miss_category") not in MISS_CATEGORIES:
             errors.append(f"{ref['ref_id']}: invalid miss category")
     if result["counts"].get("reference_unique") != len(refs):
@@ -1325,7 +1632,9 @@ def run(case_path: Path, task_path: Path, out_dir: Path) -> dict:
     if case_error:
         status = "error"
     elif not refs:
-        status = "partial" if records else "empty"
+        status = "partial" if records or any(
+            s["status"] not in ("ok", "empty") for s in source_rows
+        ) else "empty"
     elif not units:
         status = "partial"
     elif failed_sources or unmatchable:
@@ -1347,6 +1656,7 @@ def run(case_path: Path, task_path: Path, out_dir: Path) -> dict:
         "reference_resolved_by_supplemental": len(resolved),
         "retrieved_records": len(records),
         "retrieval_units": len(units),
+        "retrieval_unparsed": sum(1 for u in units if u["status"] == "unparsed"),
         "queries": len({u["query_id"] for u in units if u["query_id"]}),
         "sources": len(source_rows),
         "sources_failed": len(failed_sources),
@@ -1420,6 +1730,7 @@ def run(case_path: Path, task_path: Path, out_dir: Path) -> dict:
         uncertainty.append("No supplemental search was supplied; no marginal-gain improvement is claimed.")
     else:
         uncertainty.append("Supplemental marginal gain is measured against the same fixed denominator, not a new one.")
+        uncertainty.append("Supplemental coverage_after is the full supplied log; coverage_at_stop applies the stop rule. Failed rounds are not saturation evidence.")
     if any(ref["needs_review"] for ref in refs):
         uncertainty.append("Some matches rely on fuzzy title/author/year evidence and are marked needs_review.")
     uncertainty.append("Matching is lexical; translated titles, severe abbreviations and semantic paraphrases may be missed.")
@@ -1475,6 +1786,7 @@ def run(case_path: Path, task_path: Path, out_dir: Path) -> dict:
                 "query_id": u["query_id"], "query": u["query"], "source": u["source"],
                 "field": u["field"], "date_range": u["date_range"], "phase": u["phase"],
                 "round": u["round"], "status": u["status"], "records": len(u["records"]),
+                "error": u["error"],
             } for u in units],
             "queries": [q for q in unique_keep_order([{
                 "query_id": u["query_id"], "query": u["query"], "source": u["source"],
@@ -1567,8 +1879,13 @@ def run(case_path: Path, task_path: Path, out_dir: Path) -> dict:
         lines += ["| Query | Round | New hits | Cumulative |", "|---|---:|---:|---:|"]
         for q in supplemental["per_query"]:
             lines.append(f"| {q['query_id']} | {q['round']} | {q['new_hit_count']} | {q['cumulative_hits']} |")
-        lines += ["", f"Coverage before: {supplemental['coverage_before']:.1%}; after: "
-                      f"{supplemental['coverage_after']:.1%}; absolute gain: {supplemental['absolute_gain']:.1%}. "
+        def pct(value):
+            return f"{value:.1%}" if value is not None else "n/a (empty denominator)"
+
+        lines += ["", f"Coverage before: {pct(supplemental['coverage_before'])}; "
+                      f"at stop: {pct(supplemental['coverage_at_stop'])}; "
+                      f"full log: {pct(supplemental['coverage_after'])}; "
+                      f"full-log absolute gain: {pct(supplemental['absolute_gain'])}. "
                       f"Stop rule: {supplemental['stop_rule']['reason']}."]
     else:
         lines.append("No supplemental queries supplied; no marginal gain is claimed.")

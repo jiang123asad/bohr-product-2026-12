@@ -74,7 +74,7 @@ test、p 值、effect size、CI 和 assumption 检查。Skill 用规则化清单
 
 | 检查 | 实际结果 |
 |---|---|
-| 端到端自测 `scripts/selftest.py` | `SELF-TEST PASS` |
+| 端到端自测 `scripts/selftest.py` | `SELF-TEST PASS`；另覆盖 clean RCT、同段多句 locator、背景设计隔离、animals/fields、技术重复、p 值操作符、多重比较否定、multiple imputation、缺失 PDF 与 contract 别名 |
 | 设计 | randomized_controlled_trial |
 | 样本量 | [2, 24]，min=2 → M001 high，quote 指向 n=2 句 |
 | 随机化 | “randomly assigned” → pass |
@@ -112,7 +112,7 @@ test、p 值、effect size、CI 和 assumption 检查。Skill 用规则化清单
 - 自测：`scripts/selftest.py`
 - 规则：`references/method.md`、`references/output-contract.md`、`references/failure-modes.md`
 - 示例：`examples/mini_case.json`、`examples/fixtures/manuscript.md`、`examples/expected.md`（合成）
-- 版本：1.0.0
+- 版本：1.1.0
 
 不含账号、令牌、API Key；不依赖作者个人文件或手工步骤。
 

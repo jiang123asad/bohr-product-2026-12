@@ -10,6 +10,7 @@
 ├── SUBMISSION.md
 ├── GITHUB_URL.txt
 ├── README.md
+├── ROADSHOW.md          # 60 秒两轮演示与能力边界
 ├── references/
 │   ├── method.md
 │   ├── output-contract.md
@@ -17,28 +18,33 @@
 ├── scripts/
 │   ├── figurekit.py       # 共享 SVG/渲染/结果契约工具
 │   ├── run.py             # 主处理
-│   ├── validate.py        # 独立校验（结构错误退出 1）
-│   └── selftest.py        # 合成端到端自测
+│   ├── validate.py        # 独立校验（按 SVG/PNG/JPEG 验收）
+│   ├── selftest.py        # 合成端到端与失败回滚回归
+│   └── demo.py            # 60 秒真实输出演示
 └── examples/              # 合成输入（文本文件）
 ```
 
 ## 快速开始
 
 ```bash
-python3 scripts/run.py --input examples/case.json --out /tmp/out
-python3 scripts/validate.py --input examples/case.json --result /tmp/out/result.json --report /tmp/out/validation.json
-python3 scripts/selftest.py
+python -B scripts/run.py --input examples/case.json --out /tmp/out
+python -B scripts/validate.py --input examples/case.json --result /tmp/out/result.json --report /tmp/out/validation.json
+python -B scripts/selftest.py
+python -B scripts/demo.py
 ```
 
+演示与完整讲解见 [`ROADSHOW.md`](ROADSHOW.md)。这是本地确定性 SVG 编辑，不是生图模型。
 
 
 ## 输出
 
-`versions/v*.svg`、`figure.svg`、`figure.png`、`diff.patch`、`version_manifest.json`、`changes.json`、`result.json`。
+SVG 输入输出 `versions/*.svg`、`figure.svg`、`figure.png`、`diff.patch`、`version_manifest.json`、`changes.json`、`result.json`。PNG 输入输出 `figure.png`，JPEG 输入输出 `figure.jpg`；校验器不会为栅格输入索要 `figure.svg`。栅格版本保持对应真实格式，JPEG 重编码漂移单独报告。
+
+保护校验失败不提交候选版本；必需编辑失败、渲染失败或必需契约字段未映射时整体状态为 `partial`/`error`，不会标成 `ok`。
 
 ## 依赖
 
-Python 3.10+；标准库 ElementTree、difflib。栅格降级需要 Pillow。
+Python 3.10+；标准库 ElementTree、difflib。SVG 预览渲染优先使用 PyMuPDF/cairosvg 等已安装渲染器；栅格编辑与独立像素验收需要 Pillow，不强制 numpy。
 
 ## 说明
 

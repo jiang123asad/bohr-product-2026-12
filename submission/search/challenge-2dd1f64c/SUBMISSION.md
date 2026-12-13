@@ -71,6 +71,7 @@ meta 分析。
 | 检查 | 实际结果 |
 |---|---|
 | 端到端自测 `scripts/selftest.py` | `SELF-TEST PASS` |
+| 新增边界回归 `scripts/regression_test.py` | 8 项通过：未审模板不冒充 agent、跨 case/损坏 JSON 回退、显式排除与置信度门槛、综述请求评分、稳定平局、缺标题、版本冲突、donor 证据 |
 | 合成 5 条记录覆盖 | 5/5 逐条判断，无遗漏 |
 | 预印本/正式版本归并 | `p2 -> p1`，`unique_works=4`，重复行保留并排最后 |
 | 标签与排序 | `p1 keep` 第 1；`p3 maybe/background` 第 2；`p4/p5 exclude`；`p2 exclude/duplicate_version` 最后 |
@@ -105,7 +106,7 @@ hypertension）排到前面；本 Skill 的对象 facet 会把它判为 `exclude
 - 自测：`scripts/selftest.py`
 - 规则：`references/*.md`
 - 示例：`examples/*`（合成，明确标注）
-- 版本：1.0.0
+- 版本：1.1.0
 
 不含账号、令牌、API Key；不依赖作者个人文件或手工步骤。
 

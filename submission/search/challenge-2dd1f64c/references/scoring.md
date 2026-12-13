@@ -21,7 +21,10 @@ label_group, score desc, year desc, normalized_title asc, id asc
 ```
 
 The last three keys are deterministic, so two runs on the same input produce the
-same order. Ties are disclosed as `tie_group` (`T01`, `T02`, ...).
+same order. Each `(label, score)` tie has one stable `tie_group` (`T01`, `T02`,
+...) even when exclusion-sublabel ordering makes equal-score rows non-adjacent.
+Regardless of score, `confidence < 0.60` downgrades a would-be `keep` to
+`maybe/insufficient_info` with `R6`.
 
 ## 2. Formula
 
@@ -33,7 +36,7 @@ $$
 |---|---:|---|---|
 | `rel` | 0.50 | direct 1.0, indirect 0.55, irrelevant 0.0 | Relevance dominates; the other components only order within a relevance tier |
 | `design` | 0.15 | RCT 1.0; cohort/observational 0.85; primary article 0.88; systematic review 0.68 (0.90 if synthesis requested); narrative review 0.48; conference abstract 0.55; protocol 0.40; editorial 0.15; unknown 0.45–0.65 | Study design determines what the paper can support |
-| `method` | 0.15 | match 1.0; partial 0.55; mismatch 0.10; unknown 0.50 | Whether the design matches the question's method facet |
+| `method` | 0.15 | match 1.0; partial 0.55; mismatch 0.10; unknown 0.50 | Whether the design matches the question's method facet; reviews are capped at 0.60 only when no synthesis was requested |
 | `recency` | 0.08 | in range 1.0; <=5 y 1.0; <=10 y 0.8; <=20 y 0.6; older 0.4; out of range 0.2; unknown 0.5 | Recency is a preference, not a hard criterion, unless the criteria state a range |
 | `evidence` | 0.07 | quantitative abstract 1.0; qualitative abstract 0.75; short abstract 0.55; title only 0.25 | A result with a number or a clear finding is easier to use |
 | `metadata` | 0.05 | fraction of title, abstract, year, DOI, venue, authors present | Missing metadata lowers confidence and auditability |

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -22,8 +23,10 @@ if hasattr(sys.stdout, "reconfigure"):
 
 
 def run(cmd: list[str]) -> None:
+    env = os.environ.copy()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     proc = subprocess.run(
-        cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace"
+        cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env
     )
     if proc.returncode != 0:
         sys.stderr.write(proc.stdout or "")

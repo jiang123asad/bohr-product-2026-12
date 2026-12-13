@@ -46,11 +46,11 @@ def main() -> int:
     report_path = out / "validation.json"
 
     run([
-        sys.executable, str(ROOT / "scripts" / "run.py"),
+        sys.executable, "-B", str(ROOT / "scripts" / "run.py"),
         "--input", str(case), "--task", str(task), "--out", str(out), "--work", str(work),
     ])
     run([
-        sys.executable, str(ROOT / "scripts" / "validate.py"),
+        sys.executable, "-B", str(ROOT / "scripts" / "validate.py"),
         "--input", str(case), "--result", str(result_path), "--report", str(report_path),
     ])
 

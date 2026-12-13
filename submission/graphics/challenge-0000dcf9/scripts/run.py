@@ -76,18 +76,27 @@ def protected_list(case):
                 if isinstance(x, str):
                     out.append({"kind": "id", "value": x.lstrip("#")})
                 elif isinstance(x, dict):
-                    if x.get("id"):
+                    if x.get("kind") in ("id", "region") and "value" in x:
+                        out.append({"kind": x["kind"], "value": x["value"]})
+                    elif x.get("id"):
                         out.append({"kind": "id", "value": str(x["id"])})
                     elif all(k in x for k in ("x", "y", "width", "height")):
                         out.append({"kind": "region", "value": x})
                     elif "bbox" in x:
                         out.append({"kind": "region", "value": {"bbox": x["bbox"]}})
         elif isinstance(v, dict):
-            for k, val in v.items():
-                if k in ("ids", "elements") and isinstance(val, list):
-                    out.extend({"kind": "id", "value": str(x)} for x in val)
-                elif k in ("regions", "boxes") and isinstance(val, list):
-                    out.extend({"kind": "region", "value": x} for x in val)
+            if v.get("kind") in ("id", "region") and "value" in v:
+                out.append({"kind": v["kind"], "value": v["value"]})
+            elif v.get("id"):
+                out.append({"kind": "id", "value": str(v["id"])})
+            elif "bbox" in v or all(k in v for k in ("x", "y", "width", "height")):
+                out.append({"kind": "region", "value": v})
+            else:
+                for k, val in v.items():
+                    if k in ("ids", "elements") and isinstance(val, list):
+                        out.extend({"kind": "id", "value": str(x).lstrip("#")} for x in val)
+                    elif k in ("regions", "boxes") and isinstance(val, list):
+                        out.extend({"kind": "region", "value": x} for x in val)
     return out
 
 
@@ -135,7 +144,9 @@ def version_files(case, input_dir):
     if isinstance(versions, list):
         for v in versions:
             if isinstance(v, str):
-                out[Path(v).stem] = fk.resolve_path(v, input_dir)
+                p = fk.resolve_path(v, input_dir)
+                if p and os.path.isfile(p):
+                    out[Path(v).stem] = p
             elif isinstance(v, dict):
                 vid = str(v.get("id") or v.get("version") or v.get("name") or "")
                 p = fk.resolve_path(v.get("path") or v.get("file") or v.get("svg"), input_dir)
@@ -145,11 +156,21 @@ def version_files(case, input_dir):
 
 
 def base_file(case, input_dir, versions, rounds):
+    """Resolve the declared base without turning an unknown id into latest.
+
+    An explicitly requested version takes precedence over auto-discovery.  If a
+    version catalogue exists but the requested id is absent, returning ``None``
+    is intentional: the caller must report an error rather than edit whatever
+    file happens to be current.
+    """
+    want = rounds[0].get("base_version") if rounds else None
+    declared_catalog = fk.case_get(case, "versions", "version_files", "history")
+    if want is not None and str(want).strip() and declared_catalog:
+        return versions.get(str(want))
     for key in ("base", "base_figure", "figure", "svg", "input_figure", "source"):
         p = fk.resolve_path(fk.case_get(case, key), input_dir)
         if p and os.path.isfile(p):
             return p
-    want = rounds[0].get("base_version") if rounds else None
     if want and want in versions:
         return versions[want]
     if versions:
@@ -159,6 +180,103 @@ def base_file(case, input_dir, versions, rounds):
         if p and os.path.basename(p).lower() != "case.json":
             return p
     return None
+
+
+def edit_target_id(edit):
+    if not isinstance(edit, dict):
+        return None
+    target = edit.get("target") or edit.get("element") or edit.get("element_id") or \
+        edit.get("selector") or edit.get("id")
+    return selector_id(target)
+
+
+def effective_protected(manifest, rnd):
+    extra = protected_list({"protected": rnd.get("protected") or []})
+    return list(manifest.get("protected") or []) + extra
+
+
+def protection_regions(protections):
+    """Return (boxes, invalid_records) for id/region protection declarations."""
+    boxes, invalid = [], []
+    for p in protections:
+        if not isinstance(p, dict) or p.get("kind") != "region":
+            continue
+        try:
+            box = region_box(p.get("value") or {})
+        except (TypeError, ValueError) as exc:
+            box = None
+        if box is None:
+            invalid.append({"protection": p, "reason": "invalid protected region"})
+        else:
+            boxes.append(box)
+    return boxes, invalid
+
+
+def round_base_error(rnd, current_id, known_version_ids):
+    """Shared SVG/raster optimistic-concurrency check.
+
+    A supplied base id must both exist and equal the actual parent.  Missing
+    base_version retains the original single-chain convenience: current parent.
+    """
+    want = rnd.get("base_version")
+    if want is None or not str(want).strip():
+        return None
+    want = str(want)
+    if want not in {str(x) for x in known_version_ids}:
+        return {"status": "base_mismatch", "requested": want, "current": current_id,
+                "reason": f"requested base version {want} does not exist"}
+    if want != str(current_id):
+        return {"status": "base_mismatch", "requested": want, "current": current_id,
+                "reason": f"requested parent {want} is not current version {current_id}"}
+    return None
+
+
+def svg_protection_conflicts(doc, edits, protections):
+    """Block protected targets, their descendants/ancestors and region hits."""
+    protected_ids = {str(p["value"]) for p in protections
+                     if isinstance(p, dict) and p.get("kind") == "id"}
+    regions, invalid = protection_regions(protections)
+    conflicts = list(invalid)
+    for i, edit in enumerate(edits):
+        eid = edit_target_id(edit)
+        if not eid:
+            continue
+        el = doc.get_element_by_id(eid)
+        if el is None:
+            continue
+        ancestors = []
+        cur = el
+        while cur is not None:
+            pid = cur.get("id")
+            if pid in protected_ids:
+                ancestors.append(pid)
+            cur = doc.parent.get(cur)
+        descendants = [node.get("id") for node in el.iter()
+                       if node is not el and node.get("id") in protected_ids]
+        if ancestors or descendants:
+            conflicts.append({"edit_index": i, "target": eid,
+                              "protected_ancestors": ancestors,
+                              "protected_descendants": descendants,
+                              "reason": "target is, contains, or descends from a protected element"})
+            continue
+        bb = doc.bbox(el)
+        hits = [list(rb) for rb in regions if bb and fk.bbox_intersects(bb, rb)]
+        if hits:
+            conflicts.append({"edit_index": i, "target": eid,
+                              "regions": hits, "reason": "target intersects protected region"})
+    return conflicts
+
+
+def raster_suffix(path):
+    return ".jpg" if str(path).lower().endswith((".jpg", ".jpeg")) else ".png"
+
+
+def discard_file(path):
+    try:
+        if path and os.path.isfile(path):
+            os.remove(path)
+    except OSError:
+        pass
 
 
 def edit_kind(edit):
@@ -298,64 +416,145 @@ def verify_outside_equal(base_html, final_html, applied):
                            "outside_bytes": len(left)}
 
 
-def raster_edit(src, dst, edits):
+def pixel_difference_proof(before, after, edit_boxes=(), protected_regions=()):
+    """Compare every channel of every pixel, without RGBA ``getbbox``.
+
+    Pillow's RGBA ``getbbox()`` defaults to alpha-only and can therefore hide
+    RGB changes.  This explicit scan also avoids making numpy a hard dependency.
+    Boxes use half-open pixel coordinates: [x0, y0, x1, y1).
+    """
+    if before.size != after.size:
+        raise ValueError(f"image dimensions differ: {before.size} != {after.size}")
+    width, height = before.size
+    a = before.convert("RGBA")
+    b = after.convert("RGBA")
+    edit_boxes = [tuple(int(v) for v in box) for box in (edit_boxes or [])]
+    protected_regions = [tuple(int(float(v)) for v in box) for box in (protected_regions or [])]
+    changed = outside = protected = 0
+    minx, miny, maxx, maxy = width, height, -1, -1
+    for index, (pa, pb) in enumerate(zip(a.getdata(), b.getdata())):
+        if pa == pb:
+            continue
+        y, x = divmod(index, width)
+        changed += 1
+        minx, miny = min(minx, x), min(miny, y)
+        maxx, maxy = max(maxx, x), max(maxy, y)
+        in_target = any(x0 <= x < x1 and y0 <= y < y1 for x0, y0, x1, y1 in edit_boxes)
+        if not in_target:
+            outside += 1
+        if any(x0 <= x < x1 and y0 <= y < y1 for x0, y0, x1, y1 in protected_regions):
+            protected += 1
+    return {"changed_bbox": None if maxx < 0 else [minx, miny, maxx + 1, maxy + 1],
+            "pixels_changed": changed,
+            "pixels_changed_outside_target": outside,
+            "pixels_changed_in_protected": protected}
+
+
+def _raster_output_image(im, output_format):
+    from PIL import Image  # type: ignore
+    if output_format != "JPEG":
+        return im
+    # JPEG has no alpha channel.  Composite honestly onto white rather than
+    # discarding alpha or labelling RGBA bytes as a JPEG.
+    background = Image.new("RGBA", im.size, (255, 255, 255, 255))
+    background.alpha_composite(im.convert("RGBA"))
+    return background.convert("RGB")
+
+
+def raster_edit(src, dst, edits, protected_regions=()):
     try:
-        from PIL import Image, ImageChops  # type: ignore
+        from PIL import Image  # type: ignore
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError(f"Pillow missing: {exc}")
-    im = Image.open(src).convert("RGBA")
-    orig = im.copy()
-    applied, failures = [], []
+    output_format = "JPEG" if raster_suffix(dst) == ".jpg" else "PNG"
+    with Image.open(src) as source:
+        source = source.convert("RGBA")
+        orig = _raster_output_image(source, output_format).convert("RGBA") \
+            if output_format == "JPEG" else source.copy()
+    im = orig.copy()
+    applied, failures, conflicts = [], [], []
+    protected_regions = [tuple(float(v) for v in box) for box in (protected_regions or [])]
     for i, e in enumerate(edits):
         if not isinstance(e, dict):
             failures.append({"edit_index": i, "reason": "not an object"})
             continue
         box = e.get("bbox") or e.get("box") or e.get("region")
         if isinstance(box, dict):
-            box = region_box(box)
+            try:
+                box = region_box(box)
+            except (TypeError, ValueError):
+                box = None
         value = e.get("value") or e.get("to") or e.get("color")
-        if not box or not value:
+        if not box or value is None:
             failures.append({"edit_index": i, "reason": "raster edit needs bbox and value"})
             continue
-        x0, y0, x1, y1 = [int(round(float(v))) for v in box]
+        try:
+            x0, y0, x1, y1 = [int(round(float(v))) for v in box]
+        except (TypeError, ValueError):
+            failures.append({"edit_index": i, "reason": "raster bbox is not numeric"})
+            continue
         x0, y0 = max(0, x0), max(0, y0)
         x1, y1 = min(im.width, x1), min(im.height, y1)
+        if x1 <= x0 or y1 <= y0:
+            failures.append({"edit_index": i, "reason": "raster bbox is empty after clipping"})
+            continue
+        target_box = (x0, y0, x1, y1)
+        hits = [list(rb) for rb in protected_regions
+                if fk.bbox_intersects(target_box, rb)]
+        if hits:
+            rec = {"edit_index": i, "edit_id": e.get("id") or f"e{i + 1}",
+                   "bbox": list(target_box), "regions": hits,
+                   "reason": "raster target intersects protected region"}
+            failures.append(dict(rec, protected_conflict=True))
+            conflicts.append(rec)
+            continue
+        target_rgb = fk.color_rgb(value)
+        if target_rgb is None:
+            failures.append({"edit_index": i, "reason": f"unknown replacement colour: {value}"})
+            continue
         pix = im.load()
-        target_rgb = fk.color_rgb(value) or (0, 0, 0)
         changed = 0
         for yy in range(y0, y1):
             for xx in range(x0, x1):
-                r, g, b, a = pix[xx, yy]
-                if a == 0:
+                old = pix[xx, yy]
+                r, g, b, a = old
+                if a == 0 or (r > 248 and g > 248 and b > 248):
                     continue
-                # keep the local luminance structure instead of a flat fill
+                # Keep the local luminance structure instead of a flat fill.
                 lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
-                if r > 248 and g > 248 and b > 248:
-                    continue
-                pix[xx, yy] = (int(target_rgb[0] * (0.35 + 0.65 * lum)),
-                               int(target_rgb[1] * (0.35 + 0.65 * lum)),
-                               int(target_rgb[2] * (0.35 + 0.65 * lum)), a)
-                changed += 1
+                new = (int(target_rgb[0] * (0.35 + 0.65 * lum)),
+                       int(target_rgb[1] * (0.35 + 0.65 * lum)),
+                       int(target_rgb[2] * (0.35 + 0.65 * lum)), a)
+                if new != old:
+                    pix[xx, yy] = new
+                    changed += 1
+        if changed == 0:
+            failures.append({"edit_index": i, "reason": "no editable pixel changed in target"})
+            continue
         applied.append({"edit_index": i, "edit_id": e.get("id") or f"e{i + 1}",
-                        "kind": "raster_recolor", "bbox": [x0, y0, x1, y1],
+                        "kind": "raster_recolor", "bbox": list(target_box),
                         "value": value, "changed_pixels": changed})
-    im.save(dst, "PNG")
-    # verify every pixel outside all edit boxes is unchanged
-    diff = ImageChops.difference(orig, im)
-    bbox = diff.getbbox()
-    outside = 0
-    if bbox:
-        # count differing pixels outside the union of boxes
-        import numpy as np  # type: ignore
-        a = np.asarray(orig)
-        b = np.asarray(im)
-        mask = np.any(a != b, axis=2)
-        protect = np.ones(mask.shape, dtype=bool)
-        for e in applied:
-            x0, y0, x1, y1 = e["bbox"]
-            protect[y0:y1, x0:x1] = False
-        outside = int((mask & protect).sum())
-    return applied, failures, {"changed_bbox": bbox, "pixels_changed_outside_target": outside}
+    edit_boxes = [e["bbox"] for e in applied]
+    working = pixel_difference_proof(orig, im, edit_boxes, protected_regions)
+    Path(dst).parent.mkdir(parents=True, exist_ok=True)
+    _raster_output_image(im, output_format).save(
+        dst, output_format, quality=100, subsampling=0, optimize=False)
+    with Image.open(dst) as saved:
+        encoded_image = saved.convert("RGBA")
+        encoded = pixel_difference_proof(orig, encoded_image, edit_boxes, protected_regions)
+    proof = dict(working)
+    proof.update({
+        "output_format": output_format,
+        "protected_conflicts": conflicts,
+        "encoded_changed_bbox": encoded["changed_bbox"],
+        "encoded_pixels_changed": encoded["pixels_changed"],
+        "encoded_pixels_changed_outside_target": encoded["pixels_changed_outside_target"],
+        "encoded_pixels_changed_in_protected": encoded["pixels_changed_in_protected"],
+        "codec_note": ("JPEG re-encoding may alter pixels outside edit boxes; "
+                       "these are reported separately from the lossless working-image proof.")
+        if output_format == "JPEG" else "PNG is lossless; encoded proof must equal working proof.",
+    })
+    return applied, failures, proof
 
 
 def main(argv=None):
@@ -382,245 +581,370 @@ def main(argv=None):
     versions = version_files(case, input_dir)
     rounds = collect_rounds(case, input_dir)
     base = base_file(case, input_dir, versions, rounds)
+    requested_base = rounds[0].get("base_version") if rounds else None
     if not base:
-        result["status"] = "empty"
-        result["summary"] = "No base figure found."
-        result["missing"].append("base figure")
+        declared_catalog = fk.case_get(case, "versions", "version_files", "history")
+        unknown_version = bool(requested_base and declared_catalog)
+        result["status"] = "error" if unknown_version else "empty"
+        result["summary"] = (f"Requested base version {requested_base} does not exist."
+                             if unknown_version else "No base figure found.")
+        result["missing"].append(f"base version {requested_base}" if unknown_version else "base figure")
+        if unknown_version:
+            val.check("base-version", False, result["summary"])
         fk.finalize(result, out_dir, val, [])
-        print("EMPTY: no base figure")
-        return 0
+        print(("ERROR: " if unknown_version else "EMPTY: ") + result["summary"])
+        return 1 if unknown_version else 0
 
     is_svg = base.lower().endswith(".svg")
-    all_applied = []
+    output_ext = ".svg" if is_svg else raster_suffix(base)
+    output_kind = "svg" if is_svg else ("jpeg" if output_ext == ".jpg" else "png")
+    all_applied, all_failures = [], []
     manifest = {
         "schema": "bohrium-graphics/version-manifest@1",
         "case_id": fk.case_id_of(case),
         "mode": "svg" if is_svg else "raster",
+        "input_format": "svg" if is_svg else output_kind,
         "versions": [],
         "rounds": [],
         "protected": protected_list(case),
+        "transaction": "a candidate replaces no version until all protection/integrity checks pass",
     }
     current_path = base
     current_id = None
-    # identify the base version id
     for vid, p in versions.items():
         if os.path.abspath(p) == os.path.abspath(base):
-            current_id = vid
+            current_id = str(vid)
             break
-    current_id = current_id or "v0"
-    manifest["versions"].append({
-        "id": current_id, "parent": None, "source": base, "sha256": fk.sha256(base),
-        "role": "input", "edits": [], "protected_hashes": {},
-    })
-    result["sources"].append(fk.source_entry(base, "base"))
-    art = []
-    # snapshot the base so every round is inspectable
-    base_copy = os.path.join(out_dir, "versions", f"{current_id}.svg" if is_svg else f"{current_id}.png")
+    declared_id = fk.case_get(case, "base_version", "base_id", "version")
+    current_id = current_id or (str(declared_id) if declared_id else "v0")
+    known_version_ids = {str(v) for v in versions} | {current_id}
+
+    # Snapshot the real base in its real format; never label JPEG bytes as PNG.
+    base_copy = os.path.join(out_dir, "versions", f"{fk.safe_name(current_id, 'v0')}{output_ext}")
     fk.ensure_dir(os.path.dirname(base_copy))
+    import shutil
     if is_svg:
         fk.write_text(base_copy, Path(base).read_text(encoding="utf-8", errors="replace"))
     else:
-        import shutil
-        shutil.copy(base, base_copy)
+        shutil.copyfile(base, base_copy)
+    manifest["versions"].append({
+        "id": current_id, "parent": None, "source": base, "path": base_copy,
+        "sha256": fk.sha256(base_copy), "role": "input", "edits": [],
+        "protected_hashes": {}, "protected_ok": True,
+    })
+    result["sources"].append(fk.source_entry(base, "base"))
+    requested_total = sum(len(r.get("edits") or []) for r in rounds)
 
+    html = None
+    doc = None
+    protected_hashes = {}
     if is_svg:
         html = Path(base).read_text(encoding="utf-8", errors="replace")
-        # protected hashes from the base
         try:
             doc = fk.SVGDocument(base)
         except Exception as exc:  # noqa: BLE001
             result["status"] = "error"
             result["summary"] = f"Base SVG cannot be parsed: {exc}"
+            val.check("base-svg-parse", False, str(exc))
             fk.finalize(result, out_dir, val, [])
             print("ERROR: invalid SVG")
             return 1
-        protected_hashes = {}
         for p in manifest["protected"]:
-            if p["kind"] == "id":
-                el = doc.get_element_by_id(p["value"])
-                if el is None:
-                    result["uncertainty"].append(f"protected id #{p['value']} not found")
-                    continue
-                protected_hashes[p["value"]] = fk.stable_hash_subtree(el)
-        manifest["versions"][0]["protected_hashes"] = protected_hashes
+            if p.get("kind") != "id":
+                continue
+            eid = str(p["value"])
+            el = doc.get_element_by_id(eid)
+            if el is None:
+                result["uncertainty"].append(f"protected id #{eid} not found")
+                val.check(f"protected-present:base:{eid}", False, "protected id not found")
+            else:
+                protected_hashes[eid] = fk.stable_hash_subtree(el)
+        manifest["versions"][0]["protected_hashes"] = dict(protected_hashes)
 
-        # verify target vs protected regions once per round
-        all_applied = []
-        for rnd in rounds:
-            want = rnd.get("base_version")
-            if want and str(want) != str(current_id):
+    for rnd in rounds:
+        rid = str(rnd["id"])
+        safe_rid = fk.safe_name(rid, "round")
+        base_error = round_base_error(rnd, current_id, known_version_ids)
+        if base_error:
+            result["uncertainty"].append(f"round {rid}: {base_error['reason']}; round rejected")
+            manifest["rounds"].append({"id": rid, **base_error})
+            val.check(f"round-base:{rid}", False, base_error["reason"])
+            continue
+        if rid in {str(x) for x in known_version_ids}:
+            reason = f"output version id {rid} already exists; refusing to overwrite history"
+            manifest["rounds"].append({"id": rid, "status": "version_conflict",
+                                       "current": current_id, "reason": reason})
+            val.check(f"round-version-id:{rid}", False, reason)
+            continue
+        protections = effective_protected(manifest, rnd)
+        regions, invalid_regions = protection_regions(protections)
+        if invalid_regions:
+            reason = "invalid protected region declaration"
+            manifest["rounds"].append({"id": rid, "status": "protection_invalid",
+                                       "base": current_id, "errors": invalid_regions})
+            val.check(f"round-protected-region:{rid}", False, reason)
+            continue
+
+        if is_svg:
+            conflicts = svg_protection_conflicts(doc, rnd["edits"], protections)
+            if conflicts:
+                targets = sorted({str(c.get("target")) for c in conflicts if c.get("target")})
                 result["uncertainty"].append(
-                    f"round {rnd['id']} requested base {want}, but current version is {current_id}; "
-                    "the round was not applied.")
-                manifest["rounds"].append({"id": rnd["id"], "status": "base_mismatch",
-                                           "requested": want, "current": current_id})
-                val.check(f"round-base:{rnd['id']}", False,
-                          f"base mismatch: requested {want}, current {current_id}")
+                    f"round {rid}: protected target conflict {targets}; entire round rolled back")
+                manifest["rounds"].append({"id": rid, "status": "protected_conflict",
+                                           "base": current_id, "conflicts": conflicts})
+                val.check(f"round-protected:{rid}", False,
+                          "target is protected/descendant/ancestor or intersects protected region")
                 continue
-            # region protection
-            region_protect = []
-            for p in list(manifest["protected"]) + [
-                    {"kind": "id", "value": x.lstrip("#")} if isinstance(x, str) else x
-                    for x in (rnd.get("protected") or [])]:
-                if isinstance(p, dict) and p.get("kind") == "region":
-                    b = region_box(p.get("value") or {})
-                    if b:
-                        region_protect.append(b)
-            blocked = []
-            protected_ids = {p["value"] for p in manifest["protected"] if p.get("kind") == "id"}
-            for e in rnd["edits"]:
-                eid = selector_id(e.get("target") if isinstance(e, dict) else None)
-                if not eid:
-                    continue
-                if eid in protected_ids:
-                    blocked.append(eid)
-                    continue
-                el = doc.get_element_by_id(eid)
-                bb = doc.bbox(el) if el is not None else None
-                for rb in region_protect:
-                    if bb and fk.bbox_intersects(bb, rb):
-                        blocked.append(eid)
-            if blocked:
-                result["uncertainty"].append(
-                    f"round {rnd['id']}: target(s) {sorted(set(blocked))} intersect a protected region; "
-                    "no edit was applied for this round.")
-                manifest["rounds"].append({"id": rnd["id"], "status": "protected_conflict",
-                                           "targets": sorted(set(blocked))})
-                val.check(f"round-protected:{rnd['id']}", False, "target intersects protected region")
+            candidate_html, applied, failures = apply_svg_edits(html, rnd["edits"])
+            for failure in failures:
+                record = {"round": rid, **failure}
+                all_failures.append(record)
+                val.check(f"edit:{rid}:{failure['edit_index']}", False, failure["reason"])
+            if not applied:
+                discard = "failed" if failures else "no_edits"
+                manifest["rounds"].append({"id": rid, "status": discard, "base": current_id,
+                                           "edits_applied": 0, "edits_failed": len(failures)})
                 continue
-            new_html, applied, failures = apply_svg_edits(html, rnd["edits"])
-            if failures:
-                for f in failures:
-                    result["uncertainty"].append(
-                        f"round {rnd['id']} edit {f['edit_index']} not applied: {f['reason']}")
-            # ensure changed spans stay inside recorded target spans
-            outside_ok, proof = verify_outside_equal(html, new_html, applied)
+            outside_ok, outside_proof = verify_outside_equal(html, candidate_html, applied)
             if not outside_ok:
-                val.check(f"round-outside:{rnd['id']}", False,
-                          f"bytes outside edited spans differ: {proof}")
+                manifest["rounds"].append({"id": rid, "status": "outside_changed",
+                                           "base": current_id, "proof": outside_proof})
+                val.check(f"round-outside:{rid}", False,
+                          f"bytes outside edited spans differ: {outside_proof}")
                 continue
-            # protected re-hash
-            tmp = os.path.join(out_dir, "versions", f"_tmp_{rnd['id']}.svg")
-            fk.write_text(tmp, new_html)
+
+            tmp = os.path.join(out_dir, "versions", f"_tmp_{safe_rid}.svg")
+            fk.write_text(tmp, candidate_html)
             try:
                 ndoc = fk.SVGDocument(tmp)
             except Exception as exc:  # noqa: BLE001
-                val.check(f"round-parse:{rnd['id']}", False, str(exc))
+                discard_file(tmp)
+                manifest["rounds"].append({"id": rid, "status": "parse_failed",
+                                           "base": current_id, "reason": str(exc)})
+                val.check(f"round-parse:{rid}", False, str(exc))
                 continue
-            prot_ok = True
-            for eid, h in protected_hashes.items():
-                el2 = ndoc.get_element_by_id(eid)
-                h2 = fk.stable_hash_subtree(el2) if el2 is not None else None
-                if h2 != h:
-                    prot_ok = False
-                    val.check(f"protected:{rnd['id']}:{eid}", False, "protected element changed")
-            # commit
+
+            protection_checks = []
+            for p in protections:
+                if p.get("kind") != "id":
+                    continue
+                eid = str(p["value"])
+                before_el = doc.get_element_by_id(eid)
+                after_el = ndoc.get_element_by_id(eid)
+                expected = protected_hashes.get(eid)
+                if expected is None and before_el is not None:
+                    expected = fk.stable_hash_subtree(before_el)
+                actual = fk.stable_hash_subtree(after_el) if after_el is not None else None
+                ok = expected is not None and expected == actual
+                protection_checks.append({"id": eid, "before": expected,
+                                          "after": actual, "ok": ok})
+            # An edit may move a previously outside target into a protected box.
+            for rec in applied:
+                eid = rec["target"].lstrip("#")
+                moved = ndoc.get_element_by_id(eid)
+                bb = ndoc.bbox(moved) if moved is not None else None
+                hits = [list(rb) for rb in regions if bb and fk.bbox_intersects(bb, rb)]
+                if hits:
+                    protection_checks.append({"target": eid, "regions": hits, "ok": False,
+                                              "reason": "edited target intersects protected region after edit"})
+            prot_ok = all(c.get("ok") for c in protection_checks)
+            if not prot_ok:
+                discard_file(tmp)
+                manifest["rounds"].append({"id": rid, "status": "protection_failed",
+                                           "base": current_id, "protection_checks": protection_checks,
+                                           "rolled_back": True})
+                val.check(f"protected:{rid}", False,
+                          "protected subtree/region changed; candidate transaction rolled back")
+                continue
+
             round_base = current_id
-            html = new_html
-            current_id = f"{rnd['id']}"
-            version_path = os.path.join(out_dir, "versions", f"{current_id}.svg")
-            fk.write_text(version_path, html)
-            artifact = {"id": current_id, "parent": round_base, "path": version_path,
-                        "sha256": fk.sha256(version_path), "role": "edited",
-                        "edits": applied, "protected_hashes": protected_hashes,
-                        "protected_ok": prot_ok}
-            manifest["versions"].append(artifact)
-            manifest["rounds"].append({"id": rnd["id"], "status": "applied",
-                                       "base": round_base,
-                                       "edits_applied": len(applied),
-                                       "edits_failed": len(failures),
-                                       "version": current_id})
+            version_path = os.path.join(out_dir, "versions", f"{safe_rid}.svg")
+            try:
+                os.replace(tmp, version_path)
+            except Exception as exc:  # noqa: BLE001
+                discard_file(tmp)
+                val.check(f"round-commit:{rid}", False, str(exc))
+                manifest["rounds"].append({"id": rid, "status": "commit_failed",
+                                           "base": current_id, "reason": str(exc)})
+                continue
+            html = candidate_html
+            doc = ndoc
+            current_id = rid
+            current_path = version_path
+            known_version_ids.add(rid)
+            round_hashes = {c["id"]: c["after"] for c in protection_checks if c.get("id")}
+            manifest["versions"].append({
+                "id": rid, "parent": round_base, "path": version_path,
+                "sha256": fk.sha256(version_path), "role": "edited", "edits": applied,
+                "protected_hashes": round_hashes, "protected_ok": True,
+                "outside_proof": outside_proof,
+            })
+            manifest["rounds"].append({
+                "id": rid, "status": "applied_with_failures" if failures else "applied",
+                "base": round_base, "edits_applied": len(applied),
+                "edits_failed": len(failures), "version": rid,
+                "protection_checks": protection_checks,
+            })
             all_applied.extend(applied)
-        final_svg = os.path.join(out_dir, "figure.svg")
-        fk.write_text(final_svg, html)
-        # diff / patch
-        opcodes = changed_opcodes(Path(base).read_text(encoding="utf-8", errors="replace"), html)
+        else:
+            # Raster and SVG deliberately share round_base_error and the same
+            # commit/rollback state machine above and below this branch.
+            if any(p.get("kind") == "id" for p in protections):
+                val.warn(f"raster-protected-ids:{rid}", False,
+                         "raster has no SVG element ids; only protected regions are pixel-enforced")
+            tmp = os.path.join(out_dir, "versions", f"_tmp_{safe_rid}{output_ext}")
+            try:
+                applied, failures, proof = raster_edit(current_path, tmp, rnd["edits"], regions)
+            except Exception as exc:  # noqa: BLE001
+                discard_file(tmp)
+                manifest["rounds"].append({"id": rid, "status": "failed", "base": current_id,
+                                           "reason": str(exc)})
+                val.check(f"raster-edit:{rid}", False, str(exc))
+                continue
+            if proof.get("protected_conflicts"):
+                discard_file(tmp)
+                manifest["rounds"].append({"id": rid, "status": "protected_conflict",
+                                           "base": current_id,
+                                           "conflicts": proof["protected_conflicts"],
+                                           "rolled_back": True})
+                val.check(f"round-protected:{rid}", False,
+                          "raster target intersects protected region; candidate rolled back")
+                continue
+            for failure in failures:
+                record = {"round": rid, **failure}
+                all_failures.append(record)
+                val.check(f"edit:{rid}:{failure['edit_index']}", False, failure["reason"])
+            protected_bad = (proof.get("pixels_changed_in_protected", 0) or
+                             proof.get("encoded_pixels_changed_in_protected", 0))
+            if protected_bad:
+                discard_file(tmp)
+                manifest["rounds"].append({"id": rid, "status": "protection_failed",
+                                           "base": current_id, "proof": proof, "rolled_back": True})
+                val.check(f"raster-protected:{rid}", False,
+                          f"{protected_bad} protected pixels changed; candidate rolled back")
+                continue
+            if proof.get("pixels_changed_outside_target", 0):
+                discard_file(tmp)
+                manifest["rounds"].append({"id": rid, "status": "outside_changed",
+                                           "base": current_id, "proof": proof, "rolled_back": True})
+                val.check(f"raster-outside:{rid}", False,
+                          f"{proof['pixels_changed_outside_target']} working pixels changed outside target")
+                continue
+            if not applied:
+                discard_file(tmp)
+                manifest["rounds"].append({"id": rid,
+                                           "status": "failed" if failures else "no_edits",
+                                           "base": current_id, "edits_applied": 0,
+                                           "edits_failed": len(failures), "proof": proof})
+                continue
+            if proof.get("encoded_pixels_changed_outside_target", 0):
+                val.warn(f"raster-codec:{rid}", False,
+                         f"{proof['encoded_pixels_changed_outside_target']} encoded pixels outside "
+                         "targets differ because of JPEG re-encoding")
+            round_base = current_id
+            version_path = os.path.join(out_dir, "versions", f"{safe_rid}{output_ext}")
+            try:
+                os.replace(tmp, version_path)
+            except Exception as exc:  # noqa: BLE001
+                discard_file(tmp)
+                val.check(f"round-commit:{rid}", False, str(exc))
+                manifest["rounds"].append({"id": rid, "status": "commit_failed",
+                                           "base": current_id, "reason": str(exc)})
+                continue
+            current_id = rid
+            current_path = version_path
+            known_version_ids.add(rid)
+            manifest["versions"].append({"id": rid, "parent": round_base, "path": version_path,
+                                         "sha256": fk.sha256(version_path), "role": "edited",
+                                         "edits": applied, "proof": proof, "protected_ok": True})
+            manifest["rounds"].append({"id": rid,
+                                       "status": "applied_with_failures" if failures else "applied",
+                                       "base": round_base, "edits_applied": len(applied),
+                                       "edits_failed": len(failures), "version": rid,
+                                       "proof": proof})
+            all_applied.extend(applied)
+
+    final_path = os.path.join(out_dir, "figure" + output_ext)
+    if is_svg:
+        fk.write_text(final_path, html)
+        original_html = Path(base).read_text(encoding="utf-8", errors="replace")
+        opcodes = changed_opcodes(original_html, html)
         diff_lines = list(difflib.unified_diff(
-            Path(base).read_text(encoding="utf-8", errors="replace").splitlines(True),
-            html.splitlines(True), fromfile=os.path.basename(base), tofile="figure.svg", n=2))
-        diff_path = os.path.join(out_dir, "diff.patch")
-        fk.write_text(diff_path, "".join(diff_lines) if diff_lines else
-                      "# no textual change (identity output)\n")
-        change_doc = {
-            "schema": "bohrium-graphics/local-edit-changes@1",
-            "case_id": fk.case_id_of(case),
-            "base": base,
-            "applied": all_applied,
-            "diff_opcodes": [{"tag": t, "old": [i1, i2], "new": [j1, j2]}
-                             for t, i1, i2, j1, j2 in opcodes],
-            "protected_verified": all(v.get("protected_ok", True) for v in manifest["versions"]),
-            "summary": {"edits": len(all_applied),
-                        "changed_ranges": len(opcodes),
-                        "bytes_before": len(Path(base).read_text(encoding='utf-8', errors='replace')),
-                        "bytes_after": len(html)},
-        }
-        fk.write_json(os.path.join(out_dir, "changes.json"), change_doc)
+            original_html.splitlines(True), html.splitlines(True),
+            fromfile=os.path.basename(base), tofile="figure.svg", n=2))
+        diff_text = "".join(diff_lines) if diff_lines else (
+            f"--- {os.path.basename(base)}\n+++ figure.svg\n# no textual change (identity output)\n")
+        change_extra = {"diff_opcodes": [
+            {"tag": t, "old": [i1, i2], "new": [j1, j2]}
+            for t, i1, i2, j1, j2 in opcodes],
+            "summary": {"edits": len(all_applied), "edits_requested": requested_total,
+                        "edits_failed_or_rejected": requested_total - len(all_applied),
+                        "changed_ranges": len(opcodes), "bytes_before": len(original_html),
+                        "bytes_after": len(html)}}
+    else:
+        shutil.copyfile(current_path, final_path)
+        diff_text = ("# raster edit; unified text diff is not meaningful for binary pixels\n"
+                     "# lossless and encoded pixel proofs are recorded in changes/version_manifest\n")
+        change_extra = {"summary": {"edits": len(all_applied), "edits_requested": requested_total,
+                                    "edits_failed_or_rejected": requested_total - len(all_applied),
+                                    "raster": True, "output_format": output_kind}}
+    fk.write_text(os.path.join(out_dir, "diff.patch"), diff_text)
+    change_doc = {"schema": "bohrium-graphics/local-edit-changes@1",
+                  "case_id": fk.case_id_of(case), "base": base,
+                  "applied": all_applied, "failures": all_failures,
+                  "protected_verified": not any(r.get("status") == "protection_failed"
+                                                for r in manifest["rounds"]),
+                  **change_extra}
+    fk.write_json(os.path.join(out_dir, "changes.json"), change_doc)
+
+    artifacts = [fk.artifact_entry(final_path, output_kind, "locally edited figure"),
+                 fk.artifact_entry(os.path.join(out_dir, "changes.json"), "json"),
+                 fk.artifact_entry(os.path.join(out_dir, "diff.patch"), "diff")]
+    if is_svg:
         try:
-            png_info = fk.render_svg_to_png(final_svg, os.path.join(out_dir, "figure.png"), dpi=300)
-            val.check("png", bool(png_info.get("width_px")), str(png_info))
+            render_info = fk.render_svg_to_png(final_path, os.path.join(out_dir, "figure.png"), dpi=300)
+            actual = fk.png_info(os.path.join(out_dir, "figure.png"))
+            render_ok = "error" not in actual and actual.get("width", 0) > 0
+            val.check("render:figure.png", render_ok, str({"render": render_info, "file": actual}))
         except Exception as exc:  # noqa: BLE001
             result["uncertainty"].append(f"PNG preview failed: {exc}")
-        artifacts = [fk.artifact_entry(final_svg, "svg", "locally edited figure"),
-                     fk.artifact_entry(os.path.join(out_dir, "figure.png"), "png", "preview"),
-                     fk.artifact_entry(change_doc and os.path.join(out_dir, "changes.json"), "json"),
-                     fk.artifact_entry(os.path.join(out_dir, "diff.patch"), "diff"),
-                     ]
-        for v in manifest["versions"]:
-            artifacts.append(fk.artifact_entry(v.get("path"), "svg", f"version {v.get('id')}"))
-        result["status"] = "ok" if val.ok else "partial"
-        result["summary"] = (f"Applied {len(all_applied)} local edit(s) in {len(manifest['rounds'])} round(s); "
-                             f"all non-target bytes preserved by span splicing; protected elements verified.")
+            val.check("render:figure.png", False, str(exc))
+        artifacts.append(fk.artifact_entry(os.path.join(out_dir, "figure.png"), "png", "preview"))
     else:
-        # raster mode
-        applied_all, failures_all = [], []
-        current = base
-        for rnd in rounds:
-            dst = os.path.join(out_dir, "versions", f"{rnd['id']}.png")
-            applied, failures, proof = raster_edit(current, dst, rnd["edits"])
-            applied_all.extend(applied)
-            failures_all.extend(failures)
-            manifest["versions"].append({"id": rnd["id"], "parent": current_id,
-                                         "path": dst, "sha256": fk.sha256(dst),
-                                         "edits": applied, "proof": proof})
-            manifest["rounds"].append({"id": rnd["id"], "status": "applied",
-                                       "edits_applied": len(applied),
-                                       "edits_failed": len(failures), "version": rnd["id"]})
-            current_id = rnd["id"]
-            current = dst
-            if proof.get("pixels_changed_outside_target", 0):
-                val.check(f"raster-outside:{rnd['id']}", False,
-                          f"{proof['pixels_changed_outside_target']} pixels changed outside target")
-        final_png = os.path.join(out_dir, "figure.png")
-        import shutil
-        shutil.copy(current, final_png)
-        change_doc = {"schema": "bohrium-graphics/local-edit-changes@1",
-                      "case_id": fk.case_id_of(case), "base": base,
-                      "applied": applied_all, "failures": failures_all,
-                      "summary": {"edits": len(applied_all), "raster": True}}
-        fk.write_json(os.path.join(out_dir, "changes.json"), change_doc)
-        fk.write_text(os.path.join(out_dir, "diff.patch"),
-                      "# raster edit: pixel diff recorded in changes.json\n")
-        artifacts = [fk.artifact_entry(final_png, "png", "locally edited raster"),
-                     fk.artifact_entry(os.path.join(out_dir, "changes.json"), "json"),
-                     fk.artifact_entry(os.path.join(out_dir, "diff.patch"), "diff")]
-        result["status"] = "ok" if val.ok else "partial"
-        result["summary"] = f"Applied {len(applied_all)} bounded raster edit(s); pixels outside targets unchanged."
-        if not applied_all:
-            result["status"] = "partial"
-            result["uncertainty"].append("No raster edit could be applied; a bbox and replacement colour are required.")
+        info = fk.png_info(final_path)
+        expected = "JPEG" if output_ext == ".jpg" else "PNG"
+        val.check("raster-render", "error" not in info and info.get("format") == expected,
+                  str(info))
+    for version in manifest["versions"]:
+        artifacts.append(fk.artifact_entry(version.get("path"), output_kind,
+                                           f"version {version.get('id')}"))
 
+    edits_complete = len(all_applied) == requested_total
+    val.check("required-edits", edits_complete,
+              f"applied {len(all_applied)} of {requested_total} requested edit(s)")
     fk.write_json(os.path.join(out_dir, "version_manifest.json"), manifest)
     artifacts.append(fk.artifact_entry(os.path.join(out_dir, "version_manifest.json"), "json",
-                                       "version lineage and hashes"))
+                                       "version lineage, parent checks and rollback evidence"))
     result["version_manifest"] = {"versions": len(manifest["versions"]), "current": current_id,
-                                  "rounds": manifest["rounds"]}
+                                  "path": "version_manifest.json", "rounds": manifest["rounds"]}
     result["change_records"] = [{"at": fk.timestamp(), "action": "local_edit",
                                  "version": current_id, "edits": len(all_applied)}]
-    result["uncertainty"].append("Only the named element start tags / text nodes were spliced; "
-                                 "the remainder of the SVG text is byte-identical.")
+    if is_svg:
+        result["uncertainty"].append("Only named element start tags/text nodes were spliced; "
+                                     "committed candidates retained all other SVG characters.")
+    else:
+        result["uncertainty"].append("Raster editing is bounded recolouring, not object-aware SVG editing. "
+                                     "Lossless and encoded pixel proofs are reported separately.")
+    result["status"] = "ok" if val.ok else "partial"
+    applied_rounds = sum(1 for r in manifest["rounds"] if str(r.get("status", "")).startswith("applied"))
+    result["summary"] = (f"Applied {len(all_applied)} of {requested_total} requested edit(s) in "
+                         f"{applied_rounds} committed round(s); current version {current_id}. "
+                         f"Validation {'passed' if val.ok else 'has errors'}.")
     fk.finalize(result, out_dir, val, artifacts)
     print(json.dumps({"status": result["status"], "rounds": len(manifest["rounds"]),
-                      "validation_ok": val.ok}, ensure_ascii=False))
+                      "versions": len(manifest["versions"]), "current": current_id,
+                      "output": final_path, "validation_ok": val.ok}, ensure_ascii=False))
     return 0
 
 

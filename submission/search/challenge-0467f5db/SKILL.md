@@ -138,12 +138,17 @@ a generic “database coverage” excuse.
 supplied; in that case `marginal_gain` is `null` and no improvement is claimed.
 When performed:
 
-- `coverage_before` and `coverage_after` use the **same** denominator;
+- `coverage_before` and `coverage_after` use the **same** denominator; top-level
+  after/gain values are explicitly the `full_log` view;
+- `coverage_at_stop` and `hits_at_stop` report the stopping prefix separately;
 - `per_query[*].new_hit_count` counts references first found by that query;
-- `per_round[*].new_hit_count` aggregates by round;
+- `per_round[*].new_hit_count` aggregates by round and `marginal_gain` is the
+  corresponding coverage fraction in [0,1];
 - `absolute_gain` is `after - before`; `relative_gain` is the fraction of
   remaining misses closed;
-- `stop_rule` says `no_new_hits`, `below_threshold` or `end_of_log`.
+- `stop_rule` says `no_new_hits`, `below_threshold` or `end_of_log`; failed,
+  partial and unparsed rounds are not saturation evidence. Empty denominators
+  produce null ratios, not a crash or a saturation claim.
 
 A supplemental query that returns records but no new references has a gain of
 zero. It is not reported as an improvement.
@@ -182,8 +187,10 @@ any matching. The reference list is deduplicated:
 2. otherwise near-identical title + first-author last name + year difference ≤1
    (title similarity ≥ 0.97).
 
-Every duplicate is merged into one denominator entry and listed in
-`reference_set.duplicate_groups`; the raw count is preserved.
+Different non-empty DOIs are never title-deduplicated, even through a title-only
+bridge. Every other duplicate is merged into one denominator entry and listed in
+`reference_set.duplicate_groups`; the raw count and per-member retraction flags
+are preserved. Nested `reference_set.references` may contain bare title strings.
 
 Eligibility:
 
@@ -198,20 +205,23 @@ disappears.
 
 ### 2. Matching ladder
 
-Per reference, in order:
+First exclude candidates with different non-empty DOIs, conflicting known first
+authors, or known years more than one apart. Then select from all remaining
+candidates, in order:
 
 | Method | Condition | Confidence |
 |---|---|---:|
 | `exact_doi` | normalised DOI equal | 0.99 |
 | `exact_pmid` | PMID equal | 0.99 |
 | `exact_arxiv` | arXiv id (version stripped) equal | 0.99 |
-| `title_author_year_exact` | normalised title equal, first-author last name compatible, year difference ≤1 | 0.95 |
-| `title_author_year_fuzzy` | title similarity ≥0.92 (SequenceMatcher or token Jaccard), author/year compatible | 0.80–0.96 |
+| `title_author_year_exact` | normalised title equal, compatible first-author/year, with author and year present on both sides | 0.95 |
+| `title_author_year_fuzzy` | title similarity ≥0.92 (SequenceMatcher or token Jaccard), author/year present and compatible | 0.80–0.96 |
 | `title_only_needs_review` | title similarity ≥0.96 but author or year missing on one side | 0.70, `needs_review` |
 
 A hit records every matching record id, the method, the source and query, and
-whether review is needed. A DOI conflict on an otherwise exact title/author/year
-match is a hit but marked `needs_review`.
+whether review is needed. Missing author/year cannot yield a high-confidence
+title-author-year match. Title-only review uses the same DOI/author/year hard
+conflict filter as every other method.
 
 No match → `missed`; the closest record is kept as `best_candidate` with its
 similarity, author match, year delta, source and query.
@@ -266,8 +276,11 @@ baseline and matches a supplemental unit becomes a `new_hit` for that query.
 - `per_round`: aggregated new hits and queries.
 - `absolute_gain = (hits_after - hits_before) / denominator`.
 - `relative_gain = absolute_gain / (1 - coverage_before)` when baseline < 1.
-- `stop_rule`: `no_new_hits` at the first zero-gain round, `below_threshold` if
-  the last gain < 0.01, otherwise `end_of_log`.
+- `stop_rule`: `no_new_hits` at the first successful zero-gain round,
+  `below_threshold` at the first successful round gain <0.01, otherwise
+  `end_of_log`. Failed/partial/unparsed rounds never trigger saturation.
+- `coverage_at_stop` reports the stop prefix; `coverage_after` and `full_log`
+  report all supplied rounds. Empty denominators produce null ratios.
 
 A query that returns the same records as an earlier query has zero marginal gain
 and is not counted as an improvement.
@@ -353,4 +366,4 @@ examples/mini_case.json   synthetic input
 examples/expected.md      synthetic expected output
 ```
 
-Version 1.0.0. Python 3.10+; standard library only.
+Version 1.1.0. Python 3.10+; standard library only.

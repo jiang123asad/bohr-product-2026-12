@@ -9,7 +9,7 @@ allowed.
 |---|---|---|
 | `case_id` | string | From the input; `unknown-case` if absent |
 | `challenge_id` | string | `challenge-0467f5db` |
-| `skill_version` | string | `1.0.0` |
+| `skill_version` | string | `1.1.0` |
 | `status` | `ok`/`partial`/`empty`/`error` | See status rules |
 | `output_contract` | any | Verbatim `case.json.output_contract` |
 | `summary` | string | Coverage numbers and main caveats |
@@ -50,7 +50,7 @@ allowed.
 | `total_raw` | Number of raw reference entries |
 | `unique` | Unique references after dedup |
 | `duplicates` | Raw − unique |
-| `duplicate_groups` | Members and reason |
+| `duplicate_groups` | Members, reason, `retracted`, `retracted_member_ids`, `member_flags` |
 | `ineligible` | `[{ref_id, reason}]` |
 | `eligible` | Count |
 | `unmatchable` | Ref ids |
@@ -90,6 +90,7 @@ allowed.
 | `title`, `authors`, `year`, `doi`, `pmid`, `arxiv_id`, `venue` | Metadata; missing stays empty/null |
 | `source_db`, `ref_source` | Index and review provenance |
 | `included`, `ineligible_reason` | Eligibility |
+| `publication_status`, `is_retracted`, `retracted_member_ids` | Original and duplicate-group retraction evidence |
 | `matchable` | Title or identifier present |
 | `status` | `hit` / `missed` / `ineligible` / `unmatchable` |
 | `baseline_status` | Status before supplemental search |
@@ -120,20 +121,34 @@ allowed.
 ```
 {
   "performed": true,
-  "per_query": [{query_id, query, source, field, date_range, round,
+  "per_query": [{query_id, query, source, field, date_range, round, status,
                  new_hit_count, new_hits, cumulative_hits}],
-  "per_round": [{round, new_hit_count, new_hits, queries}],
+  "per_round": [{round, new_hit_count, new_hits, queries, marginal_gain,
+                 stop_evaluable}],
   "new_hits": [...],
   "new_hit_count": 4,
   "coverage_before": 0.4286,
   "coverage_after": 1.0,
+  "coverage_after_scope": "full_log",
   "absolute_gain": 0.5714,
   "relative_gain": 1.0,
+  "coverage_at_stop": 1.0,
+  "hits_at_stop": 7,
+  "new_hits_at_stop": [...],
+  "full_log": {"coverage_after": 1.0, "new_hit_count": 4},
   "denominator_fixed": true,
   "denominator": 7,
-  "stop_rule": {"decision": "stop", "at_round": 3, "reason": "no_new_hits", "min_gain": 0.01}
+  "stop_rule": {"decision": "stop", "at_round": 3, "reason": "no_new_hits",
+                "min_gain": 0.01, "gain_unit": "coverage_fraction",
+                "gain_range": [0, 1], "saturated": true}
 }
 ```
+
+Top-level `coverage_after` and gains preserve the full-supplied-log view.
+`coverage_at_stop` applies the stop prefix. Failed/partial/unparsed rounds have
+`stop_evaluable=false` and cannot be declared saturated. If the denominator is
+zero, all supplemental coverage/gain ratios are `null` and the stop decision is
+`end_of_log`, not a saturation claim.
 
 If no supplemental queries are supplied:
 
@@ -146,7 +161,7 @@ If no supplemental queries are supplied:
 | Status | Condition |
 |---|---|
 | `ok` | Reference set and retrieval present; all sources ok/empty; no unmatchable refs |
-| `partial` | Retrieval absent, a source failed, or unmatchable eligible refs exist |
+| `partial` | Retrieval absent, a source failed or returned an unparsed nonempty payload, or unmatchable eligible refs exist |
 | `empty` | No reference set and no retrieved records |
 | `error` | Case missing/unparseable |
 
@@ -163,9 +178,10 @@ error.
 4. `reference_set.sha256` matches the raw reference list.
 5. Every unique reference appears exactly once in `references`.
 6. `coverage.numerator` equals the number of `status=hit` references and never
-   exceeds the denominator.
-7. Every hit has a match method and only points to records in the retrieval
-   index.
+   exceeds the denominator; every coverage ratio and absolute gain is recomputed
+   from its numerator and fixed denominator (null when that denominator is zero).
+7. Every hit has a match method and a **non-empty** `matched_record_ids` list that
+   only points to records in the retrieval index.
 8. Every baseline miss has a valid category, evidence and a query/field/source/
    window locator.
 9. `final missed + resolved == baseline missed`.

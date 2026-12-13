@@ -16,7 +16,7 @@ Why this is worth doing: The failure mode is asymmetric: deleting a real design 
 
 ## 好作品
 
-`SKILL.md` defines the taxonomy and the keep-first rule. `scripts/defensive.py` contains the shared detector and sentence-wise editor. `scripts/run.py` locates the text and evidence, decides each span, applies edits with a number/citation guard, writes the diff and rationale, and checks retention. `scripts/validate.py` re-reads the original and revised text, checks counts, fidelity and remaining redundant spans. `scripts/selftest.py` runs the synthetic case, a number-bearing blocked deletion, empty input and missing input.
+`SKILL.md` defines the taxonomy and the keep-first rule. `scripts/defensive.py` contains the shared detector and sentence-wise editor. `scripts/run.py` locates the text and material evidence, decides each span, enforces task/case locks and ranges, applies edits with multiset number/citation guards, and writes the full text, diff, rationale and material quotes. `scripts/validate.py` independently re-reads the original from the case, checks counts, occurrence fidelity and scope/lock compliance; it does not reclassify against empty evidence. `scripts/selftest.py` covers the mini case plus verbatim short/Chinese/Markdown input, whole-sentence residue, protected results/boundaries/resource limits, universal quantifiers, task/case constraints, duplicate occurrences, empty input and missing input.
 
 The entry point is `SKILL.md`; the runtime contract is in
 `references/output-contract.md`; the decision rules are in
@@ -24,7 +24,7 @@ The entry point is `SKILL.md`; the runtime contract is in
 
 ## 好效果
 
-On the synthetic eight-sentence case, `selftest.py` prints `SELF-TEST PASS`: seven spans are decided (five removals, one rewrite, one retained limitation), all 38%, 82%, 10 mg/L and 30 min values survive, and no redundant span remains. A caveat containing `3 batches` is blocked rather than deleted, and the case becomes `partial`. These are synthetic checks only.
+On the synthetic eight-sentence case, `selftest.py` prints `SELF-TEST PASS`: seven spans are decided (five removals, one rewrite, one retained limitation), all 38%, 82%, 10 mg/L and 30 min values survive, and the targeted redundant phrases are absent. Additional counterexamples verify exact no-edit returns, constraint enforcement and retained protected statements. A deletion that would remove one of two identical `2` tokens is blocked rather than hidden by a set comparison, and the case becomes `partial`. These are synthetic checks only.
 
 Limitations that remain: Does not verify whether a limitation is scientifically complete; it checks whether the manuscript's claim is supported by the supplied records. Lexical detection can miss implicit hedging and field-specific cautious phrasing. Does not rewrite the scientific argument or add new limitations. A blocked edit leaves a redundant span in place; this is intentional when removing it would lose a number or citation.
 

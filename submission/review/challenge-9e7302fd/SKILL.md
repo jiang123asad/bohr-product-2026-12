@@ -47,7 +47,7 @@ Sections are turned into `# Heading` blocks so locators carry the section name.
 
 | File | Purpose |
 |---|---|
-| `result.json` | design, sample sizes, tests, issues, checklist, stats inventory, severity counts, overall |
+| `result.json` | design, sample sizes, tests, issues, checklist, stats inventory, severity, overall, task scope and unchecked sources |
 | `methods_report.md` | readable report |
 | `issues.csv` | id, domain, severity, locator, quote, finding, recommendation, confidence |
 | `checklist.csv` | 9 domains with pass/concern/not_reported/not_applicable |
@@ -103,13 +103,15 @@ python /skills/weekly-skill/scripts/selftest.py
 
 Patterns: meta-analysis/systematic review, randomized controlled trial/field
 experiment, cohort, case-control, cross-sectional/survey, field experiment,
-laboratory experiment/incubation, simulation, qualitative. First match wins.
+laboratory experiment/incubation, simulation, qualitative. Current-study Methods
+statements (`we conducted`/`this study`) take priority over background mentions.
 
 ### Sample size
 
-Patterns: `n = 24`, `24 plots/participants/patients/samples/studies/sites/...`.
-If none → medium issue. If min < 3 → high issue at the sentence containing that
-number.
+Patterns: `n = 24`, `24 plots/participants/patients/samples/studies/sites/animals/fields/...`.
+If none → medium issue. If minimum independent n < 3 → high issue at the exact
+sentence. Technical/analytical replicate counts are collected but excluded from
+that minimum; they are not independent sample units.
 
 ### Randomization
 
@@ -126,6 +128,7 @@ number.
 ### Missing data
 
 - "no missing"/"complete data" → pass.
+- multiple imputation/other stated non-negated handling → pass.
 - missing/excluded/withdrawal mentioned without a handling method → low issue.
 - no statement → medium issue.
 
@@ -138,17 +141,20 @@ Inventory every sentence with a test, p-value, effect size or CI.
 | p-value without a named test | medium |
 | named test without assumption check | low |
 | no test/p-value/effect size at all | medium |
-| impossible p (<=0 or >1, e.g. p=0.000) | high |
+| operator-aware impossible p (e.g. p=0.000, p>1, p<0) | high |
 | significance without effect size | medium |
 | effect size without CI | low |
 
 Assumption cues: normality, homogeneity, equal variance, independence, Shapiro,
 Levene, Bartlett, residual diagnostics, overdispersion, proportional hazards.
+P-value operators are preserved and validated; `p < 1.2` is not treated as an
+impossible equality, while `p = 0.000` remains high.
 
 ### Multiplicity
 
 If multiple outcomes/comparisons are mentioned and no correction cue
 (Bonferroni/Holm/Benjamini-Hochberg/FDR/multiplicity/adjusted p) exists → medium.
+`No Bonferroni` and unadjusted p-values are explicit negations, not correction cues.
 
 ### Design-specific
 
@@ -161,25 +167,30 @@ Nine domains: design, sample_size, randomization, blinding, missing_data,
 statistics, multiplicity, effect_size, reporting.
 
 Status: `pass`, `concern`, `not_reported`, `not_applicable`. Every `concern` must
-have at least one issue in the same domain; validator enforces this.
+have at least one issue in the same domain; validator enforces this. Statistics or
+reporting cannot remain `concern` without their own issue, and unrelated issues do
+not make reporting concerning.
 
 ### Overall severity
 
-`high` if any high; else `medium` if any medium; else `low`; `not_assessable` if
-no text. `status` is `partial` whenever any issue exists.
+`not_assessable` if no text; otherwise `high` if any high, else `medium` if any
+medium, else `low` (including a zero-issue clean review). `status` is `partial`
+whenever an issue or unchecked source exists, and `ok` for a clean reviewed text.
 
 ## Failure handling
 
 | Situation | Behaviour |
 |---|---|
 | `case.json` missing/invalid | `status: error`, exit 2 |
-| No manuscript text | `status: empty` |
+| No manuscript text and no failed declared source | `status: empty` |
+| Declared `missing.pdf`/unreadable source | `status: partial`; source and manuscript `not_checked` |
 | Design not stated | medium issue; checklist not reported |
 | No sample size | medium issue; no invented n |
 | No statistical reporting | medium issue; no invented test |
 | Not-reported issue | no locator, no quote; high severity requires a locator |
 | Locator cannot resolve | validator error |
 | p-value/test not in text | validator error |
+| Contract known alias | actual mapped value written under the alias |
 | Contract unknown key | null placeholder + `unmapped` |
 
 ## Limits
@@ -221,6 +232,7 @@ references/method.md
 references/output-contract.md
 references/failure-modes.md
 examples/mini_case.json
+examples/task.md
 examples/fixtures/manuscript.md
 examples/expected.md
 ```

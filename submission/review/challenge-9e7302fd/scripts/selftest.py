@@ -21,6 +21,7 @@ EXAMPLES = ROOT / "examples"
 def run(cmd):
     env = os.environ.copy()
     env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                           errors="replace", env=env)
     return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
@@ -37,12 +38,42 @@ def main():
     shutil.copytree(EXAMPLES, input_dir)
 
     def execute(name):
-        code, stdout, stderr = run([sys.executable, str(RUN), "--input",
-                                    str(input_dir / "mini_case.json"), "--out", str(tmp / name)])
+        code, stdout, stderr = run([sys.executable, "-B", str(RUN), "--input",
+                                    str(input_dir / "mini_case.json"), "--task",
+                                    str(input_dir / "task.md"), "--out", str(tmp / name)])
         if code != 0:
             failures.append(f"run.py failed ({name}): {stderr or stdout}")
             return None
         return load(tmp / name / "result.json")
+
+    def execute_synthetic(name, text=None, manuscript=None):
+        case_dir = tmp / name
+        case_input = case_dir / "input"
+        case_input.mkdir(parents=True)
+        task_text = ("Review current-study methods and statistical reporting only; "
+                     "do not re-analyse raw data.")
+        (case_input / "task.md").write_text(task_text, encoding="utf-8")
+        payload = {"case_id": f"SYN-{name.upper()}",
+                   "manuscript": manuscript if manuscript is not None else
+                   {"title": name, "text": text or ""}}
+        (case_input / "case.json").write_text(
+            json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        out = case_dir / "out"
+        code, stdout, stderr = run([
+            sys.executable, "-B", str(RUN), "--input", str(case_input / "case.json"),
+            "--task", str(case_input / "task.md"), "--out", str(out)])
+        if code != 0:
+            failures.append(f"{name}: run failed: {stderr or stdout}")
+            return None
+        reviewed = load(out / "result.json")
+        code, stdout, stderr = run([
+            sys.executable, "-B", str(VALIDATE), "--input", str(case_input / "case.json"),
+            "--result", str(out / "result.json")])
+        if code != 0:
+            failures.append(f"{name}: validate failed: {stderr or stdout}")
+        if (reviewed.get("scope") or {}).get("task_status") != "read":
+            failures.append(f"{name}: task scope was not recorded")
+        return reviewed
 
     result = execute("out1")
     if result is None:
@@ -92,8 +123,13 @@ def main():
         failures.append("output_contract not preserved verbatim")
     if result["contract_compliance"]["unmapped"] != ["reviewer_notes"]:
         failures.append(f"unexpected unmapped keys: {result['contract_compliance']}")
+    if result.get("report") != result["issues"] or result.get("statistics") != result["stats_inventory"]:
+        failures.append("known output_contract aliases were not materialised")
+    scope = result.get("scope") or {}
+    if scope.get("task_status") != "read" or "current-study" not in (scope.get("task_excerpt") or ""):
+        failures.append(f"task.md was not read into scope: {scope}")
 
-    code, stdout, stderr = run([sys.executable, str(VALIDATE), "--input",
+    code, stdout, stderr = run([sys.executable, "-B", str(VALIDATE), "--input",
                                 str(input_dir / "mini_case.json"), "--result",
                                 str(tmp / "out1" / "result.json"),
                                 "--report", str(tmp / "out1" / "validation.json")])
@@ -113,15 +149,130 @@ def main():
     empty.mkdir()
     (empty / "case.json").write_text('{"case_id": "SYN-EMPTY", "manuscript": {"text": ""}}',
                                      encoding="utf-8")
-    code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(empty / "case.json"),
+    code, stdout, stderr = run([sys.executable, "-B", str(RUN), "--input", str(empty / "case.json"),
                                 "--out", str(tmp / "empty_out")])
     if code != 0 or load(tmp / "empty_out" / "result.json")["status"] != "empty":
         failures.append("empty manuscript did not produce status=empty")
 
-    code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(tmp / "missing.json"),
+    code, stdout, stderr = run([sys.executable, "-B", str(RUN), "--input", str(tmp / "missing.json"),
                                 "--out", str(tmp / "error_out")])
     if code == 0 or load(tmp / "error_out" / "result.json")["status"] != "error":
         failures.append("missing case did not produce status=error")
+
+    # P0 regressions: shared locators, clean reviews, current-study design,
+    # independent versus technical samples, p-value operators and negation.
+    clean_methods = (
+        "# Methods\n"
+        "We conducted a randomized controlled trial with 30 participants. "
+        "Participants were randomly assigned to treatment or control, and outcome assessors were blinded. "
+        "There were no missing data."
+    )
+    clean_results = (
+        "# Results\n"
+        "We used a t-test after checking normality and equal variance, and found a mean difference "
+        "of 2.1 (95% CI 0.5 to 3.7; p = 0.03)."
+    )
+    clean = execute_synthetic("clean-rct", clean_methods + "\n\n" + clean_results)
+    if clean:
+        clean_domains = {row["domain"]: row for row in clean["checklist"]}
+        if clean["issues"] or clean["status"] != "ok" or clean["overall"] != "low":
+            failures.append(f"clean RCT not ok/low with zero issues: {clean['summary']}")
+        if clean_domains["statistics"]["status"] != "pass" or clean_domains["reporting"]["status"] != "pass":
+            failures.append("clean RCT has unsupported statistics/reporting concern")
+        if not clean_domains["design"]["locator"].endswith("/s1") or \
+                not clean_domains["randomization"]["locator"].endswith("/s2") or \
+                not clean_domains["missing_data"]["locator"].endswith("/s3"):
+            failures.append("same-paragraph sentences do not retain s1/s2/s3 locators")
+
+    background = execute_synthetic(
+        "background-design",
+        "# Introduction\nPrevious RCTs reported benefits.\n\n"
+        "# Methods\nWe conducted a cross-sectional survey with 100 participants. "
+        "This study adjusted for confounders using multivariable regression and residual diagnostics.")
+    if background:
+        if background["design"] != "cross_sectional":
+            failures.append(f"background RCT overrode current cross-sectional design: {background['design']}")
+        design_row = next(row for row in background["checklist"] if row["domain"] == "design")
+        if "§Methods" not in (design_row["locator"] or ""):
+            failures.append(f"current design locator is not in Methods: {design_row['locator']}")
+        reporting_row = next(row for row in background["checklist"] if row["domain"] == "reporting")
+        if background["issues"] and reporting_row["status"] != "pass":
+            failures.append("unrelated issues incorrectly made reporting concerning")
+
+    animals = execute_synthetic(
+        "animal-field-sample",
+        "# Methods\nWe conducted a cross-sectional study with 2 animals and 24 fields. "
+        "This study adjusted for confounders using multivariable regression.")
+    if animals:
+        small = [issue for issue in animals["issues"]
+                 if issue["domain"] == "sample_size" and issue["severity"] == "high"]
+        if animals["sample_sizes"] != [2, 24] or len(small) != 1 or "2 animals" not in small[0]["quote"]:
+            failures.append("2 animals/24 fields was not located with the unified sample-unit rule")
+
+    technical = execute_synthetic(
+        "technical-replicates",
+        "# Methods\nWe conducted a cross-sectional study across 24 fields. "
+        "Each field was assayed with n = 2 technical replicates. "
+        "This study adjusted for confounders using multivariable regression.")
+    if technical:
+        small = [issue for issue in technical["issues"]
+                 if issue["domain"] == "sample_size" and issue["severity"] == "high"]
+        if small or technical["sample_sizes"] != [2, 24]:
+            failures.append("technical n=2 was incorrectly used as the global minimum independent sample")
+
+    operators = execute_synthetic(
+        "p-operators",
+        clean_methods + "\n\n# Results\n"
+        "An exploratory bound was p < 1.2. A second model reported p = 0.000.")
+    if operators:
+        reporting = [issue for issue in operators["issues"] if issue["domain"] == "reporting"]
+        if len(reporting) != 1 or "0.000" not in reporting[0]["quote"] or \
+                not reporting[0]["locator"].endswith("/s2"):
+            failures.append("p=0.000 was not uniquely located at the second sentence")
+        if any("1.2" in issue["finding"] for issue in reporting):
+            failures.append("p < 1.2 was incorrectly treated as an impossible equality")
+        p_rows = [row["p_values"] for row in operators["stats_inventory"]]
+        if "<1.2" not in p_rows or "=0.000" not in p_rows:
+            failures.append(f"p-value operators were not preserved: {p_rows}")
+
+    multiplicity = execute_synthetic(
+        "multiplicity-negation",
+        clean_methods + "\n\n# Results\n"
+        "We compared five outcomes using a t-test after checking normality; the mean difference was "
+        "2.1 (95% CI 0.5 to 3.7; p = 0.03). "
+        "No Bonferroni correction was used; p-values were unadjusted.")
+    if multiplicity:
+        multi_issues = [issue for issue in multiplicity["issues"] if issue["domain"] == "multiplicity"]
+        if len(multi_issues) != 1 or "No Bonferroni" not in multi_issues[0]["quote"]:
+            failures.append("No Bonferroni wording was mistaken for a correction")
+
+    unadjusted = execute_synthetic(
+        "multiplicity-unadjusted",
+        clean_methods + "\n\n# Results\n"
+        "We compared three outcomes using a t-test after checking normality; the mean difference was "
+        "2.1 (95% CI 0.5 to 3.7; unadjusted p = 0.03).")
+    if unadjusted:
+        multi_issues = [issue for issue in unadjusted["issues"] if issue["domain"] == "multiplicity"]
+        if len(multi_issues) != 1 or "unadjusted" not in multi_issues[0]["quote"]:
+            failures.append("unadjusted p-values were mistaken for a multiplicity correction")
+
+    imputation = execute_synthetic(
+        "multiple-imputation",
+        "# Methods\nWe conducted a randomized controlled trial with 30 participants. "
+        "Participants were randomly assigned to treatment or control, and outcome assessors were blinded. "
+        "Missing data were handled using multiple imputation.\n\n" + clean_results)
+    if imputation:
+        missing_issues = [issue for issue in imputation["issues"] if issue["domain"] == "missing_data"]
+        missing_row = next(row for row in imputation["checklist"] if row["domain"] == "missing_data")
+        if missing_issues or missing_row["status"] != "pass":
+            failures.append("multiple imputation was incorrectly flagged as handling not described")
+
+    missing_pdf = execute_synthetic("missing-pdf", manuscript={"path": "missing.pdf"})
+    if missing_pdf:
+        source = next((row for row in missing_pdf["sources"] if row["path"] == "missing.pdf"), {})
+        if missing_pdf["status"] != "partial" or missing_pdf.get("manuscript_status") != "not_checked" or \
+                missing_pdf["overall"] != "not_assessable" or source.get("status") != "not_checked":
+            failures.append("missing.pdf was not marked partial/not_checked")
 
     print_report(failures)
     return 0 if not failures else 1

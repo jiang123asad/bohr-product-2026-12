@@ -13,7 +13,7 @@ challenge-44dab433
 | `summary` | string | what was produced, in one or two sentences |
 | `artifacts` | array | path, kind, note and SHA-256 for every output file |
 | `evidence` | array | claim, source, locator and quote where available |
-| `uncertainty` | array | known limits and unresolved questions |
+| `uncertainty` / `uncertainties` | array | identical public views of known limits and unresolved questions |
 | `missing` | array | input fields, citations or sections the author must supply |
 | `sources` | array | input path, hash and `ok`/`missing`/`unreadable` |
 | `change_records` | array | action, version and deterministic timestamp |
@@ -22,8 +22,10 @@ challenge-44dab433
 
 ## Task-specific fields
 
-- `manuscript` / `text` / `revised_manuscript` is the complete revised draft.
-- `original_manuscript` is the untouched input.
+- `text` is always the complete revised manuscript string; `manuscript` and
+  `revised_manuscript` expose the same full text for contract compatibility.
+- `original_manuscript` is the untouched input and is independently re-read from
+  the case by `validate.py`.
 - `rationale` is the per-span decision list; CSV and JSON are equivalent.
 - `fidelity` reports number, citation and necessary-limitation checks.
 - `diff_text` is the unified diff; `diff.patch` is the file.
@@ -47,7 +49,12 @@ challenge-44dab433
 4. No number, citation, DOI, author, result or translation is invented.
 5. The same input produces the same ordered ids and the same bytes.
 6. A missing optional field is `null` or absent, never a guessed value.
-7. `validate.py` re-reads the input; it does not trust `result.json` alone.
+7. `validate.py` re-reads the input; it does not trust `result.json` alone and
+   never treats classification against an empty evidence string as validation.
+8. Number and citation fidelity uses occurrence multisets, so deleting one of
+   two identical values is still detected as a loss.
+9. No-edit input and all bytes outside the authorized edit range are preserved;
+   locked text is never patched. Unresolved constraints produce `partial`.
 
 ## Contract aliases
 

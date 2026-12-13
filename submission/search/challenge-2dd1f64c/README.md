@@ -24,9 +24,15 @@ python scripts/validate.py --input /input/case.json --result /app/output/result.
 The 3-minute roadshow script is in `ROADSHOW.md`.
 
 `screen.py` always writes a complete baseline result, even if the agent never
-edits the judgment file. The agent's judgments are what resolve semantic cases
-that a keyword heuristic cannot: review versus primary study, animal versus
-human, keyword-in-title but wrong object, preprint versus published version.
+edits the judgment file. `prepare` never reads an existing judgments file. On
+`finalize`, an untouched heuristic template remains `judged_by: heuristic` and
+`status: partial`; after reviewing a row, replace its prefill note (and correct
+any fields needed). Object-form judgment files must have the same top-level
+`case_id` as the case. Damaged JSON or a case-id mismatch falls back honestly to
+the heuristic with a partial result. The agent's judgments are what resolve
+semantic cases that a keyword heuristic cannot: review versus primary study,
+animal versus human, keyword-in-title but wrong object, preprint versus
+published version.
 
 ## What it does
 
@@ -34,11 +40,17 @@ human, keyword-in-title but wrong object, preprint versus published version.
    nested query objects, dict-of-records.
 2. **Normalizes metadata** — DOI, arXiv id, PMID, title, authors, year, venue,
    publication type; missing values stay missing.
-3. **Clusters versions** — same DOI/arXiv/PMID or near-identical
-   title/author/year; published version is canonical; every duplicate row stays
-   visible with `duplicate_of`.
+3. **Clusters versions conservatively** — same DOI/arXiv/PMID or near-identical
+   title/author/year; title evidence does not override clearly conflicting years
+   or different DOIs on ordinary records. The explicit preprint/published pair
+   in the mini case remains supported. Published version is canonical; every
+   duplicate row stays visible with `duplicate_of`, and transferred evidence
+   names its donor `source_id`.
 4. **Screens every record** — `keep` / `maybe` / `exclude`, `direct` / `indirect`
    / `irrelevant`, five facets, reason codes, verbatim evidence, confidence.
+   Explicit `exclusion_criteria` and literal `exclusion_terms` affect the
+   heuristic; confidence below 0.60 cannot produce `keep`. Missing titles are
+   never backfilled from abstracts.
 5. **Ranks deterministically** — label group first, then the weighted score, then
    year, title and id; ties are disclosed.
 6. **Handles conflicts and gaps** — annotation disagreement, missing abstract or
@@ -54,7 +66,8 @@ human, keyword-in-title but wrong object, preprint versus published version.
 | `scripts/screen.py` | deterministic engine |
 | `scripts/demo.py` | one-command demo on the bundled synthetic case |
 | `scripts/validate.py` | independent structural/provenance validator |
-| `scripts/selftest.py` | synthetic end-to-end test |
+| `scripts/selftest.py` | synthetic end-to-end mini-case test |
+| `scripts/regression_test.py` | focused regressions for judgment provenance, exclusions, versions, ties and missing titles |
 | `ROADSHOW.md` | 3-minute product demo, judge questions and limits |
 | `assets/synonyms.json` | bilingual synonym table for the heuristic only |
 | `references/labeling-guide.md` | label definitions and boundary cases |
@@ -69,11 +82,18 @@ human, keyword-in-title but wrong object, preprint versus published version.
 ## Self-check
 
 ```bash
-python scripts/selftest.py
+python -B scripts/selftest.py
+python -B scripts/regression_test.py
 ```
 
-Expected output: `SELF-TEST PASS`. The test checks labels, the duplicate merge,
-rank order, determinism, the heuristic-only fallback and `validate.py`.
+Expected output: `SELF-TEST PASS` and unittest `OK`. The mini test checks labels,
+the duplicate merge, rank order, determinism, the heuristic-only fallback and
+`validate.py`. The regression suite additionally proves that stale/unmodified
+or malformed judgments cannot become false agent/ok results, explicit
+exclusions and the 0.60 confidence gate work, review requests affect method
+scoring, conflicting versions stay separate, transferred evidence is sourced,
+non-adjacent ties share one group, and missing titles stay missing. Both test
+scripts prevent child Python processes from writing bytecode caches.
 
 ## Scope and limits
 
@@ -87,7 +107,7 @@ rank order, determinism, the heuristic-only fallback and `validate.py`.
 
 ## Maintenance
 
-- Version: 1.0.0.
+- Version: 1.1.0.
 - To add an input alias, edit the tuples at the top of `scripts/screen.py` and
   update `references/schema-map.md`.
 - To add a domain synonym, edit `assets/synonyms.json`; synonyms affect the

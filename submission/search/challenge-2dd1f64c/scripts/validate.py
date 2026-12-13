@@ -97,18 +97,30 @@ def main(argv=None):
             errors.append(f"{rid}: invalid label {row.get('label')}")
         if row.get("relevance") not in screen.RELEVANCE:
             errors.append(f"{rid}: invalid relevance {row.get('relevance')}")
+        if row.get("label") == "keep" and float(row.get("confidence", 0.0)) < 0.60:
+            errors.append(f"{rid}: keep requires confidence >= 0.60")
         score = row.get("score")
         if not isinstance(score, (int, float)) or not 0 <= score <= 100:
             errors.append(f"{rid}: score out of range {score}")
         if row.get("duplicate_of") and row["duplicate_of"] not in out_ids:
             errors.append(f"{rid}: duplicate_of points to unknown id {row['duplicate_of']}")
 
-    # 5. Evidence must be verbatim (warning if paraphrased)
+    # 5. Evidence must be verbatim (warning if paraphrased).  A transferred
+    # quote may come from another version, but only with an explicit source_id.
     for row in rows:
         source = seen_records.get(str(row.get("id")))
-        haystack = norm_text(f"{source['title']} {source['abstract']}" if source else
-                             f"{row.get('title','')}")
         for ev in row.get("evidence") or []:
+            evidence_source = source
+            source_id = ev.get("source_id")
+            if source_id:
+                evidence_source = seen_records.get(str(source_id))
+                if evidence_source is None:
+                    errors.append(f"{row.get('id')}: evidence source_id is unknown: {source_id}")
+                    continue
+            haystack = norm_text(
+                f"{evidence_source['title']} {evidence_source['abstract']}" if evidence_source
+                else f"{row.get('title','')}"
+            )
             quote = norm_text(ev.get("quote"))
             if not quote:
                 continue
@@ -147,6 +159,8 @@ def main(argv=None):
     for (label, score), members in groups.items():
         if len(members) > 1 and not all(m.get("tie_group") for m in members):
             errors.append(f"tie group not disclosed for label={label} score={score}")
+        if len(members) > 1 and len({m.get("tie_group") for m in members}) != 1:
+            errors.append(f"tie group id is inconsistent for label={label} score={score}")
 
     report = {
         "ok": not errors,

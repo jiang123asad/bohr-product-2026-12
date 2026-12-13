@@ -2,11 +2,10 @@
 # -*- coding: utf-8 -*-
 """Remove redundant defensive language while retaining necessary limitations.
 
-For every defensive span the Skill records a keep/remove/rewrite decision and a
-material-grounded reason.  Design limitations, negative results, genuine
-uncertainty and scope conditions are kept; repeated disclaimers, empty framing,
-double hedges and unsourced alternative explanations are removed.  A change
-that would delete a number or a citation is blocked.
+The editor is deliberately conservative: negative results, design boundaries,
+reported resource constraints, locked text and out-of-scope bytes are retained.
+All revisions are patches to the original source string; unchanged documents,
+including short Chinese and Markdown documents, are returned verbatim.
 
 Outputs: ``revised.md``, ``diff.patch``, ``rationale.csv``,
 ``fidelity_report.json`` and ``result.json``.
@@ -14,11 +13,12 @@ Outputs: ``revised.md``, ``diff.patch``, ``rationale.csv``,
 
 from __future__ import annotations
 
-import argparse
+import difflib
 import re
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import Any, Iterable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import core  # noqa: E402
@@ -26,11 +26,30 @@ import defensive  # noqa: E402
 
 CHALLENGE_ID = "challenge-44dab433"
 
+LOCK_KEYS = {
+    "locked_text", "locked_texts", "lock_text", "locks", "locked",
+    "protected_text", "protected_spans", "preserve_text", "preserved_text",
+    "do_not_edit", "frozen_text", "verbatim_text", "locked_paragraphs",
+    "protected_paragraphs",
+}
+SCOPE_KEYS = {
+    "edit_scope", "editing_scope", "editable_scope", "authorized_scope",
+    "authorized_range", "edit_range", "editing_range", "editable_range",
+    "target_scope", "target_paragraphs", "editable_paragraphs",
+    "only_edit", "edit_sections", "editable_sections",
+}
+
+
+# ---------------------------------------------------------------------------
+# Input and material evidence
+# ---------------------------------------------------------------------------
+
 
 def locate_manuscript(case: dict, docs: list[core.Doc]) -> tuple[str, str]:
+    """Locate the source without imposing an arbitrary minimum length."""
     for key in ("manuscript", "draft", "text", "source_text"):
         val = case.get(key)
-        if isinstance(val, str) and len(val.strip()) > 40:
+        if isinstance(val, str) and val.strip():
             return val, f"case.json:{key}"
     for key in ("manuscript_file", "draft_file", "source_file"):
         val = case.get(key)
@@ -51,26 +70,578 @@ def locate_manuscript(case: dict, docs: list[core.Doc]) -> tuple[str, str]:
     return "", ""
 
 
-def collect_evidence(case: dict, docs: list[core.Doc], manuscript_name: str) -> str:
-    parts = []
+def collect_evidence_records(case: dict, docs: list[core.Doc], manuscript_name: str) -> list[dict]:
+    """Keep material ids and exact quotes alongside the text used for matching."""
+    records: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+
+    def add(material_id: str, text: Any, source: str) -> None:
+        if not isinstance(text, str) or not text.strip():
+            return
+        quote = text.strip()
+        material_id = str(material_id or f"material-{len(records) + 1:02d}")
+        key = (material_id, quote)
+        if key in seen:
+            return
+        seen.add(key)
+        records.append({"material_id": material_id, "text": quote,
+                        "quote": quote, "source": source})
+
     for key in ("materials", "evidence", "research_records", "records",
                 "limitations", "notes", "observations"):
         val = case.get(key)
         if isinstance(val, list):
-            for item in val:
+            for index, item in enumerate(val):
                 if isinstance(item, dict):
-                    text = item.get("text") or item.get("content") or item.get("note") or ""
-                    if text:
-                        parts.append(str(text))
+                    text = (item.get("text") or item.get("content") or item.get("note")
+                            or item.get("quote") or "")
+                    material_id = (item.get("id") or item.get("material_id")
+                                   or item.get("name") or f"{key}-{index + 1:02d}")
+                    add(material_id, text, f"case.json:{key}[{index}]")
                 elif isinstance(item, str):
-                    parts.append(item)
+                    add(f"{key}-{index + 1:02d}", item, f"case.json:{key}[{index}]")
+        elif isinstance(val, dict):
+            text = val.get("text") or val.get("content") or val.get("note") or val.get("quote")
+            add(val.get("id") or val.get("material_id") or key, text, f"case.json:{key}")
+
     for doc in docs:
         if doc.path == manuscript_name or doc.kind == "json":
             continue
         if any(h in doc.name.lower() for h in
                ("evidence", "record", "limitation", "method", "note", "source")):
-            parts.append(doc.text)
-    return "\n".join(parts)
+            add(doc.doc_id, doc.text, doc.path or f"inline:{doc.doc_id}")
+    return records
+
+
+def collect_evidence(case: dict, docs: list[core.Doc], manuscript_name: str) -> str:
+    """Backward-compatible text view used by the span classifier."""
+    return "\n".join(record["text"] for record in
+                     collect_evidence_records(case, docs, manuscript_name))
+
+
+def attach_material_evidence(issues: list[dict], records: list[dict]) -> list[dict]:
+    """Annotate decisions with the best available material id and verbatim quote."""
+    rows: list[dict] = []
+    for issue in issues:
+        best: tuple[tuple[float, int], dict, dict] | None = None
+        sentence = issue.get("sentence_text") or issue.get("span") or ""
+        for record in records:
+            match = defensive.evidence_match(sentence, record["text"])
+            rank = (float(match.get("score", 0)), len(match.get("shared", [])))
+            if best is None or rank > best[0]:
+                best = (rank, record, match)
+        if best is None:
+            continue
+        (_, record, match) = best
+        # A quote is useful only when there is some lexical connection.  A zero
+        # score is not promoted to support merely because a material exists.
+        if not match.get("shared") and not match.get("supported"):
+            continue
+        merged = dict(issue.get("evidence") or {})
+        merged.update({
+            "material_id": record["material_id"],
+            "source": record["source"],
+            "quote": record["quote"],
+            "quote_score": match["score"],
+            "quote_supported": match["supported"],
+        })
+        issue["evidence"] = merged
+        rows.append({
+            "issue_id": issue.get("issue_id", ""),
+            "claim": issue.get("sentence_text") or issue.get("span") or "",
+            "locator": issue.get("locator", ""),
+            "material_id": record["material_id"],
+            "source": record["source"],
+            "quote": record["quote"],
+            "score": match["score"],
+            "supported": bool(match["supported"]),
+        })
+    return rows
+
+
+# ---------------------------------------------------------------------------
+# Locked text and authorized edit ranges
+# ---------------------------------------------------------------------------
+
+
+def _as_list(value: Any) -> list:
+    return value if isinstance(value, list) else [value]
+
+
+def _all_occurrences(text: str, needle: str) -> list[tuple[int, int]]:
+    if not needle:
+        return []
+    spans = []
+    start = 0
+    while True:
+        index = text.find(needle, start)
+        if index < 0:
+            break
+        spans.append((index, index + len(needle)))
+        start = index + max(1, len(needle))
+    return spans
+
+
+def _number_selection(value: Any) -> list[int]:
+    """Expand 1-based selections such as ``2``, ``2-4`` or ``[1, 3]``."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return [value] if value > 0 else []
+    if isinstance(value, list):
+        out = []
+        for item in value:
+            out.extend(_number_selection(item))
+        return sorted(set(out))
+    if not isinstance(value, str):
+        return []
+    out: set[int] = set()
+    for part in re.split(r"[,，、;；]|\s+and\s+|\s+和\s*", value, flags=re.IGNORECASE):
+        part = part.strip()
+        match = re.search(r"(\d+)\s*(?:-|–|—|to|至|到)\s*(\d+)", part, re.IGNORECASE)
+        if match:
+            first, last = int(match.group(1)), int(match.group(2))
+            if last >= first and last - first <= 10000:
+                out.update(range(first, last + 1))
+            continue
+        # A part may contain an instruction around one number.  Do not collect
+        # multiple unrelated numbers as independent paragraphs by accident.
+        numbers = re.findall(r"\d+", part)
+        if len(numbers) == 1:
+            out.add(int(numbers[0]))
+    return sorted(n for n in out if n > 0)
+
+
+def _paragraph_selection(manuscript: str, selection: Any) -> list[tuple[int, int]]:
+    wanted = set(_number_selection(selection))
+    return [(p["start"], p["end"]) for p in core.paragraph_spans(manuscript)
+            if p["index"] in wanted]
+
+
+def _line_spans(manuscript: str, selection: Any) -> list[tuple[int, int]]:
+    wanted = set(_number_selection(selection))
+    spans = []
+    cursor = 0
+    for index, line in enumerate(manuscript.splitlines(keepends=True), 1):
+        content = line.rstrip("\r\n")
+        if index in wanted:
+            spans.append((cursor, cursor + len(content)))
+        cursor += len(line)
+    if cursor < len(manuscript) and len(manuscript.splitlines()) + 1 in wanted:
+        spans.append((cursor, len(manuscript)))
+    return spans
+
+
+def _section_spans(manuscript: str, selectors: Any) -> list[tuple[int, int]]:
+    wanted = [str(v).strip().casefold() for v in _as_list(selectors)
+              if isinstance(v, (str, int)) and str(v).strip()]
+    if not wanted:
+        return []
+    headings = []
+    cursor = 0
+    for line in manuscript.splitlines(keepends=True):
+        content = line.rstrip("\r\n")
+        match = re.match(r"^\s*(#{1,6})\s+(.+?)\s*$", content)
+        if match:
+            title = re.sub(r"\s+#*$", "", match.group(2)).strip()
+            headings.append({"start": cursor, "level": len(match.group(1)), "title": title})
+        cursor += len(line)
+    spans = []
+    for index, heading in enumerate(headings):
+        title = heading["title"].casefold()
+        if not any(selector == title or selector in title for selector in wanted):
+            continue
+        end = len(manuscript)
+        for later in headings[index + 1:]:
+            if later["level"] <= heading["level"]:
+                end = later["start"]
+                break
+        spans.append((heading["start"], end))
+    return spans
+
+
+def _merge_spans(spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+    ordered = sorted((int(a), int(b)) for a, b in spans if int(b) >= int(a))
+    merged: list[list[int]] = []
+    for start, end in ordered:
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    return [(a, b) for a, b in merged]
+
+
+def _scope_text(text: str, manuscript: str) -> tuple[list[tuple[int, int]], str | None]:
+    """Parse common explicit paragraph/line/section/excerpt scope syntax."""
+    text = text.strip()
+    if not text:
+        return [], None
+    # Exact source excerpts in code/quotes take precedence over instruction words.
+    excerpts = re.findall(r"`([^`]+)`|\"([^\"\r\n]+)\"|“([^”]+)”", text)
+    for groups in excerpts:
+        excerpt = next((value for value in groups if value), "")
+        spans = _all_occurrences(manuscript, excerpt)
+        if spans:
+            return spans, None
+
+    paragraph_patterns = [
+        r"\b(?:paragraphs?|paras?\.?)\s*(?:nos?\.?\s*)?([0-9]+(?:\s*(?:-|–|—|to|,|and)\s*[0-9]+)*)",
+        r"第\s*([0-9]+(?:\s*(?:-|–|—|至|到|,|，|、|和)\s*[0-9]+)*)\s*段",
+        r"([0-9]+(?:\s*(?:-|–|—|至|到|,|，|、|和)\s*[0-9]+)*)\s*段",
+    ]
+    for pattern in paragraph_patterns:
+        match = re.search(pattern, text, re.IGNORECASE)
+        if match:
+            spans = _paragraph_selection(manuscript, match.group(1))
+            if spans:
+                return spans, None
+            return [], f"requested paragraph scope not found: {match.group(0)}"
+
+    line_match = re.search(r"\blines?\s+([0-9]+(?:\s*(?:-|–|—|to|,|and)\s*[0-9]+)*)",
+                           text, re.IGNORECASE)
+    if line_match:
+        spans = _line_spans(manuscript, line_match.group(1))
+        return (spans, None) if spans else ([], f"requested line scope not found: {line_match.group(0)}")
+
+    section_match = re.search(
+        r"\bsection\s+(?:named\s+)?[\"'`]?([A-Za-z][A-Za-z0-9 _-]{0,80}?)[\"'`]?(?:\s+only|\s*$|[,.;])",
+        text, re.IGNORECASE)
+    selector = ""
+    if section_match:
+        selector = section_match.group(1).strip()
+    else:
+        # Also accept the natural wording "only edit the Discussion section".
+        trailing_section = re.search(
+            r"\b(?:the\s+)?([A-Za-z][A-Za-z0-9 _-]{0,60}?)\s+section\b",
+            text, re.IGNORECASE)
+        if trailing_section:
+            selector = trailing_section.group(1).strip()
+            selector = re.sub(r"^(?:(?:only\s+)?(?:edit|revise)|(?:edit|revise)\s+only)\s+(?:the\s+)?", "",
+                              selector, flags=re.IGNORECASE).strip()
+    if selector:
+        spans = _section_spans(manuscript, selector)
+        return (spans, None) if spans else ([], f"requested section not found: {selector}")
+
+    offset_match = re.search(r"\b(?:character|char|offset)s?\s*(\d+)\s*(?:-|–|—|to)\s*(\d+)",
+                             text, re.IGNORECASE)
+    if offset_match:
+        start, end = int(offset_match.group(1)), int(offset_match.group(2))
+        if 0 <= start <= end <= len(manuscript):
+            return [(start, end)], None
+        return [], f"character scope is outside the manuscript: {start}-{end}"
+
+    # A structured scope may simply contain the exact target text.
+    stripped = text.strip().strip("\"'“”")
+    if stripped and stripped in manuscript:
+        return _all_occurrences(manuscript, stripped), None
+    return [], f"unrecognized edit scope: {core.truncate(text, 160)}"
+
+
+def _scope_node(value: Any, manuscript: str, key: str = "") -> tuple[list[tuple[int, int]], list[str]]:
+    spans: list[tuple[int, int]] = []
+    errors: list[str] = []
+    key = key.casefold()
+    if isinstance(value, list):
+        for item in value:
+            child, child_errors = _scope_node(item, manuscript, key)
+            spans.extend(child)
+            errors.extend(child_errors)
+        return spans, errors
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if "paragraph" in key or "only_edit" in key:
+            return _paragraph_selection(manuscript, int(value)), []
+        return [], [f"numeric edit scope requires explicit offsets: {value}"]
+    if isinstance(value, str):
+        if "paragraph" in key:
+            selected = _paragraph_selection(manuscript, value)
+            return (selected, []) if selected else ([], [f"requested paragraph scope not found: {value}"])
+        if "section" in key:
+            selected = _section_spans(manuscript, value)
+            return (selected, []) if selected else ([], [f"requested section not found: {value}"])
+        found, error = _scope_text(value, manuscript)
+        return found, ([error] if error else [])
+    if not isinstance(value, dict):
+        return [], []
+
+    # Offset objects are zero-based, half-open, matching Python slicing.
+    start = next((value.get(k) for k in ("start", "start_offset", "char_start", "from")
+                  if isinstance(value.get(k), int)), None)
+    end = next((value.get(k) for k in ("end", "end_offset", "char_end", "to")
+                if isinstance(value.get(k), int)), None)
+    if start is not None or end is not None:
+        if isinstance(start, int) and isinstance(end, int) and 0 <= start <= end <= len(manuscript):
+            spans.append((start, end))
+        else:
+            errors.append(f"invalid zero-based edit offsets: {start!r}-{end!r}")
+    for paragraph_key in ("paragraph", "paragraphs", "paragraph_index", "paragraph_indices"):
+        if paragraph_key in value:
+            selected = _paragraph_selection(manuscript, value[paragraph_key])
+            if selected:
+                spans.extend(selected)
+            else:
+                errors.append(f"requested paragraph scope not found: {value[paragraph_key]!r}")
+    if "start_paragraph" in value or "end_paragraph" in value:
+        first = value.get("start_paragraph", 1)
+        last = value.get("end_paragraph", first)
+        selected = _paragraph_selection(manuscript, f"{first}-{last}")
+        if selected:
+            spans.extend(selected)
+        else:
+            errors.append(f"requested paragraph range not found: {first!r}-{last!r}")
+    for line_key in ("line", "lines"):
+        if line_key in value:
+            selected = _line_spans(manuscript, value[line_key])
+            if selected:
+                spans.extend(selected)
+            else:
+                errors.append(f"requested line scope not found: {value[line_key]!r}")
+    for section_key in ("section", "sections"):
+        if section_key in value:
+            selected = _section_spans(manuscript, value[section_key])
+            if selected:
+                spans.extend(selected)
+            else:
+                errors.append(f"requested section not found: {value[section_key]!r}")
+    for nested_key in ("range", "ranges", "spans", "targets"):
+        if nested_key in value:
+            child, child_errors = _scope_node(value[nested_key], manuscript, nested_key)
+            spans.extend(child)
+            errors.extend(child_errors)
+    for text_key in ("text", "excerpt", "quote", "target", "value"):
+        if isinstance(value.get(text_key), str):
+            child, child_errors = _scope_node(value[text_key], manuscript, key)
+            spans.extend(child)
+            errors.extend(child_errors)
+    if not spans and not errors and value:
+        errors.append(f"unrecognized structured edit scope under {key or 'scope'}")
+    return spans, errors
+
+
+def _task_sections(task_text: str) -> list[tuple[str, str]]:
+    lines = task_text.splitlines(keepends=True)
+    headings = []
+    for index, line in enumerate(lines):
+        match = re.match(r"^\s*#{1,6}\s+(.+?)\s*$", line.rstrip("\r\n"))
+        if match:
+            headings.append((index, match.group(1)))
+    sections = []
+    for pos, (index, title) in enumerate(headings):
+        end = headings[pos + 1][0] if pos + 1 < len(headings) else len(lines)
+        sections.append((title, "".join(lines[index + 1:end]).strip()))
+    return sections
+
+
+def _task_lock_texts(task_text: str) -> list[str]:
+    locks: list[str] = []
+    lock_heading = re.compile(r"lock|do not edit|keep verbatim|preserve|锁定|不得修改|保持原文|禁止修改", re.IGNORECASE)
+    for title, body in _task_sections(task_text):
+        if not lock_heading.search(title):
+            continue
+        fenced = re.findall(r"```(?:text|markdown|md)?\s*\n(.*?)```", body, re.DOTALL | re.IGNORECASE)
+        if fenced:
+            locks.extend(value.rstrip("\r\n") for value in fenced if value.strip())
+        inline = re.findall(r"`([^`]+)`", body)
+        locks.extend(value for value in inline if value.strip())
+        bullets = re.findall(r"(?m)^\s*(?:[-*+]|\d+[.)])\s+(.+?)\s*$", body)
+        for bullet in bullets:
+            if re.fullmatch(r"`[^`]+`", bullet.strip()):
+                continue
+            value = bullet.strip()
+            if ((len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'")
+                    or (value.startswith("“") and value.endswith("”"))):
+                value = value[1:-1]
+            if value and value not in locks:
+                locks.append(value)
+        if not fenced and not inline and not bullets and body.strip():
+            locks.append(body.strip())
+    inline_lock = re.compile(
+        r"(?im)^\s*(?:locked(?:\s+text)?|do not edit|keep verbatim|锁定文本|不得修改|保持原文)"
+        r"\s*[:：]\s*(.+?)\s*$")
+    for match in inline_lock.finditer(task_text):
+        value = match.group(1).strip()
+        code = re.fullmatch(r"`(.+)`", value)
+        if code:
+            value = code.group(1)
+        elif ((len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'")
+              or (value.startswith("“") and value.endswith("”"))):
+            value = value[1:-1]
+        if value:
+            locks.append(value)
+    return list(dict.fromkeys(lock for lock in locks if lock.strip()))
+
+
+def _case_locks(case: dict, manuscript: str) -> tuple[list[tuple[int, int]], list[str]]:
+    spans: list[tuple[int, int]] = []
+    errors: list[str] = []
+
+    def add(value: Any, key: str = "") -> None:
+        key = key.casefold()
+        if isinstance(value, list):
+            for item in value:
+                add(item, key)
+            return
+        if isinstance(value, int) and not isinstance(value, bool):
+            if "paragraph" in key:
+                selected = _paragraph_selection(manuscript, value)
+                if selected:
+                    spans.extend(selected)
+                else:
+                    errors.append(f"locked paragraph not found: {value}")
+            return
+        if isinstance(value, str):
+            if "paragraph" in key:
+                selected = _paragraph_selection(manuscript, value)
+                if selected:
+                    spans.extend(selected)
+                else:
+                    errors.append(f"locked paragraph not found: {value}")
+                return
+            # Structured JSON escapes are decoded by json; surrounding quotes
+            # are syntax, but internal whitespace is significant.
+            text = value
+            if len(text) >= 2 and ((text[0] == text[-1] and text[0] in "\"'")
+                                   or (text.startswith("“") and text.endswith("”"))):
+                text = text[1:-1]
+            found = _all_occurrences(manuscript, text)
+            if found:
+                spans.extend(found)
+            elif text.strip():
+                errors.append(f"locked text not found verbatim: {core.truncate(text, 120)}")
+            return
+        if not isinstance(value, dict):
+            return
+        start = next((value.get(k) for k in ("start", "start_offset", "char_start")
+                      if isinstance(value.get(k), int)), None)
+        end = next((value.get(k) for k in ("end", "end_offset", "char_end")
+                    if isinstance(value.get(k), int)), None)
+        if start is not None or end is not None:
+            if isinstance(start, int) and isinstance(end, int) and 0 <= start <= end <= len(manuscript):
+                spans.append((start, end))
+            else:
+                errors.append(f"invalid locked offsets: {start!r}-{end!r}")
+        for paragraph_key in ("paragraph", "paragraphs"):
+            if paragraph_key in value:
+                add(value[paragraph_key], "locked_paragraphs")
+        for text_key in ("text", "quote", "value", "excerpt"):
+            if text_key in value:
+                add(value[text_key], "locked_text")
+        for nested_key in ("ranges", "spans"):
+            if nested_key in value:
+                add(value[nested_key], "locked_ranges")
+
+    for node in core._walk_dicts(case):
+        for key, value in node.items():
+            if str(key).casefold() in LOCK_KEYS:
+                add(value, str(key))
+    return _merge_spans(spans), errors
+
+
+def _task_scope(task_text: str, manuscript: str) -> tuple[list[tuple[int, int]], bool, list[str]]:
+    spans: list[tuple[int, int]] = []
+    errors: list[str] = []
+    explicit = False
+    scope_heading = re.compile(r"edit(?:ing)?\s+(?:scope|range)|authorized\s+(?:scope|range)|"
+                               r"editable\s+(?:scope|range)|编辑范围|修改范围|可编辑范围", re.IGNORECASE)
+    scope_cue = re.compile(r"\b(?:only\s+(?:edit|revise)|(?:edit|revise)\s+only|"
+                           r"(?:edits?|revisions?)\s+(?:are|is)\s+limited\s+to|"
+                           r"authorized\s+(?:edit\s+)?(?:scope|range)|edit(?:ing)?\s+scope|"
+                           r"editable\s+(?:scope|range))\b|"
+                           r"仅(?:编辑|修改)|只(?:编辑|修改)|编辑范围|修改范围|可编辑范围", re.IGNORECASE)
+    candidates = []
+    for title, body in _task_sections(task_text):
+        if scope_heading.search(title):
+            candidates.extend(line.strip() for line in body.splitlines() if line.strip())
+    for line in task_text.splitlines():
+        # Headings are handled with their bodies above; treating a heading as a
+        # source excerpt would create a spurious "unrecognized scope" conflict.
+        if line.lstrip().startswith("#"):
+            continue
+        if scope_cue.search(line):
+            candidates.append(line.strip())
+    for candidate in dict.fromkeys(candidates):
+        # Bullet/number decoration is not part of an exact source excerpt.
+        candidate = re.sub(r"^(?:[-*+]|\d+[.)])\s*", "", candidate).strip()
+        if not candidate or candidate.startswith("```"):
+            continue
+        explicit = True
+        found, error = _scope_text(candidate, manuscript)
+        spans.extend(found)
+        if error:
+            errors.append(error)
+    return _merge_spans(spans), explicit, errors
+
+
+def build_edit_policy(case: dict, task_text: str, manuscript: str) -> dict:
+    """Resolve case/task locks and ranges; task scope wins, conflicts stay visible."""
+    locks, lock_errors = _case_locks(case, manuscript)
+    for text in _task_lock_texts(task_text or ""):
+        found = _all_occurrences(manuscript, text)
+        if found:
+            locks.extend(found)
+        else:
+            lock_errors.append(f"task locked text not found verbatim: {core.truncate(text, 120)}")
+    locks = _merge_spans(locks)
+
+    case_spans: list[tuple[int, int]] = []
+    case_errors: list[str] = []
+    case_explicit = False
+    for node in core._walk_dicts(case):
+        for key, value in node.items():
+            if str(key).casefold() in SCOPE_KEYS:
+                case_explicit = True
+                found, errors = _scope_node(value, manuscript, str(key))
+                case_spans.extend(found)
+                case_errors.extend(errors)
+    task_spans, task_explicit, task_errors = _task_scope(task_text or "", manuscript)
+    case_spans = _merge_spans(case_spans)
+    task_spans = _merge_spans(task_spans)
+    conflicts = list(lock_errors + case_errors + task_errors)
+    if case_explicit and task_explicit and case_spans != task_spans:
+        conflicts.append("case.json and task.md specify different edit scopes; task.md was used")
+    if task_explicit:
+        allowed: list[tuple[int, int]] | None = task_spans
+    elif case_explicit:
+        allowed = case_spans
+    else:
+        allowed = None  # None means the full manuscript, not an empty scope.
+    return {
+        "allowed": allowed,
+        "locks": locks,
+        "conflicts": list(dict.fromkeys(conflicts)),
+        "case_scope": case_spans if case_explicit else None,
+        "task_scope": task_spans if task_explicit else None,
+    }
+
+
+def _changed_ranges(before: str, after: str):
+    matcher = difflib.SequenceMatcher(None, before, after, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag != "equal":
+            yield tag, i1, i2, j1, j2
+
+
+def revision_bound_violations(before: str, after: str, policy: dict) -> list[str]:
+    """Check every differing source byte against scope and locked intervals."""
+    violations = []
+    allowed = policy.get("allowed")
+    locks = policy.get("locks", [])
+    for tag, start, end, j1, j2 in _changed_ranges(before, after):
+        if allowed is not None:
+            if start == end:
+                permitted = any(a <= start <= b for a, b in allowed)
+            else:
+                permitted = any(a <= start and end <= b for a, b in allowed)
+            if not permitted:
+                violations.append(f"{tag} at {start}:{end} is outside the authorized edit range")
+        for lock_start, lock_end in locks:
+            overlap = (start < lock_end and lock_start < end)
+            insertion_inside = start == end and lock_start < start < lock_end
+            if overlap or insertion_inside:
+                violations.append(f"{tag} at {start}:{end} intersects locked text {lock_start}:{lock_end}")
+    return list(dict.fromkeys(violations))
+
+
+# ---------------------------------------------------------------------------
+# Editing
+# ---------------------------------------------------------------------------
 
 
 def decide_issues(issues: list[dict]) -> list[dict]:
@@ -81,14 +652,12 @@ def decide_issues(issues: list[dict]) -> list[dict]:
             issue["action"] = "keep"
             issue["final_reason"] = issue["reason"]
         elif kind == "redundant":
-            if issue.get("replacement"):
-                issue["action"] = "rewrite"
-            else:
-                issue["action"] = "remove"
+            issue["action"] = "rewrite" if issue.get("replacement") else "remove"
             issue["final_reason"] = issue["reason"]
         elif kind == "overgeneralized":
-            issue["action"] = "rewrite"
-            issue["final_reason"] = "replace a universal quantifier with the tested scope"
+            # Kept for compatibility with previously generated issue objects.
+            issue["action"] = "flag"
+            issue["final_reason"] = "no universal none/all replacement is safe without an explicit scope"
         elif kind == "unverified":
             issue["action"] = "remove_unverified"
             issue["final_reason"] = ("materials mark this as unverified; stating it as a study "
@@ -100,175 +669,182 @@ def decide_issues(issues: list[dict]) -> list[dict]:
     return issues
 
 
+def _multiset_loss(before: Iterable[str], after: Iterable[str]) -> list[str]:
+    return sorted((Counter(before) - Counter(after)).elements())
+
+
 def apply_safely(paragraph: str, issues: list[dict]) -> tuple[str, list[dict], bool]:
-    """Apply edits unless they remove a number or citation."""
-    before_numbers = set(core.extract_numbers(paragraph))
-    before_cites = set(core.extract_citations(paragraph))
+    """Compatibility helper with multiset number/citation protection."""
+    before_numbers = Counter(core.extract_numbers(paragraph))
+    before_cites = Counter(core.extract_citations(paragraph))
     revised = defensive.apply_issues_to_paragraph(paragraph, issues)
-    after_numbers = set(core.extract_numbers(revised))
-    after_cites = set(core.extract_citations(revised))
-    blocked = False
-    if not before_numbers <= after_numbers or not before_cites <= after_cites:
-        blocked = True
+    after_numbers = Counter(core.extract_numbers(revised))
+    after_cites = Counter(core.extract_citations(revised))
+    blocked = bool((before_numbers - after_numbers) or (before_cites - after_cites))
+    if blocked:
         for issue in issues:
-            if issue["action"] in ("remove", "rewrite", "remove_unverified"):
+            if issue.get("action") in ("remove", "rewrite", "remove_unverified"):
                 issue["action"] = "keep"
-                issue["final_reason"] += " [blocked: edit would remove a number or citation]"
-        return paragraph, issues, blocked
-    return revised, issues, blocked
+                issue["final_reason"] = issue.get("final_reason", "") + \
+                    " [blocked: edit would remove a duplicate or unique number/citation occurrence]"
+        return paragraph, issues, True
+    return revised, issues, False
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = core.cli_defaults(argv)
-    ctx = core.read_context(args.input, args.task, args.out, args.work, args.materials)
-    out = ctx["out_dir"]
-    if ctx["error"]:
-        core.error_result(ctx, CHALLENGE_ID, out)
-        return 0
-    case = ctx["case"] if isinstance(ctx["case"], dict) else {}
-    case_id = core.case_identity(case)
-    docs = core.discover_documents(ctx["input_path"], case,
-                                   [ctx["materials"]] if ctx["materials"] else [])
-    if ctx.get("task_path"):
-        task_resolved = Path(ctx["task_path"]).resolve()
-        docs = [d for d in docs if not (d.path and Path(d.path).resolve() == task_resolved)]
-    ctx["docs"] = docs
-    manuscript, manuscript_name = locate_manuscript(case, docs)
-    evidence_text = collect_evidence(case, docs, manuscript_name)
+def _normalized_with_boundaries(raw: str) -> tuple[str, list[int]]:
+    chars = []
+    boundaries = [0]
+    index = 0
+    while index < len(raw):
+        if raw.startswith("\r\n", index):
+            chars.append("\n")
+            index += 2
+        elif raw[index] == "\r":
+            chars.append("\n")
+            index += 1
+        else:
+            chars.append(raw[index])
+            index += 1
+        boundaries.append(index)
+    return "".join(chars), boundaries
 
-    result = core.new_result(case, CHALLENGE_ID, case_id, status="ok")
-    result.update({"manuscript": "", "original_manuscript": manuscript,
-                   "revised_manuscript": "", "diff_text": "",
-                   "rationale": [], "fidelity": {}, "counts": {},
-                   "coverage": {}, "missing": [], "uncertainty": []})
-    if not manuscript.strip():
-        result["status"] = "empty"
-        result["summary"] = "No manuscript was supplied; nothing was edited."
-        result["missing"] = ["manuscript"]
-        result["uncertainty"] = ["No text was fabricated."]
-        write_outputs(ctx, result, "", "", [], {})
-        return 0
 
-    issues = decide_issues(defensive.classify_text(manuscript, evidence_text))
-    # A specific limitation with no defensive phrase of its own is still a
-    # decided span: keep it and show the author that it was checked.
-    for unit in defensive.sentence_units(manuscript):
-        if not defensive.has_any(defensive.LIMITATION_CUES, unit["text"]):
+def _flag_issues(issues: list[dict], reason: str, numeric_only: bool = False) -> None:
+    for issue in issues:
+        if issue.get("action") not in ("remove", "rewrite", "remove_unverified"):
             continue
-        if any(i["paragraph"] == unit["paragraph"] and i["sentence"] == unit["sentence"]
-               for i in issues):
+        issue["action"] = "keep" if numeric_only else "flag"
+        issue["final_reason"] = issue.get("final_reason", issue.get("reason", "")) + f" [blocked: {reason}]"
+
+
+def _revise_paragraph(raw: str, issues: list[dict], base: int, policy: dict) -> tuple[str, int, int]:
+    replacements = []
+    blocked = 0
+    bound_blocked = 0
+    for sentence_index, (start, end, sentence) in enumerate(core.split_sentences(raw), 1):
+        local = []
+        original_local = []
+        for issue in issues:
+            if issue.get("sentence") != sentence_index:
+                continue
+            copy = dict(issue)
+            copy["span_start"] = issue["span_start"] - start
+            copy["span_end"] = issue["span_end"] - start
+            copy["sentence_start"] = 0
+            copy["sentence_end"] = len(sentence)
+            local.append(copy)
+            original_local.append(issue)
+        cleaned = defensive.apply_issues(sentence, local)
+        if cleaned == sentence:
             continue
-        issues.append({
-            "issue_id": f"L{len(issues) + 1:04d}",
-            "paragraph": unit["paragraph"], "sentence": unit["sentence"],
-            "sentence_start": unit["start"], "sentence_end": unit["end"],
-            "span_start": unit["start"], "span_end": unit["end"],
-            "span": unit["text"], "category": "retained_limitation",
-            "sentence_text": unit["text"], "kind": "necessary",
-            "original_kind": "necessary", "action": "keep",
-            "reason": "specific limitation or negative result; retained",
-            "final_reason": "specific limitation or negative result; retained",
-            "replacement": unit["text"], "risk": "low",
-            "evidence": {"score": 0.0, "supported": False, "shared": []},
-            "locator": f"P{unit['paragraph']:02d}§{unit['sentence']:02d}",
-        })
-    paragraphs = core.split_paragraphs(manuscript)
+        before_numbers = Counter(core.extract_numbers(sentence))
+        after_numbers = Counter(core.extract_numbers(cleaned))
+        before_cites = Counter(core.extract_citations(sentence))
+        after_cites = Counter(core.extract_citations(cleaned))
+        if (before_numbers - after_numbers) or (before_cites - after_cites):
+            _flag_issues(original_local, "edit would remove a number/citation occurrence", numeric_only=True)
+            blocked += 1
+            continue
+        # Use absolute offsets directly; this avoids clamping a partially
+        # overlapping lock/scope and accidentally authorizing it.
+        absolute_policy = {
+            "allowed": policy.get("allowed"),
+            "locks": policy.get("locks", []),
+        }
+        absolute_before = sentence
+        absolute_after = cleaned
+        violations = []
+        for tag, i1, i2, j1, j2 in _changed_ranges(absolute_before, absolute_after):
+            abs_start, abs_end = base + start + i1, base + start + i2
+            allowed = absolute_policy["allowed"]
+            if allowed is not None:
+                permitted = (any(a <= abs_start <= b for a, b in allowed) if abs_start == abs_end
+                             else any(a <= abs_start and abs_end <= b for a, b in allowed))
+                if not permitted:
+                    violations.append("outside authorized edit range")
+            for lock_start, lock_end in absolute_policy["locks"]:
+                if ((abs_start < lock_end and lock_start < abs_end)
+                        or (abs_start == abs_end and lock_start < abs_start < lock_end)):
+                    violations.append("intersects locked text")
+        if violations:
+            _flag_issues(original_local, ", ".join(sorted(set(violations))))
+            bound_blocked += 1
+            continue
+        replacements.append((start, end, cleaned))
+    out = raw
+    for start, end, cleaned in sorted(replacements, key=lambda item: item[0], reverse=True):
+        out = out[:start] + cleaned + out[end:]
+    return out, blocked, bound_blocked
+
+
+def revise_manuscript(manuscript: str, issues: list[dict], policy: dict) -> tuple[str, int, int]:
+    paragraph_data = core.paragraph_spans(manuscript)
+    normalized_paragraphs = core.split_paragraphs(manuscript)
+    if len(paragraph_data) != len(normalized_paragraphs):
+        policy["conflicts"].append("paragraph offset mapping failed; manuscript left unchanged")
+        for issue in issues:
+            if issue.get("action") in ("remove", "rewrite", "remove_unverified"):
+                issue["action"] = "flag"
+                issue["final_reason"] = "unsafe paragraph mapping; retained"
+        return manuscript, 0, 1
+
     by_para: dict[int, list[dict]] = {}
     for issue in issues:
         by_para.setdefault(issue["paragraph"], []).append(issue)
-
-    revised_paragraphs = []
-    blocked_count = 0
-    for idx, para in enumerate(paragraphs, 1):
-        if para.strip().startswith("#"):
-            revised_paragraphs.append(para)
+    revised_paragraphs: dict[int, str] = {}
+    blocked = 0
+    bound_blocked = 0
+    for data, normalized in zip(paragraph_data, normalized_paragraphs):
+        raw = data["text"]
+        local_norm, boundaries = _normalized_with_boundaries(raw)
+        para_issues = by_para.get(data["index"], [])
+        if local_norm != normalized:
+            if any(issue.get("action") in ("remove", "rewrite", "remove_unverified")
+                   for issue in para_issues):
+                policy["conflicts"].append(f"paragraph {data['index']} offset mapping failed; retained")
+                _flag_issues(para_issues, "unsafe paragraph offset mapping")
+                bound_blocked += 1
+            revised_paragraphs[data["index"]] = raw
             continue
-        para_issues = by_para.get(idx, [])
-        new_para, para_issues, blocked = apply_safely(para, para_issues)
-        if blocked:
-            blocked_count += 1
-        revised_paragraphs.append(new_para)
-    revised = "\n\n".join(p for p in revised_paragraphs if p.strip())
+        # Convert classifier offsets through CRLF normalization back to exact
+        # source offsets.  All other issue metadata remains on the shared object.
+        for issue in para_issues:
+            for key in ("sentence_start", "span_start"):
+                value = issue[key]
+                issue[key] = boundaries[value] if 0 <= value < len(boundaries) else len(raw)
+            for key in ("sentence_end", "span_end"):
+                value = issue[key]
+                issue[key] = boundaries[value] if 0 <= value < len(boundaries) else len(raw)
+        if raw.lstrip().startswith("#") and para_issues:
+            # Headings are Markdown structure, not prose editing targets.
+            _flag_issues(para_issues, "Markdown heading edits are not inferred")
+            if any(issue.get("action") == "flag" for issue in para_issues):
+                bound_blocked += 1
+            revised_paragraphs[data["index"]] = raw
+            continue
+        new_para, did_block, did_bound_block = _revise_paragraph(
+            raw, para_issues, data["start"], policy)
+        blocked += did_block
+        bound_blocked += did_bound_block
+        revised_paragraphs[data["index"]] = new_para
 
-    edits_path = Path(args.edits) if args.edits else None
-    if edits_path and edits_path.exists():
-        revised = edits_path.read_text(encoding="utf-8-sig")
-        result["edits_source"] = str(edits_path)
-        result["uncertainty"].append(
-            "An agent-supplied revised manuscript replaced the deterministic edit; "
-            "remaining defensive spans are listed in the rationale and re-lint.")
-        re_lint = defensive.classify_text(revised, evidence_text)
-        for issue in re_lint:
-            issue.setdefault("action", "flag")
-            issue["record_id"] = "agent_revision"
-            issue["original_kind"] = issue["kind"]
-            issue["final_reason"] = "remaining defensive span in the agent revision"
-            result["rationale"].append(rationale_row(issue, before="", after=""))
+    parts = []
+    cursor = 0
+    for data in paragraph_data:
+        parts.append(manuscript[cursor:data["start"]])
+        parts.append(revised_paragraphs[data["index"]])
+        cursor = data["end"]
+    parts.append(manuscript[cursor:])
+    return "".join(parts), blocked, bound_blocked
 
-    # rationale for the deterministic issues (or before agent override)
-    if not (edits_path and edits_path.exists()):
-        for issue in issues:
-            result["rationale"].append(rationale_row(issue, before=issue["span"],
-                                                     after=issue.get("replacement", "")))
 
-    result["manuscript"] = revised
-    result["main_result"] = revised
-    result["revised_manuscript"] = revised
-    result["diff_text"] = core.unified_diff(manuscript, revised, "original.md", "revised.md")
-    result["fidelity"] = fidelity_report(manuscript, revised, issues)
-    counts = Counter(r["action"] for r in result["rationale"])
-    result["counts"] = {
-        "issues": len(issues),
-        "keep": counts.get("keep", 0),
-        "remove": counts.get("remove", 0),
-        "rewrite": counts.get("rewrite", 0),
-        "flag": counts.get("flag", 0),
-        "remove_unverified": counts.get("remove_unverified", 0),
-        "blocked": blocked_count,
-    }
-    necessary = [i for i in issues if i["original_kind"] == "necessary"]
-    retained = fidelity_necessary_retained(revised, necessary)
-    result["fidelity"]["necessary_limitations"] = {
-        "total": len(necessary), "retained": retained,
-        "ok": retained == len(necessary),
-    }
-    result["fidelity"]["ok"] = bool(result["fidelity"].get("ok")) and retained == len(necessary)
-    result["coverage"] = {
-        "paragraphs": len(paragraphs),
-        "issues": len(issues),
-        "necessary": len(necessary),
-        "redundant": sum(1 for i in issues if i["original_kind"] == "redundant"),
-        "unverified": sum(1 for i in issues if i["original_kind"] == "unverified"),
-        "needs_review": sum(1 for i in issues if i["original_kind"] == "needs_review"),
-        "changed": manuscript != revised,
-    }
-    if result["counts"].get("flag") or result["counts"].get("remove_unverified") or blocked_count:
-        result["status"] = "partial"
-        result["uncertainty"].append(
-            "Some spans were kept for author review, removed as unverified, or blocked by the "
-            "number/citation safeguard; see rationale.csv.")
-    if not result["fidelity"]["ok"]:
-        result["status"] = "partial"
-        result["uncertainty"].append("The fidelity check did not pass; inspect fidelity_report.json.")
-    if not issues:
-        result["uncertainty"].append("No defensive span was detected; the manuscript was left unchanged.")
-    result["missing"] = [f"review:{i['issue_id']}" for i in issues
-                         if i.get("action") == "flag"]
-    result["summary"] = (
-        f"Reviewed {len(issues)} defensive span(s): {counts.get('keep', 0)} kept, "
-        f"{counts.get('remove', 0) + counts.get('remove_unverified', 0)} removed, "
-        f"{counts.get('rewrite', 0)} rewritten, {counts.get('flag', 0)} flagged. "
-        f"{retained}/{len(necessary)} necessary limitation(s) retained.")
-    result["change_records"] = [
-        core.base_change("detect_defensive_spans", f"{len(issues)} spans"),
-        core.base_change("edit_manuscript", f"{len(paragraphs)} paragraphs"),
-        core.base_change("fidelity_check", str(result["fidelity"]["ok"])),
-    ]
-    write_outputs(ctx, result, manuscript, revised, result["rationale"], result["fidelity"])
-    return 0
+# ---------------------------------------------------------------------------
+# Reporting
+# ---------------------------------------------------------------------------
 
 
 def rationale_row(issue: dict, before: str, after: str) -> dict:
+    evidence = issue.get("evidence") or {}
     return {
         "issue_id": issue.get("issue_id", ""),
         "locator": issue.get("locator", ""),
@@ -278,11 +854,13 @@ def rationale_row(issue: dict, before: str, after: str) -> dict:
         "category": issue.get("category", ""),
         "original_kind": issue.get("original_kind", issue.get("kind", "")),
         "action": issue.get("action", "keep"),
-        "replacement": after,
+        "replacement": after if issue.get("action") != "keep" else "",
         "reason": issue.get("final_reason") or issue.get("reason", ""),
-        "evidence_score": (issue.get("evidence") or {}).get("score", 0),
-        "evidence_shared": "; ".join((issue.get("evidence") or {}).get("shared", [])),
-        "retained": issue.get("action") == "keep",
+        "evidence_score": evidence.get("score", 0),
+        "evidence_shared": "; ".join(evidence.get("shared", [])),
+        "material_id": evidence.get("material_id", ""),
+        "evidence_quote": evidence.get("quote", ""),
+        "retained": issue.get("action") in ("keep", "flag"),
     }
 
 
@@ -301,31 +879,200 @@ def fidelity_necessary_retained(revised: str, necessary: list[dict]) -> int:
 
 
 def fidelity_report(before: str, after: str, issues: list[dict]) -> dict:
-    bnum, anum = set(core.extract_numbers(before)), set(core.extract_numbers(after))
-    bcite, acite = set(core.extract_citations(before)), set(core.extract_citations(after))
-    lost_numbers = sorted(bnum - anum)
-    new_numbers = sorted(anum - bnum)
-    lost_cites = sorted(bcite - acite)
-    new_cites = sorted(acite - bcite)
+    bnum, anum = Counter(core.extract_numbers(before)), Counter(core.extract_numbers(after))
+    bcite, acite = Counter(core.extract_citations(before)), Counter(core.extract_citations(after))
+    lost_numbers = sorted((bnum - anum).elements())
+    new_numbers = sorted((anum - bnum).elements())
+    lost_cites = sorted((bcite - acite).elements())
+    new_cites = sorted((acite - bcite).elements())
     errors = []
     if lost_numbers:
-        errors.append(f"numbers lost: {lost_numbers}")
+        errors.append(f"number occurrences lost: {lost_numbers}")
     if new_numbers:
-        errors.append(f"numbers introduced: {new_numbers}")
+        errors.append(f"number occurrences introduced: {new_numbers}")
     if lost_cites:
-        errors.append(f"citations lost: {lost_cites}")
+        errors.append(f"citation occurrences lost: {lost_cites}")
     if new_cites:
-        errors.append(f"citations introduced: {new_cites}")
+        errors.append(f"citation occurrences introduced: {new_cites}")
     return {
         "ok": not errors,
         "errors": errors,
-        "numbers": {"before": len(bnum), "after": len(anum),
+        "numbers": {"before": sum(bnum.values()), "after": sum(anum.values()),
+                    "unique_before": len(bnum), "unique_after": len(anum),
                     "lost": lost_numbers, "introduced": new_numbers},
-        "citations": {"before": sorted(bcite), "after": sorted(acite),
+        "citations": {"before": sorted(bcite.elements()), "after": sorted(acite.elements()),
                       "lost": lost_cites, "introduced": new_cites},
         "edited_features": len(issues),
-        "note": "A removal that deletes a number or citation is blocked and marked in rationale.csv.",
+        "note": "Multiset occurrence checks prevent duplicate values/citations from hiding a deletion.",
     }
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = core.cli_defaults(argv)
+    ctx = core.read_context(args.input, args.task, args.out, args.work, args.materials)
+    out = ctx["out_dir"]
+    if ctx["error"]:
+        core.error_result(ctx, CHALLENGE_ID, out)
+        return 0
+    case = ctx["case"] if isinstance(ctx["case"], dict) else {}
+    case_id = core.case_identity(case)
+    docs = core.discover_documents(ctx["input_path"], case,
+                                   [ctx["materials"]] if ctx["materials"] else [])
+    if ctx.get("task_path"):
+        task_resolved = Path(ctx["task_path"]).resolve()
+        docs = [d for d in docs if not (d.path and Path(d.path).resolve() == task_resolved)]
+    ctx["docs"] = docs
+    manuscript, manuscript_name = locate_manuscript(case, docs)
+    evidence_records = collect_evidence_records(case, docs, manuscript_name)
+    evidence_text = "\n".join(record["text"] for record in evidence_records)
+
+    result = core.new_result(case, CHALLENGE_ID, case_id, status="ok")
+    result.update({"manuscript": "", "text": "", "original_manuscript": manuscript,
+                   "revised_manuscript": "", "main_result": "", "diff_text": "",
+                   "rationale": [], "fidelity": {}, "counts": {},
+                   "coverage": {}, "missing": [], "evidence": [], "evidence_log": []})
+    if not manuscript.strip():
+        result["status"] = "empty"
+        result["summary"] = "No manuscript was supplied; nothing was edited."
+        result["missing"] = ["manuscript"]
+        result["uncertainty"].append("No text was fabricated.")
+        write_outputs(ctx, result, "", "", [], {})
+        return 0
+
+    policy = build_edit_policy(case, ctx.get("task_text") or "", manuscript)
+    issues = decide_issues(defensive.classify_text(manuscript, evidence_text))
+    # A protected statement with no defensive phrase of its own is still a
+    # decided span: keep it and show that it was checked.
+    for unit in defensive.sentence_units(manuscript):
+        protected = (defensive.has_any(defensive.LIMITATION_CUES, unit["text"])
+                     or defensive.protected_result_or_boundary(unit["text"])
+                     or defensive.has_any(defensive.RESOURCE_LIMITATION_CUES, unit["text"]))
+        if not protected:
+            continue
+        if any(i["paragraph"] == unit["paragraph"] and i["sentence"] == unit["sentence"]
+               for i in issues):
+            continue
+        issues.append({
+            "issue_id": f"L{len(issues) + 1:04d}",
+            "paragraph": unit["paragraph"], "sentence": unit["sentence"],
+            "sentence_start": unit["start"], "sentence_end": unit["end"],
+            "span_start": unit["start"], "span_end": unit["end"],
+            "span": unit["text"], "category": "retained_limitation",
+            "sentence_text": unit["text"], "kind": "necessary",
+            "original_kind": "necessary", "action": "keep",
+            "reason": "negative result, design/resource boundary or specific limitation; retained",
+            "final_reason": "negative result, design/resource boundary or specific limitation; retained",
+            "replacement": unit["text"], "risk": "low",
+            "evidence": {"score": 0.0, "supported": False, "shared": []},
+            "locator": f"P{unit['paragraph']:02d}§{unit['sentence']:02d}",
+        })
+
+    result["evidence"] = attach_material_evidence(issues, evidence_records)
+    result["evidence_log"] = result["evidence"]
+    revised, blocked_count, bound_blocked_count = revise_manuscript(manuscript, issues, policy)
+
+    edits_path = Path(args.edits) if args.edits else None
+    if edits_path and edits_path.exists():
+        candidate, _ = core.read_text(edits_path)
+        agent_violations = revision_bound_violations(manuscript, candidate, policy)
+        agent_fidelity = fidelity_report(manuscript, candidate, issues)
+        if agent_violations or not agent_fidelity["ok"]:
+            result["status"] = "partial"
+            result["uncertainty"].append(
+                "The agent-supplied revision violated scope/lock or fidelity rules and was rejected; "
+                "the deterministic revision was retained.")
+            policy["conflicts"].extend(agent_violations + agent_fidelity["errors"])
+        else:
+            revised = candidate
+            result["edits_source"] = str(edits_path)
+            result["uncertainty"].append(
+                "An agent-supplied revised manuscript replaced the deterministic edit; "
+                "the rationale records deterministic decisions for review.")
+
+    # A final independent bound check protects the source-patch invariant even
+    # if a future edit rule changes how sentence candidates are generated.
+    final_violations = revision_bound_violations(manuscript, revised, policy)
+    if final_violations:
+        revised = manuscript
+        result["status"] = "partial"
+        policy["conflicts"].extend(final_violations)
+        result["uncertainty"].append("A scope/lock validation failure forced verbatim preservation.")
+
+    for issue in issues:
+        after = issue.get("replacement", "") if issue.get("action") in ("rewrite",) else ""
+        result["rationale"].append(rationale_row(issue, before=issue["span"], after=after))
+
+    result["manuscript"] = revised
+    result["text"] = revised
+    result["main_result"] = revised
+    result["revised_manuscript"] = revised
+    result["diff_text"] = core.unified_diff(manuscript, revised, "original.md", "revised.md")
+    result["fidelity"] = fidelity_report(manuscript, revised, issues)
+    counts = Counter(row["action"] for row in result["rationale"])
+    result["counts"] = {
+        "issues": len(issues),
+        "keep": counts.get("keep", 0),
+        "remove": counts.get("remove", 0),
+        "rewrite": counts.get("rewrite", 0),
+        "flag": counts.get("flag", 0),
+        "remove_unverified": counts.get("remove_unverified", 0),
+        "blocked": blocked_count + bound_blocked_count,
+    }
+    necessary = [issue for issue in issues if issue["original_kind"] == "necessary"]
+    retained = fidelity_necessary_retained(revised, necessary)
+    result["fidelity"]["necessary_limitations"] = {
+        "total": len(necessary), "retained": retained, "ok": retained == len(necessary),
+    }
+    result["fidelity"]["ok"] = bool(result["fidelity"].get("ok")) and retained == len(necessary)
+    result["fidelity"]["scope_lock"] = {"ok": not final_violations, "errors": final_violations}
+    result["coverage"] = {
+        "paragraphs": len(core.split_paragraphs(manuscript)),
+        "issues": len(issues),
+        "necessary": len(necessary),
+        "redundant": sum(1 for issue in issues if issue["original_kind"] == "redundant"),
+        "unverified": sum(1 for issue in issues if issue["original_kind"] == "unverified"),
+        "needs_review": sum(1 for issue in issues if issue["original_kind"] == "needs_review"),
+        "changed": manuscript != revised,
+        "editable_ranges": policy.get("allowed"),
+        "locked_ranges": policy.get("locks", []),
+    }
+    if policy["conflicts"]:
+        result["status"] = "partial"
+        for conflict in dict.fromkeys(policy["conflicts"]):
+            result["uncertainty"].append(f"Edit constraint: {conflict}")
+    if (result["counts"].get("flag") or result["counts"].get("remove_unverified")
+            or blocked_count or bound_blocked_count):
+        result["status"] = "partial"
+        result["uncertainty"].append(
+            "Some spans were kept and flagged, removed as unverified, or blocked by a safeguard; "
+            "see rationale.csv.")
+    if not result["fidelity"]["ok"]:
+        result["status"] = "partial"
+        result["uncertainty"].append("The fidelity check did not pass; inspect fidelity_report.json.")
+    if not evidence_records:
+        result["uncertainty"].append("No external evidence records were available; no support was inferred from an empty evidence set.")
+    if not issues:
+        result["uncertainty"].append("No defensive span was detected; the manuscript was left byte-for-byte unchanged.")
+    result["missing"] = [f"review:{issue['issue_id']}" for issue in issues
+                         if issue.get("action") == "flag"]
+    result["summary"] = (
+        f"Reviewed {len(issues)} defensive span(s): {counts.get('keep', 0)} kept, "
+        f"{counts.get('remove', 0) + counts.get('remove_unverified', 0)} removed, "
+        f"{counts.get('rewrite', 0)} rewritten, {counts.get('flag', 0)} flagged. "
+        f"{retained}/{len(necessary)} necessary limitation(s) retained.")
+    result["change_records"] = [
+        core.base_change("detect_defensive_spans", f"{len(issues)} spans"),
+        core.base_change("apply_scope_and_locks", str(policy.get("conflicts") or "ok")),
+        core.base_change("edit_manuscript", f"{result['coverage']['paragraphs']} paragraphs"),
+        core.base_change("fidelity_check", str(result["fidelity"]["ok"])),
+    ]
+    result["validation"] = {
+        "ok": bool(result["fidelity"]["ok"] and not final_violations),
+        "errors": list(result["fidelity"].get("errors", [])) + final_violations,
+        "warnings": list(dict.fromkeys(policy["conflicts"])),
+    }
+    write_outputs(ctx, result, manuscript, revised, result["rationale"], result["fidelity"])
+    return 0
 
 
 def write_outputs(ctx: dict, result: dict, original: str, revised: str,
@@ -334,12 +1081,12 @@ def write_outputs(ctx: dict, result: dict, original: str, revised: str,
     paths = []
     if original:
         op = out / "original.md"
-        core.write_text(op, original)
-        paths.append((op, "original_manuscript", "input text"))
-    if revised:
+        core.write_text_exact(op, original)
+        paths.append((op, "original_manuscript", "input text, exact bytes after UTF-8 decoding"))
+    if original or revised:
         rp = out / "revised.md"
-        core.write_text(rp, revised)
-        paths.append((rp, "manuscript", "revised text"))
+        core.write_text_exact(rp, revised)
+        paths.append((rp, "manuscript", "complete revised text, exact bytes after UTF-8 decoding"))
     if result.get("diff_text"):
         dp = out / "diff.patch"
         core.write_text(dp, result["diff_text"])
@@ -347,16 +1094,16 @@ def write_outputs(ctx: dict, result: dict, original: str, revised: str,
     if rationale:
         fields = ["issue_id", "locator", "paragraph", "sentence", "span", "category",
                   "original_kind", "action", "replacement", "reason",
-                  "evidence_score", "evidence_shared", "retained"]
+                  "evidence_score", "evidence_shared", "material_id", "evidence_quote", "retained"]
         cp = out / "rationale.csv"
         core.write_csv(cp, rationale, fields)
-        paths.append((cp, "rationale", "keep/remove/rewrite rationale per span"))
+        paths.append((cp, "rationale", "keep/remove/rewrite/flag rationale per span"))
         jp = out / "rationale.json"
-        core.jdump(jp, {"schema": "defensive-edit-rationale/v1", "items": rationale})
-        paths.append((jp, "rationale_json", "machine-readable rationale"))
+        core.jdump(jp, {"schema": "defensive-edit-rationale/v2", "items": rationale})
+        paths.append((jp, "rationale_json", "machine-readable rationale with material quotes"))
     fp = out / "fidelity_report.json"
     core.jdump(fp, fidelity)
-    paths.append((fp, "fidelity_report", "numbers, citations and necessary limitations"))
+    paths.append((fp, "fidelity_report", "multiset numbers/citations, necessary limitations and scope/lock checks"))
     core.finalize(ctx, result, core.Artifacts(out), paths)
 
 

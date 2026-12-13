@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Iterable
 from xml.etree import ElementTree as ET
 
-SKILL_VERSION = "1.0.0"
+SKILL_VERSION = "1.1.0"
 MAX_TEXT_BYTES = 4 * 1024 * 1024
 TEXT_SUFFIXES = {
     ".md", ".markdown", ".txt", ".text", ".rst", ".tex", ".bib",
@@ -99,6 +99,18 @@ def write_text(path: str | Path, text: str) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(text if text.endswith("\n") else text + "\n",
                  encoding="utf-8", newline="\n")
+
+
+def write_text_exact(path: str | Path, text: str) -> None:
+    """Write text without adding a newline or normalizing existing newlines.
+
+    ``Path.write_text(newline="")`` keeps the input string byte-for-byte after
+    UTF-8 encoding on Windows as well as on POSIX.  Manuscript artifacts use
+    this helper so an unchanged short/Markdown input is returned verbatim.
+    """
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8", newline="")
 
 
 def write_csv(path: str | Path, rows: Iterable[dict], fieldnames: list[str]) -> None:
@@ -520,6 +532,59 @@ def split_paragraphs(text: str) -> list[str]:
     return blocks
 
 
+def paragraph_spans(text: str) -> list[dict]:
+    """Return non-empty paragraph blocks with offsets into the original text.
+
+    Unlike :func:`split_paragraphs`, this function does not normalize CRLF or
+    discard leading/trailing bytes.  The returned ``text`` is the exact source
+    slice ``text[start:end]``; separators are deliberately left outside the
+    spans so revisions can patch only authorized source ranges.
+    """
+    text = text or ""
+    newline = r"(?:\r\n|\r|\n)"
+    separator = re.compile(newline + r"[ \t]*" + newline)
+    regions: list[tuple[int, int]] = []
+    cursor = 0
+    for match in separator.finditer(text):
+        regions.append((cursor, match.start()))
+        cursor = match.end()
+    regions.append((cursor, len(text)))
+
+    blocks: list[tuple[int, int]] = []
+    for start, end in regions:
+        while start < end and text[start].isspace():
+            start += 1
+        while end > start and text[end - 1].isspace():
+            end -= 1
+        if start < end:
+            blocks.append((start, end))
+
+    # Preserve the historical convention used by the detector: a document
+    # without blank lines treats each non-empty line as its own paragraph.
+    if len(blocks) <= 1 and text.strip():
+        lines: list[tuple[int, int]] = []
+        cursor = 0
+        for match in re.finditer(newline, text):
+            lines.append((cursor, match.start()))
+            cursor = match.end()
+        lines.append((cursor, len(text)))
+        line_blocks = []
+        for start, end in lines:
+            while start < end and text[start].isspace():
+                start += 1
+            while end > start and text[end - 1].isspace():
+                end -= 1
+            if start < end:
+                line_blocks.append((start, end))
+        if len(line_blocks) > 1:
+            blocks = line_blocks
+
+    return [
+        {"index": i, "start": start, "end": end, "text": text[start:end]}
+        for i, (start, end) in enumerate(blocks, 1)
+    ]
+
+
 def build_paragraphs(docs: Iterable[Doc]) -> list[Paragraph]:
     out: list[Paragraph] = []
     for doc in docs:
@@ -754,8 +819,8 @@ def strip_markdown(text: str) -> str:
 def unified_diff(before: str, after: str, fromfile: str = "before", tofile: str = "after") -> str:
     a = (before or "").replace("\r\n", "\n").replace("\r", "\n").splitlines(keepends=True)
     b = (after or "").replace("\r\n", "\n").replace("\r", "\n").splitlines(keepends=True)
-    diff = difflib.unified_diff(a, b, fromfile=fromfile, tofile=tofile, lineterm="")
-    return "\n".join(diff) + ("\n" if diff else "")
+    lines = list(difflib.unified_diff(a, b, fromfile=fromfile, tofile=tofile, lineterm=""))
+    return "\n".join(lines) + ("\n" if lines else "")
 
 
 def similarity(a: str, b: str) -> float:
@@ -794,8 +859,7 @@ ALIASES = {
     "evidence": "evidence_log",
     "evidence_log": "evidence_log",
     "uncertainties": "uncertainty",
-    "uncertainty": "uncertainty",
-    "missing": "missing",
+    "uncertainty": "uncertainty",    "missing": "missing",
     "missing_items": "missing",
     "sources": "sources",
     "artifacts": "artifacts",
@@ -907,16 +971,22 @@ class Artifacts:
 
 def new_result(case: dict, challenge_id: str, case_id: str,
                status: str = "ok", summary: str = "") -> dict:
-    return {
+    uncertainty: list = []
+    result = {
         "case_id": case_id,
         "challenge_id": challenge_id,
         "skill_version": SKILL_VERSION,
         "status": status,
         "summary": summary,
+        # Both public names are populated by default.  They intentionally
+        # reference the same list until serialization so callers cannot update
+        # one public view and accidentally leave the other stale.
+        "text": "",
+        "uncertainty": uncertainty,
+        "uncertainties": uncertainty,
         "artifacts": [],
         "evidence": [],
         "evidence_log": [],
-        "uncertainty": [],
         "missing": [],
         "sources": [],
         "change_records": [],
@@ -924,6 +994,7 @@ def new_result(case: dict, challenge_id: str, case_id: str,
         "output_contract": None,
         "contract_compliance": {},
     }
+    return result
 
 
 def case_identity(case: Any, fallback: str = "unknown-case") -> str:
@@ -986,6 +1057,7 @@ def error_result(ctx: dict, challenge_id: str, out_dir: Path) -> dict:
                         status="error", summary=ctx.get("error") or "input error")
     result["missing"] = [str(ctx["input_path"])]
     result["uncertainty"] = ["No output was generated because the input could not be read."]
+    result["uncertainties"] = result["uncertainty"]
     result["validation"] = {"ok": False, "errors": [ctx.get("error")], "warnings": []}
     result["change_records"] = [base_change("error", ctx.get("error") or "")]
     apply_contract(result, (ctx["case"] or {}).get("output_contract") if isinstance(ctx["case"], dict) else None)
@@ -1000,6 +1072,16 @@ def finalize(ctx: dict, result: dict, artifacts: Artifacts,
         artifacts.add(path, kind, note)
     result["artifacts"] = artifacts.rows
     result["sources"] = source_manifest(ctx.get("docs", []))
+    if "text" not in result or result.get("text") is None:
+        result["text"] = result.get("manuscript") or result.get("revised_manuscript") or ""
+    # Accept callers using either public spelling, then expose identical values.
+    uncertainties = result.get("uncertainties")
+    if not uncertainties and result.get("uncertainty"):
+        uncertainties = result.get("uncertainty")
+    if uncertainties is None:
+        uncertainties = []
+    result["uncertainty"] = uncertainties
+    result["uncertainties"] = uncertainties
     contract = (ctx.get("case") or {}).get("output_contract") if isinstance(ctx.get("case"), dict) else None
     apply_contract(result, contract)
     jdump(ctx["out_dir"] / "result.json", result)

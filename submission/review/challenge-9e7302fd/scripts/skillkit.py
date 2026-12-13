@@ -9,6 +9,7 @@ supplied files, every locator points into a real block, and missing values stay
 
 from __future__ import annotations
 
+import copy
 import csv
 import hashlib
 import json
@@ -19,7 +20,7 @@ import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 MAX_READ = 4 * 1024 * 1024
 
 TEXT_EXTS = {
@@ -410,6 +411,19 @@ def quote_in_text(text: str, quote: str) -> bool:
     return norm_ws(quote) in norm_ws(text)
 
 
+P_VALUE_RX = re.compile(
+    r"\bp\s*(<=|>=|≤|≥|=|<|>)\s*"
+    r"(-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)",
+    re.I,
+)
+
+
+def p_value_strings(text: str) -> list:
+    """Return reported p-values with their original comparison operators."""
+    return [match.group(1) + match.group(2)
+            for match in P_VALUE_RX.finditer(text or "")]
+
+
 def count_words(text: str) -> int:
     return len(re.findall(r"[A-Za-z0-9\u4e00-\u9fff]+", text or ""))
 
@@ -518,6 +532,60 @@ def source_entry(path: Path, base: Path, status: str = "ok") -> dict:
     return {"path": relative_posix(path, base), "sha256": digest, "status": status}
 
 
+def load_manuscript(case: dict, input_dir: Path) -> dict:
+    """Load and segment a manuscript once for both review and validation.
+
+    ``segment_document`` already returns sentence-level blocks.  The review
+    units are those exact blocks, not a second split of their normalised text;
+    consequently s1/s2 identifiers and quotes resolve identically everywhere.
+    """
+    manuscript = (case.get("manuscript") or case.get("paper") or
+                  case.get("document") or {})
+    text = ""
+    path = None
+    title = ""
+    not_checked = []
+    if isinstance(manuscript, dict):
+        title = str(first_value(manuscript, ("title", "paper_title")) or "")
+        text = str(first_value(
+            manuscript, ("text", "fulltext", "full_text", "body", "content")) or "")
+        sections = manuscript.get("sections")
+        if not text and isinstance(sections, dict):
+            text = "\n\n".join(f"# {key}\n{value}" for key, value in sections.items())
+        elif not text and isinstance(sections, list):
+            text = "\n\n".join(
+                f"# {section.get('title') or section.get('heading') or ''}\n"
+                f"{section.get('text') or ''}"
+                if isinstance(section, dict) else str(section) for section in sections)
+        path = manuscript.get("path") or manuscript.get("file")
+    else:
+        text = str(manuscript or "")
+
+    if path:
+        declared_path = str(path)
+        candidate = Path(declared_path)
+        if not candidate.is_absolute():
+            candidate = input_dir / declared_path.replace("\\", "/")
+        source_path = relative_posix(candidate, input_dir)
+        path = source_path
+        if not candidate.is_file():
+            not_checked.append({"path": source_path, "status": "not_checked",
+                                "reason": "file not found"})
+        else:
+            info = extract_text(candidate)
+            if info.get("text"):
+                text = info["text"]
+            else:
+                reason = info.get("error") or "no reviewable text extracted"
+                not_checked.append({"path": source_path, "status": "not_checked",
+                                    "reason": reason})
+
+    blocks = segment_document(text, "manuscript", title) if text else []
+    units = [dict(block) for block in blocks]
+    return {"title": title, "text": text, "path": path, "blocks": blocks,
+            "units": units, "not_checked": not_checked}
+
+
 # --------------------------------------------------------------------------
 # Result skeleton and contract handling
 # --------------------------------------------------------------------------
@@ -546,20 +614,34 @@ def contract_keys(contract) -> list:
     return []
 
 
+DEFAULT_CONTRACT_ALIASES = {
+    "report": "issues",
+    "issues": "issues",
+    "checklist": "checklist",
+    "statistics": "stats_inventory",
+}
+
+
 def apply_contract(result: dict, contract, alias_map=None) -> dict:
-    """Copy the contract verbatim; fill known keys; never delete unknown ones."""
-    alias_map = alias_map or {}
+    """Preserve the contract and materialise known aliases with real values."""
+    aliases = dict(DEFAULT_CONTRACT_ALIASES)
+    aliases.update(alias_map or {})
     compliance = {"preserved": contract is not None, "mapped": [], "unmapped": [],
                   "nulled": []}
     if contract is None:
         return compliance
     result["output_contract"] = contract
     for key in contract_keys(contract):
-        target = key if key in result else alias_map.get(key)
+        if key in result:
+            compliance["mapped"].append(key)
+            continue
+        target = aliases.get(key)
         if target and target in result:
+            # The alias is part of the requested output, not just audit metadata.
+            result[key] = copy.deepcopy(result[target])
             compliance["mapped"].append(key)
         elif target:
-            result[target] = None
+            result[key] = None
             compliance["nulled"].append(key)
         else:
             result[key] = None
@@ -575,7 +657,7 @@ def add_artifact(result: dict, out_dir: Path, path: Path, kind: str) -> None:
     result["artifacts"].append({"path": rel, "kind": kind, "sha256": sha256_file(path)})
 
 
-def add_change(result: dict, action: str, version: str = "1.0.0", detail: str = None) -> None:
+def add_change(result: dict, action: str, version: str = "1.1.0", detail: str = None) -> None:
     record = {"at": now_iso(), "action": action, "version": version}
     if detail:
         record["detail"] = detail
@@ -589,12 +671,31 @@ def finalize(result: dict, out_dir: Path, case: dict, input_dir: Path,
     for path, kind in artifacts:
         if Path(path).exists():
             add_artifact(result, out_dir, Path(path), kind)
-    result["sources"] = [source_entry(p, input_dir) for p in discover_input_files(input_dir)]
+    sources = {entry.get("path"): dict(entry)
+               for entry in (result.get("sources") or []) if entry.get("path")}
+    for entry in (source_entry(path, input_dir)
+                  for path in discover_input_files(input_dir)):
+        previous = sources.get(entry["path"])
+        if previous and previous.get("status") == "not_checked":
+            previous["sha256"] = entry.get("sha256")
+        else:
+            sources[entry["path"]] = entry
+    result["sources"] = list(sources.values())
     contract = get_contract(case)
     result["contract_compliance"] = apply_contract(result, contract, alias_map)
     result["validation"] = internal_validation(result)
     write_json(out_dir / "result.json", result)
     return result
+
+
+def overall_severity(issues: list, has_text: bool) -> str:
+    """Single severity rule shared by the reviewer and independent validator."""
+    if not has_text:
+        return "not_assessable"
+    for severity in ("high", "medium", "low"):
+        if any(issue.get("severity") == severity for issue in issues):
+            return severity
+    return "low"
 
 
 def internal_validation(result: dict) -> dict:

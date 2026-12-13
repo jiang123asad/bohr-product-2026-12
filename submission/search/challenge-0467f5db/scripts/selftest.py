@@ -22,11 +22,16 @@ ROOT = Path(__file__).resolve().parent.parent
 RUN = ROOT / "scripts" / "run.py"
 VALIDATE = ROOT / "scripts" / "validate.py"
 CASE = ROOT / "examples" / "mini_case.json"
+sys.dont_write_bytecode = True
+os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+sys.path.insert(0, str(ROOT / "scripts"))
+import run as engine  # noqa: E402
 
 
 def run(cmd):
     env = os.environ.copy()
     env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                           errors="replace", env=env)
     return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
@@ -36,8 +41,220 @@ def load(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+def expect(failures, condition, message):
+    if not condition:
+        failures.append(message)
+
+
+def match_case(ref_raw, record_raws):
+    unit = engine.make_unit({"query_id": "match", "query": "match", "source": "test"},
+                            record_raws, "main")
+    records = engine.build_retrieval_records([unit])
+    ref = engine.normalize_reference(ref_raw, 0)
+    status, info, _candidate = engine.match_ref(ref, [unit], {r["record_id"]: r for r in records})
+    return status, info, records
+
+
+def regression_api_and_matching(failures):
+    api_case = {
+        "retrieval": {"queries": [
+            {"query_id": "cr", "query": "Crossref paper", "source": "crossref",
+             "response": {"status": "ok", "message": {"items": [
+                 {"id": "shared", "title": ["Crossref paper"],
+                  "author": [{"given": "A", "family": "One"}],
+                  "published": {"date-parts": [[2020, 1, 2]]}, "DOI": "10.1000/cr"}
+             ]}}},
+            {"query_id": "ep", "query": "Europe paper", "source": "europepmc",
+             "resultList": {"result": [
+                 {"id": "shared", "title": "Europe paper", "authorString": "B Two",
+                  "pubYear": "2021", "doi": "10.1000/ep"}
+             ]}},
+            {"query_id": "opaque", "query": "opaque", "source": "crossref",
+             "response": {"message": {"unexpected": {"payload": "nonempty"}}}},
+            {"query_id": "false_success", "query": "failed", "source": "europepmc",
+             "success": False, "records": []},
+            {"query_id": "false_ok", "query": "failed", "source": "europepmc",
+             "ok": False, "records": []},
+        ]}
+    }
+    units, sources = engine.extract_retrieval(api_case)
+    records = engine.build_retrieval_records(units)
+    by_query = {u["query_id"]: u for u in units}
+    expect(failures, by_query.get("cr", {}).get("status") == "ok",
+           "Crossref response.message.items was not parsed")
+    expect(failures, by_query.get("ep", {}).get("status") == "ok",
+           "EuropePMC resultList.result was not parsed")
+    expect(failures, by_query.get("opaque", {}).get("status") == "unparsed",
+           "nonempty opaque response was reported as empty instead of unparsed")
+    expect(failures, by_query.get("false_success", {}).get("status") == "error",
+           "success:false was not recognised as failure")
+    expect(failures, by_query.get("false_ok", {}).get("status") == "error",
+           "ok:false was not recognised as failure")
+    expect(failures, len(records) == 2 and len({r["record_id"] for r in records}) == 2,
+           "record internal ids are not unique across queries")
+    expect(failures, len(records) == 2 and {r["input_id"] for r in records} == {"shared"},
+           "API regression did not reuse the same source id as intended")
+    expect(failures, len(records) == 2 and records[0]["year"] == 2020 and records[1]["year"] == 2021,
+           "Crossref/EuropePMC publication years were not normalised")
+    opaque_only, _ = engine.extract_retrieval({"retrieval": {"response": {"unknown": {"x": 1}}}})
+    expect(failures, len(opaque_only) == 1 and opaque_only[0]["status"] == "unparsed",
+           "unnamed nonempty response did not produce an unparsed unit")
+
+    status, info, records = match_case(
+        {"ref_id": "doi", "title": "Shared title", "authors": ["Alice Right"],
+         "year": 2020, "doi": "10.1000/right"},
+        [{"id": "bad-doi", "title": "Shared title", "authors": ["Alice Right"],
+          "year": 2020, "doi": "10.1000/wrong"},
+         {"id": "good", "title": "Shared title.", "authors": ["Alice Right"], "year": 2020}],
+    )
+    expect(failures, status == "hit" and info.get("match_method") == "title_author_year_exact"
+           and info.get("matched_record_ids") == [records[1]["record_id"]],
+           "DOI conflict blocked a later qualified title match or was itself accepted")
+
+    status, info, records = match_case(
+        {"ref_id": "author", "title": "Shared title", "authors": ["Alice Right"], "year": 2020},
+        [{"id": "bad-author", "title": "Shared title", "authors": ["Bob Wrong"], "year": 2020},
+         {"id": "good", "title": "Shared title.", "authors": ["Alice Right"], "year": 2020}],
+    )
+    expect(failures, status == "hit" and info.get("matched_record_ids") == [records[1]["record_id"]],
+           "author conflict outranked a qualified candidate")
+
+    status, info, _ = match_case(
+        {"ref_id": "missing", "title": "Metadata light", "authors": ["Alice Right"], "year": 2020},
+        [{"id": "light", "title": "Metadata light"}],
+    )
+    expect(failures, status == "hit" and info.get("match_method") == "title_only_needs_review"
+           and info.get("needs_review") is True and info.get("match_confidence") == 0.70,
+           "missing author/year received high-confidence title_author_year_exact")
+
+    status, info, records = match_case(
+        {"ref_id": "title-only", "title": "Metadata light", "authors": ["Alice Right"]},
+        [{"id": "bad-author", "title": "Metadata light", "authors": ["Bob Wrong"], "year": 2020},
+         {"id": "good", "title": "Metadata light"}],
+    )
+    expect(failures, status == "hit" and info.get("match_method") == "title_only_needs_review"
+           and info.get("matched_record_ids") == [records[1]["record_id"]],
+           "title_only ignored an author hard conflict")
+
+    status, _info, _ = match_case(
+        {"ref_id": "year", "title": "Year conflict", "authors": ["Alice Right"], "year": 2020},
+        [{"id": "bad-year", "title": "Year conflict", "authors": ["Alice Right"], "year": 2024}],
+    )
+    expect(failures, status == "missed", "year hard conflict was accepted")
+
+    raw_refs = [
+        {"ref_id": "d1", "title": "Different DOI work", "authors": ["A"], "year": 2020,
+         "doi": "10.1000/d1"},
+        {"ref_id": "d2", "title": "Different DOI work", "authors": ["A"], "year": 2020,
+         "doi": "10.1000/d2"},
+        {"ref_id": "bridge", "title": "Different DOI work", "authors": ["A"], "year": 2020},
+        {"ref_id": "g1", "title": "Retraction duplicate", "authors": ["G"], "year": 2021,
+         "doi": "10.1000/group"},
+        {"ref_id": "g2", "title": "Retraction duplicate", "authors": ["G"], "year": 2021,
+         "doi": "10.1000/group", "status": "retracted"},
+    ]
+    refs = [engine.normalize_reference(raw, i) for i, raw in enumerate(raw_refs)]
+    unique, groups = engine.dedup_references(refs)
+    by_id = {r["ref_id"]: r for r in unique}
+    expect(failures, "d1" in by_id and "d2" in by_id,
+           "different DOIs were deduplicated through a similar-title/title-only bridge")
+    retracted_groups = [g for g in groups if g.get("retracted")]
+    expect(failures, len(retracted_groups) == 1
+           and retracted_groups[0].get("retracted_member_ids") == ["g2"]
+           and by_id.get("g1", {}).get("is_retracted") is True,
+           "duplicate group lost its retracted-member marker")
+    nested, _ = engine.extract_reference_source({"reference_set": {"references": [
+        "Bare title one", {"ref_id": "obj", "title": "Object title two"}
+    ]}})
+    expect(failures, len(nested) == 2 and nested[0].get("title") == "Bare title one",
+           "nested reference_set.references title strings were dropped")
+
+
+def regression_attribution_and_supplemental(failures):
+    failed_case = {"retrieval": {"sources": [
+        {"name": "crossref", "success": False, "records": []}
+    ]}}
+    units, sources = engine.extract_retrieval(failed_case)
+    rows = engine.source_status_rows(units, sources)
+    ref = engine.normalize_reference({"ref_id": "sf", "title": "Source failure",
+                                      "source_db": "crossref"}, 0)
+    miss = engine.attribute_miss(ref, units, rows, None)
+    expect(failures, miss["category"] == "source_unavailable" and miss["source"] == "crossref",
+           "source_unavailable requires query text")
+
+    field_ref = engine.normalize_reference({
+        "ref_id": "field", "title": "alpha beta gamma delta",
+        "abstract": "alpha beta omega one two three four five six"
+    }, 0)
+    field_unit = engine.make_unit({
+        "query_id": "field-q", "query": "alpha beta omega one two three four five six",
+        "field": "title", "status": "empty"
+    }, [], "main")
+    field_miss = engine.attribute_miss(field_ref, [field_unit], [], None)
+    expect(failures, field_miss["category"] == "field_restriction",
+           "field_restriction did not use query_in_title")
+
+    ref = engine.normalize_reference({"ref_id": "one", "title": "Only reference",
+                                      "authors": ["A"], "year": 2020}, 0)
+    later_record = {"id": "later", "title": "Only reference", "authors": ["A"], "year": 2020}
+    sup_units = [
+        engine.make_unit({"query_id": "empty", "query": "none", "round": 1, "status": "ok"},
+                         [], "supplemental"),
+        engine.make_unit({"query_id": "later", "query": "Only reference", "round": 2,
+                          "status": "ok"}, [later_record], "supplemental"),
+    ]
+    records = engine.build_retrieval_records(sup_units)
+    sup = engine.evaluate_supplemental([ref], sup_units, [], {r["record_id"]: r for r in records})
+    expect(failures, sup["stop_rule"]["reason"] == "no_new_hits"
+           and sup["stop_rule"]["at_round"] == 1,
+           "supplemental [0,1] stop rule did not stop at the first empty successful round")
+    expect(failures, sup["coverage_at_stop"] == 0.0 and sup["full_log"]["coverage_after"] == 1.0
+           and sup["coverage_after"] == 1.0,
+           "coverage_at_stop and full_log coverage were conflated")
+    expect(failures, all(0 <= row["marginal_gain"] <= 1 for row in sup["per_round"]),
+           "supplemental marginal gains are not coverage fractions in [0,1]")
+
+    failed_units = [
+        engine.make_unit({"query_id": "failed", "query": "", "round": 1,
+                          "status": "timeout", "error": "timed out"}, [], "supplemental"),
+        engine.make_unit({"query_id": "later", "query": "Only reference", "round": 2,
+                          "status": "ok"}, [later_record], "supplemental"),
+    ]
+    records = engine.build_retrieval_records(failed_units)
+    failed_sup = engine.evaluate_supplemental([ref], failed_units, [],
+                                               {r["record_id"]: r for r in records})
+    expect(failures, failed_sup["stop_rule"]["decision"] != "stop"
+           and failed_sup["stop_rule"]["ignored_failed_rounds"] == [1],
+           "failed supplemental round was treated as saturation")
+
+    many_refs = [engine.normalize_reference({
+        "ref_id": f"r{i}", "title": f"Unique paper {i}", "authors": ["A"], "year": 2020,
+        "doi": f"10.1000/{i}"
+    }, i) for i in range(150)]
+    threshold_unit = engine.make_unit({"query_id": "small", "query": "small", "round": 1,
+                                       "status": "ok"}, [{
+        "id": "small", "title": "Unique paper 140", "authors": ["A"], "year": 2020,
+        "doi": "10.1000/140"
+    }], "supplemental")
+    records = engine.build_retrieval_records([threshold_unit])
+    threshold = engine.evaluate_supplemental(
+        many_refs, [threshold_unit], [f"r{i}" for i in range(140)],
+        {r["record_id"]: r for r in records})
+    expect(failures, threshold["stop_rule"]["reason"] == "below_threshold"
+           and threshold["per_round"][0]["marginal_gain"] == 0.0067,
+           "below_threshold stop did not use per-round coverage gain in [0,1]")
+
+    empty_sup = engine.evaluate_supplemental([], sup_units[:1], [], {})
+    expect(failures, empty_sup["coverage_before"] is None and empty_sup["coverage_after"] is None
+           and empty_sup["coverage_at_stop"] is None
+           and empty_sup["stop_rule"]["decision"] == "end_of_log",
+           "empty supplemental denominator crashed or produced a false saturation claim")
+
+
 def main():
     failures = []
+    regression_api_and_matching(failures)
+    regression_attribution_and_supplemental(failures)
     tmp = Path(tempfile.mkdtemp(prefix="coverage-selftest-"))
     out1, out2 = tmp / "run1", tmp / "run2"
 
@@ -101,6 +318,8 @@ def main():
         failures.append("r8 (retracted) was not excluded from the denominator")
     if "r1dup" in refs:
         failures.append("duplicate reference r1dup was not merged")
+    if refs.get("r1", {}).get("matched_record_ids") != ["m:cr-1"]:
+        failures.append("non-conflicting record id lost the legacy output format")
 
     sup = result.get("supplemental_search", {})
     if not sup.get("performed"):
@@ -137,6 +356,26 @@ def main():
         report = json.loads(stdout)
         if report.get("errors"):
             failures.append(f"validator errors: {report['errors']}")
+
+    # Structurally plausible but false results must not pass validation.
+    bad_ratio = copy.deepcopy(result)
+    bad_ratio["coverage"]["coverage_matchable"] = 0.5
+    bad_ratio_path = tmp / "bad_ratio.json"
+    bad_ratio_path.write_text(json.dumps(bad_ratio, ensure_ascii=False), encoding="utf-8")
+    code, stdout, stderr = run([sys.executable, str(VALIDATE), "--input", str(CASE),
+                                "--result", str(bad_ratio_path)])
+    if code == 0 or "coverage_matchable" not in stdout:
+        failures.append("validator accepted an incorrect coverage_matchable ratio")
+
+    empty_ids = copy.deepcopy(result)
+    hit_row = next(r for r in empty_ids["references"] if r["status"] == "hit")
+    hit_row["matched_record_ids"] = []
+    empty_ids_path = tmp / "empty_matched_ids.json"
+    empty_ids_path.write_text(json.dumps(empty_ids, ensure_ascii=False), encoding="utf-8")
+    code, stdout, stderr = run([sys.executable, str(VALIDATE), "--input", str(CASE),
+                                "--result", str(empty_ids_path)])
+    if code == 0 or "matched_record_ids" not in stdout:
+        failures.append("validator accepted a hit with empty matched_record_ids")
 
     # Determinism
     code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(CASE),
@@ -198,7 +437,9 @@ def main():
     # Empty and missing cases
     empty_path = tmp / "empty.json"
     empty_path.write_text(json.dumps({"case_id": "synthetic-coverage-empty",
-                                      "reference_set": [], "retrieval": {"records": []}}),
+                                      "reference_set": [], "retrieval": {"records": []},
+                                      "supplemental_queries": [{"query_id": "empty-sup",
+                                                                "query": "none", "records": []}]}),
                           encoding="utf-8")
     out5 = tmp / "empty"
     code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(empty_path),
@@ -206,8 +447,36 @@ def main():
     if code != 0:
         failures.append(f"empty run failed: {stderr or stdout}")
     else:
-        if load(out5 / "result.json")["status"] != "empty":
+        empty_result = load(out5 / "result.json")
+        if empty_result["status"] != "empty":
             failures.append("empty reference set did not produce status empty")
+        empty_sup = empty_result.get("supplemental_search", {})
+        if (empty_sup.get("coverage_after") is not None or empty_sup.get("coverage_at_stop") is not None
+                or empty_sup.get("stop_rule", {}).get("decision") != "end_of_log"):
+            failures.append("empty-denominator supplemental output has non-null coverage or false saturation")
+        code, stdout, stderr = run([sys.executable, str(VALIDATE), "--input", str(empty_path),
+                                    "--result", str(out5 / "result.json")])
+        if code != 0:
+            failures.append(f"empty-denominator result failed validation: {stderr or stdout}")
+
+    opaque_path = tmp / "opaque.json"
+    opaque_path.write_text(json.dumps({
+        "case_id": "synthetic-opaque-response",
+        "reference_set": {"references": ["Known title"]},
+        "retrieval": {"query_id": "opaque-e2e", "response": {"unknown": {"payload": "nonempty"}}},
+    }, ensure_ascii=False), encoding="utf-8")
+    opaque_out = tmp / "opaque"
+    code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(opaque_path),
+                                "--task", str(tmp / "none.md"), "--out", str(opaque_out)])
+    if code != 0:
+        failures.append(f"opaque-response run failed: {stderr or stdout}")
+    else:
+        opaque_result = load(opaque_out / "result.json")
+        opaque_units = opaque_result.get("retrieval", {}).get("units", [])
+        if (opaque_result.get("status") != "partial" or len(opaque_units) != 1
+                or opaque_units[0].get("status") != "unparsed"
+                or opaque_units[0].get("records") != 0):
+            failures.append("nonempty opaque response did not produce unparsed/partial end to end")
 
     out6 = tmp / "missing"
     code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(tmp / "absent.json"),

@@ -20,34 +20,10 @@ STATUSES = ("pass", "concern", "not_reported", "not_applicable")
 
 
 def load_manuscript(case, input_dir):
-    manuscript = case.get("manuscript") or case.get("paper") or case.get("document") or {}
-    text = ""
-    if isinstance(manuscript, dict):
-        text = str(K.first_value(manuscript, ("text", "fulltext", "full_text", "body", "content")) or "")
-        sections = manuscript.get("sections")
-        if not text and isinstance(sections, dict):
-            text = "\n\n".join(f"# {k}\n{v}" for k, v in sections.items())
-        elif not text and isinstance(sections, list):
-            text = "\n\n".join(
-                f"# {s.get('title') or s.get('heading') or ''}\n{s.get('text') or ''}"
-                if isinstance(s, dict) else str(s) for s in sections)
-        path = manuscript.get("path") or manuscript.get("file")
-        if path:
-            candidate = Path(str(path))
-            if not candidate.is_absolute():
-                candidate = input_dir / str(path).replace("\\", "/")
-            if candidate.exists():
-                info = K.extract_text(candidate)
-                if info.get("text"):
-                    text = info["text"]
-    else:
-        text = str(manuscript or "")
-    units = {}
-    for block in K.segment_document(text, "manuscript", "") if text else []:
-        base = block["locator"].rsplit("/s", 1)[0]
-        for i, (_, _, sentence) in enumerate(K.sentence_split(block["text"]), start=1):
-            units[f"{base}/s{i}"] = sentence
-    return text, units
+    """Resolve exactly the same sentence units and locators as run.py."""
+    manuscript = K.load_manuscript(case, input_dir)
+    units = {unit["locator"]: unit["text"] for unit in manuscript["units"]}
+    return manuscript["text"], units
 
 
 def main(argv=None):
@@ -80,8 +56,16 @@ def main(argv=None):
         errors.append("case_id mismatch")
     if result.get("challenge_id") != "challenge-9e7302fd":
         errors.append("challenge_id mismatch")
-    if K.get_contract(case) is not None and result.get("output_contract") != K.get_contract(case):
+    contract = K.get_contract(case)
+    if contract is not None and result.get("output_contract") != contract:
         errors.append("output_contract not preserved verbatim")
+    for key in K.contract_keys(contract):
+        target = K.DEFAULT_CONTRACT_ALIASES.get(key)
+        if target and key != target:
+            if key not in result:
+                errors.append(f"known contract alias {key} was not materialised")
+            elif result.get(key) != result.get(target):
+                errors.append(f"contract alias {key} does not equal {target}")
 
     text, units = load_manuscript(case, input_dir)
     issues = result.get("issues") or []
@@ -124,9 +108,7 @@ def main(argv=None):
     for sev in SEVERITIES:
         if counts.get(sev) != severity_counts[sev]:
             errors.append(f"counts.{sev}={counts.get(sev)} != {severity_counts[sev]}")
-    expected_overall = ("high" if severity_counts["high"] else
-                        "medium" if severity_counts["medium"] else
-                        "low" if severity_counts["low"] else "not_assessable")
+    expected_overall = K.overall_severity(issues, bool(units))
     if result.get("overall") != expected_overall:
         errors.append(f"overall={result.get('overall')} != {expected_overall}")
 
@@ -144,6 +126,10 @@ def main(argv=None):
             errors.append(f"{item.get('domain')}: concern without a corresponding issue")
     if result.get("status") == "ok" and issues:
         errors.append("status ok with issues")
+    if result.get("status") == "ok" and result.get("not_checked"):
+        errors.append("status ok with unchecked sources")
+    if result.get("status") != "error" and not isinstance(result.get("scope"), dict):
+        errors.append("scope record missing")
 
     inventory = result.get("stats_inventory") or []
     for row in inventory:
@@ -154,10 +140,11 @@ def main(argv=None):
         quote = row.get("quote") or ""
         if K.norm_ws(quote) not in K.norm_ws(units[locator]):
             errors.append("stats row quote is not verbatim")
-        for p in str(row.get("p_values") or "").split(";"):
-            p = p.strip()
-            if p and re.sub(r"^[=<>]", "", p) not in quote:
-                errors.append(f"stats row reports p={p} not present in its quote")
+        observed_p = [p.strip() for p in str(row.get("p_values") or "").split(";")
+                      if p.strip()]
+        expected_p = K.p_value_strings(quote)
+        if observed_p != expected_p:
+            errors.append(f"stats row p-values/operators mismatch: {observed_p} != {expected_p}")
         for test in str(row.get("tests") or "").split(";"):
             test = test.strip()
             if test and not re.search(re.escape(test), quote, re.I):
@@ -172,7 +159,7 @@ def main(argv=None):
             if p.strip():
                 reported.add(p.strip())
     for p in reported:
-        num = re.sub(r"^[=<>]", "", p)
+        num = re.sub(r"^(?:<=|>=|≤|≥|=|<|>)", "", p)
         if num not in text:
             errors.append(f"p-value {p} is not present in the manuscript")
 

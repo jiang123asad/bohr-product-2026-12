@@ -14,6 +14,7 @@ fields below. Extra fields are allowed; missing fields are not silently dropped.
 | `research_question` | string | The question used for screening |
 | `screening_scope` | object | Criteria text, year range, wants_* flags, language, mode |
 | `counts` | object | Input records, unique works, keep/maybe/exclude, duplicates, missing fields, conflicts |
+| `judgment_input` | object | Judgment path/status, case-id verification, load errors and untouched-template ids |
 | `metrics` | object | Coverage, keep/maybe rate, review_k, top_k_ids, tie groups; precision/nDCG null without gold labels |
 | `candidates` | array | Every input record exactly once, ranked |
 | `ranked_candidates` | array | Alias of `candidates`, for contracts that use this name |
@@ -50,7 +51,7 @@ fields below. Extra fields are allowed; missing fields are not silently dropped.
 | `confidence` | float 0–1 | Judgment confidence, not a probability |
 | `reason_codes` | array | `R0`–`R11` |
 | `reason` | string | Human-readable reason, with evidence quote |
-| `evidence` | array | `{field, quote}`; quote is verbatim from title/abstract |
+| `evidence` | array | `{field, quote}`; quote is verbatim from title/abstract. A version-transferred quote also has `source_id` naming its donor record |
 | `judged_by` | `agent` / `heuristic` / `version_transfer` | Source of the judgment |
 | `notes` | string | Residual doubt or resolution note |
 | `title`, `authors`, `year`, `venue`, `doi`, `arxiv_id`, `pmid`, `url`, `source`, `query_id` | copied | Metadata; missing values are `null`/`""`, never invented |
@@ -67,8 +68,8 @@ fields below. Extra fields are allowed; missing fields are not silently dropped.
 
 | Status | Condition |
 |---|---|
-| `ok` | All records have agent judgments, no missing abstract, no conflict, non-empty |
-| `partial` | Non-empty, but some records are heuristic-only, some abstracts are missing, or conflicts remain |
+| `ok` | All records have verified agent judgments, no missing title/abstract, no conflict, non-empty |
+| `partial` | Non-empty, but some records are heuristic-only or case-unverified, some titles/abstracts are missing, or conflicts remain |
 | `empty` | The candidate list is empty; no relevance judgment is possible |
 | `error` | The input file is missing/unreadable; no records are fabricated |
 
@@ -80,11 +81,13 @@ fields below. Extra fields are allowed; missing fields are not silently dropped.
 4. Labels and relevance values are in the allowed sets.
 5. Scores are within 0–100.
 6. `duplicate_of` points to an existing id.
-7. Evidence quotes are verbatim in the title/abstract (warning if not).
+7. Evidence quotes are verbatim in the title/abstract (warning if not); a
+   `source_id` selects the donor record for transferred evidence.
 8. Every output DOI exists in the input.
-9. `output_contract` is preserved verbatim.
-10. `counts` match the rows.
-11. Ties are disclosed via `tie_group`.
+9. `keep` requires confidence >= 0.60.
+10. `output_contract` is preserved verbatim.
+11. `counts` match the rows.
+12. Each label+score tie has one consistent, disclosed `tie_group`.
 
 ## Contract adapter
 

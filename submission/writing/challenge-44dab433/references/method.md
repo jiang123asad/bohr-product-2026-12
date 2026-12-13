@@ -12,9 +12,9 @@ A Skill for the revision pass on a finished discussion. It treats every defensiv
 2. Detect defensive spans: empty framing, double hedges, unsourced alternative explanations, generic caution, generic future work, vague qualifiers, resource disclaimers, overgeneralized claims and repeated limitations.
 3. Classify each span against the evidence. A specific design limitation or negative result is `necessary`; an unsourced alternative explanation is `redundant`; an item the materials mark unverified is `unverified`; an ambiguous span is `needs_review`.
 4. Keep every necessary limitation, including one that has no defensive phrase of its own. Add it to the rationale as `retained_limitation` so the author can see it was checked.
-5. Remove redundant spans and repeated limitations sentence by sentence, not paragraph-wide, so a removed caveat does not leave a dangling fragment. Collapse double hedges to one modal. Replace a universal quantifier with the tested scope.
-6. Run a per-paragraph fidelity guard: if an edit would remove a number or a citation, block the edit and record why. Never trade a datum for smoother prose.
-7. Check that every necessary limitation survives and that numbers and citations are unchanged. `status: ok` requires fidelity and retention to pass.
+5. Patch only authorized source ranges and never alter locked text. If case/task scopes conflict, use the task scope and return `partial`. Remove redundant spans and repeated limitations sentence by sentence; sentence-level boilerplate is removed whole so no `To validate ...` fragment survives. Collapse double hedges to one modal. Never apply a generic `none`/`all` → `the tested` replacement: retain and flag a universal claim unless an explicit safe scope is available.
+6. Run a per-sentence multiset fidelity guard: if an edit would remove any occurrence of a repeated or unique number/citation, block the edit and record why. Never trade a datum for smoother prose.
+7. Check that every necessary limitation survives, numbers/citations retain their multiplicities, and all changed bytes lie inside the authorized range and outside locks. `status: ok` requires fidelity, retention and scope/lock checks to pass.
 
 ## Thresholds
 
@@ -22,9 +22,9 @@ A Skill for the revision pass on a finished discussion. It treats every defensiv
 |---|---|
 | Keep | specific design limitation, negative result, genuine uncertainty, scope condition, reported constraint |
 | Remove | empty framing, double hedge, unsourced alternative, generic caution, generic future work, repeated disclaimer |
-| Rewrite | overgeneralized universal claim; double hedge; a caveat that can be narrowed without losing meaning |
-| Fidelity guard | numbers and citations before must be a subset of after; otherwise block |
-| Status partial | a flagged/needs_review span, an unverified removal, a blocked edit or a failed retention check |
+| Rewrite | double hedge; a caveat with an explicit safe local rewrite |
+| Fidelity guard | number/citation occurrence multisets before must be contained in after; otherwise block |
+| Status partial | a flagged/needs_review span, an unverified removal, a blocked edit, a scope/lock conflict or a failed retention check |
 
 ## Boundaries
 

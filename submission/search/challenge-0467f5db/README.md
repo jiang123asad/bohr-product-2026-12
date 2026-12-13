@@ -46,8 +46,10 @@ python scripts/validate.py --input examples/mini_case.json --result /tmp/coverag
   frozen set and `denominator_retrieval_dependent` is `false`.
 - **Three denominators visible.** `matchable` (primary), `eligible`
   (unmatchable counted as missed), `total` (ineligible included). None is hidden.
-- **Match ladder.** DOI/PMID/arXiv exact → title+author+year exact → fuzzy
-  ≥0.92 → title-only review. Every hit has a method and record ids.
+- **Conflict-safe match ladder.** First exclude DOI/author/year hard conflicts,
+  then DOI/PMID/arXiv exact → title+author+year exact → fuzzy ≥0.92 → title-only
+  review. Missing author/year cannot yield high-confidence title matches. Every
+  hit has a method and non-empty record ids.
 - **Miss attribution.** `time_window_gap`, `source_unavailable`, `source_gap`,
   `field_restriction`, `query_term_gap`, `title_variant`, `identifier_gap`,
   `not_retrieved_unknown`; each with a query/field/source/window locator where
@@ -57,7 +59,9 @@ python scripts/validate.py --input examples/mini_case.json --result /tmp/coverag
   `resolved_by_supplemental`.
 - **Honest marginal gain.** Same denominator before/after; a query with zero new
   references is not an improvement; no supplemental log means
-  `marginal_gain=null`.
+  `marginal_gain=null`. `coverage_at_stop` is separate from the full-log
+  `coverage_after`; failed rounds are not saturation and empty denominators are
+  null rather than errors.
 
 ## Dependencies
 
@@ -76,20 +80,27 @@ python scripts/validate.py --input examples/mini_case.json --result /tmp/coverag
 
 ## Input variability
 
-Reference sets can be lists, dicts with `references`/`records`/`items`/`studies`,
-dicts keyed by id, or `review.references`. Retrieval can be source blocks with
-nested `queries`, query blocks with `records`, flat `retrieved_records`, or a
-dict keyed by record id. Queries with zero records are retained for attribution.
-Supplemental queries can be top-level or nested in rounds; `round` is honoured.
+Reference sets can be lists (including nested bare title strings), dicts with
+`references`/`records`/`items`/`studies`, dicts keyed by id, or
+`review.references`. Retrieval can be source blocks with nested `queries`, query
+blocks with `records`, Crossref `response.message.items`, EuropePMC
+`resultList.result`, flat `retrieved_records`, or a dict keyed by record id.
+Nonempty opaque responses become `unparsed`/`partial`, never valid zero-result
+queries. Explicit `success:false`/`ok:false` is honoured. Queries with zero
+records are retained for attribution. Supplemental queries can be top-level or
+nested in rounds; `round` is honoured.
 
 ## Tests
 
 `scripts/selftest.py` covers 9 raw references → 8 unique, 1 retracted, 7
 matchable; 3/7 baseline coverage; four distinct miss categories; five
-supplemental queries in three rounds (gains 3, 1, 0; stop on zero); a
-no-retrieval run that keeps the denominator at 7; a no-supplemental run with no
-gain claim; determinism; empty and missing input. Current status:
-`SELF-TEST PASS`.
+supplemental queries in three rounds (gains 3, 1, 0; stop on zero); API
+envelopes, unparsed/failed responses, cross-query id uniqueness, match conflicts,
+retraction-preserving dedup, source attribution without query text, stop/full-log
+semantics, failed rounds and empty denominators. It also verifies that the
+validator rejects a wrong coverage ratio and empty `matched_record_ids`, plus
+no-retrieval/no-supplemental behavior, determinism, empty and missing input.
+Current status: `SELF-TEST PASS`.
 
 ## Maintenance
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Synthetic end-to-end test for the defensive-language editor."""
+"""Synthetic end-to-end regression tests for the defensive-language editor."""
 
 from __future__ import annotations
 
@@ -16,11 +16,14 @@ RUN = ROOT / "scripts" / "run.py"
 VALIDATE = ROOT / "scripts" / "validate.py"
 CASE = ROOT / "examples" / "mini_case.json"
 TASK = ROOT / "examples" / "none.md"
+sys.path.insert(0, str(ROOT / "scripts"))
+import run as engine  # noqa: E402
 
 
 def call(cmd):
     env = os.environ.copy()
     env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                        errors="replace", env=env)
     return p.returncode, p.stdout or "", p.stderr or ""
@@ -33,93 +36,240 @@ def load(path):
 def main():
     failures = []
     tmp = Path(tempfile.mkdtemp(prefix="defensive-edit-selftest-"))
-    out1 = tmp / "run1"
-    code, stdout, stderr = call([sys.executable, str(RUN), "--input", str(CASE),
-                                 "--task", str(TASK), "--out", str(out1),
-                                 "--work", str(tmp / "work1")])
-    if code != 0:
-        failures.append(f"run.py failed: {stderr[-800:] or stdout[-800:]}")
-        return finish(failures, tmp)
-    result = load(out1 / "result.json")
-    revised = (out1 / "revised.md").read_text(encoding="utf-8")
-    if result.get("status") != "ok":
-        failures.append(f"expected status ok, got {result.get('status')}")
-    for phrase in ("38%", "82%", "10 mg/L", "single synthetic feed", "may reduce"):
-        if phrase not in revised:
-            failures.append(f"needed content missing: {phrase}")
-    for phrase in ("It is important to note", "Several unmeasured factors",
-                   "should be interpreted with caution", "Further research is needed",
-                   "may potentially", "also means that natural surface water"):
-        if phrase in revised:
-            failures.append(f"redundant content survived: {phrase}")
-    if "may reduce" in revised and "may potentially" in revised:
-        failures.append("double hedge not collapsed")
-    counts = result.get("counts", {})
-    if counts.get("keep") != 1 or counts.get("rewrite") != 1:
-        failures.append(f"unexpected counts: {counts}")
-    if len(result.get("rationale", [])) != 7:
-        failures.append(f"rationale has {len(result.get('rationale', []))} rows, expected 7")
-    if not result.get("fidelity", {}).get("ok"):
-        failures.append("fidelity report is not ok")
-    if result.get("fidelity", {}).get("necessary_limitations", {}).get("retained") != 1:
-        failures.append("necessary limitation was not retained")
+    mini = json.loads(CASE.read_text(encoding="utf-8"))
 
-    code, stdout, stderr = call([sys.executable, str(VALIDATE), "--input", str(CASE),
-                                 "--result", str(out1 / "result.json"),
-                                 "--report", str(out1 / "validation.json")])
-    if code != 0:
-        failures.append(f"validate.py failed: {stdout[-800:] or stderr[-800:]}")
+    def run_case(name, case, task_text=None, validate=True):
+        case_dir = tmp / name / "input"
+        case_dir.mkdir(parents=True, exist_ok=True)
+        case_path = case_dir / "case.json"
+        case_path.write_text(json.dumps(case, ensure_ascii=False, indent=2), encoding="utf-8")
+        if task_text is None:
+            task_path = TASK
+        else:
+            task_path = case_dir / "task.md"
+            task_path.write_text(task_text, encoding="utf-8", newline="")
+        out = tmp / name / "out"
+        code, stdout, stderr = call([
+            sys.executable, "-B", str(RUN), "--input", str(case_path),
+            "--task", str(task_path), "--out", str(out), "--work", str(tmp / name / "work"),
+        ])
+        if code != 0:
+            failures.append(f"{name}: run.py failed: {stderr[-800:] or stdout[-800:]}")
+            return {"code": code, "out": out, "case_path": case_path, "task_path": task_path}
+        result = load(out / "result.json")
+        revised_path = out / "revised.md"
+        if revised_path.exists():
+            with revised_path.open("r", encoding="utf-8", newline="") as handle:
+                text = handle.read()
+        else:
+            text = None
+        payload = {"code": code, "out": out, "case_path": case_path, "task_path": task_path,
+                   "result": result, "text": text}
+        if validate:
+            vcode, vstdout, vstderr = call([
+                sys.executable, "-B", str(VALIDATE), "--input", str(case_path),
+                "--task", str(task_path), "--result", str(out / "result.json"),
+                "--report", str(out / "validation.json"),
+            ])
+            payload.update({"validation_code": vcode, "validation_stdout": vstdout,
+                            "validation_stderr": vstderr})
+            if vcode != 0:
+                failures.append(f"{name}: validate.py failed: {vstdout[-1400:] or vstderr[-800:]}")
+        return payload
 
-    # fidelity guard: a caveat containing a number must not be deleted
-    blocked_case = json.loads(CASE.read_text(encoding="utf-8"))
-    blocked_case["case_id"] = "synthetic-defensive-blocked-001"
-    blocked_case["manuscript"] = ("Several factors in 3 batches may have contributed to the decline. "
-                                  "The experiment used a single synthetic feed.")
-    blocked_case["materials"] = []
-    blocked_path = tmp / "blocked" / "case.json"
-    blocked_path.parent.mkdir(parents=True, exist_ok=True)
-    blocked_path.write_text(json.dumps(blocked_case, ensure_ascii=False), encoding="utf-8")
-    out2 = tmp / "blocked_out"
-    code, stdout, stderr = call([sys.executable, str(RUN), "--input", str(blocked_path),
-                                 "--task", str(TASK), "--out", str(out2),
-                                 "--work", str(tmp / "work2")])
-    if code != 0:
-        failures.append("blocked case crashed")
-    else:
-        r2 = load(out2 / "result.json")
-        text2 = (out2 / "revised.md").read_text(encoding="utf-8")
-        if "3 batches" not in text2:
-            failures.append("number-bearing caveat was deleted instead of blocked")
-        if r2.get("status") != "partial":
-            failures.append("blocked edit did not set status partial")
-        if r2.get("counts", {}).get("blocked") != 1:
-            failures.append("blocked count is not 1")
+    # Bundled mini example: the historical observable contract remains intact.
+    first = run_case("mini", mini)
+    if "result" in first:
+        result = first["result"]
+        revised = first["text"] or ""
+        if result.get("status") != "ok":
+            failures.append(f"mini: expected status ok, got {result.get('status')}")
+        for phrase in ("38%", "82%", "10 mg/L", "single synthetic feed", "may reduce"):
+            if phrase not in revised:
+                failures.append(f"mini: needed content missing: {phrase}")
+        for phrase in ("It is important to note", "Several unmeasured factors",
+                       "should be interpreted with caution", "Further research is needed",
+                       "may potentially", "also means that natural surface water"):
+            if phrase in revised:
+                failures.append(f"mini: redundant content survived: {phrase}")
+        counts = result.get("counts", {})
+        if counts.get("keep") != 1 or counts.get("rewrite") != 1:
+            failures.append(f"mini: unexpected counts: {counts}")
+        if len(result.get("rationale", [])) != 7:
+            failures.append(f"mini: rationale has {len(result.get('rationale', []))} rows, expected 7")
+        if not result.get("fidelity", {}).get("ok"):
+            failures.append("mini: fidelity report is not ok")
+        if result.get("fidelity", {}).get("necessary_limitations", {}).get("retained") != 1:
+            failures.append("mini: necessary limitation was not retained")
+        if result.get("text") != revised or not isinstance(result.get("uncertainties"), list):
+            failures.append("mini: default result.text/uncertainties contract is broken")
+        if not any(row.get("material_id") == "M03" and row.get("quote")
+                   for row in result.get("evidence", [])):
+            failures.append("mini: material M03 id/quote was not exposed in evidence")
 
-    # empty manuscript
-    empty_case = json.loads(CASE.read_text(encoding="utf-8"))
-    empty_case["case_id"] = "synthetic-defensive-edit-empty-001"
-    empty_case["manuscript"] = ""
-    empty_path = tmp / "empty" / "case.json"
-    empty_path.parent.mkdir(parents=True, exist_ok=True)
-    empty_path.write_text(json.dumps(empty_case, ensure_ascii=False), encoding="utf-8")
-    out3 = tmp / "empty_out"
-    code, stdout, stderr = call([sys.executable, str(RUN), "--input", str(empty_path),
-                                 "--task", str(TASK), "--out", str(out3),
-                                 "--work", str(tmp / "work3")])
-    if code != 0:
-        failures.append("empty manuscript crashed")
-    elif load(out3 / "result.json").get("status") != "empty":
+    # P0: no-detection means exact source return, regardless of length/language/Markdown.
+    verbatim_cases = {
+        "short": "OK.",
+        "chinese": "这是一个不需要编辑的中文段落。",
+        "markdown": "# 标题\r\n\r\n**保留** [链接](https://example.com) 与 `代码`。\r\n",
+    }
+    for name, source in verbatim_cases.items():
+        case = {"case_id": f"synthetic-verbatim-{name}", "manuscript": source, "materials": []}
+        run = run_case(f"verbatim_{name}", case)
+        if "result" in run:
+            if run["result"].get("text") != source:
+                failures.append(f"{name}: result.text changed a no-edit manuscript")
+            if run["text"] != source:
+                failures.append(f"{name}: revised.md did not preserve exact text/newlines")
+            if run["result"].get("diff_text"):
+                failures.append(f"{name}: no-edit manuscript has a diff")
+
+    # P0: sentence-level boilerplate must not leave "to validate" residue.
+    residue = run_case("whole_sentence", {
+        "case_id": "synthetic-whole-sentence-001",
+        "manuscript": "Further research is needed to validate the mechanism.",
+        "materials": [],
+    })
+    if "result" in residue:
+        if residue["text"] != "" or residue["result"].get("text") != "":
+            failures.append(f"whole-sentence removal left a fragment: {residue['text']!r}")
+        if not (residue["out"] / "revised.md").exists():
+            failures.append("whole-sentence removal did not write the empty complete revised.md")
+
+    # P0: negative results, design boundaries and supported resource limits win
+    # over generic-caution/future-work/resource removal rules.
+    protected_source = (
+        "No significant difference was observed, so the results should be interpreted with caution. "
+        "The study used a single center; further research is needed. "
+        "Due to limited resources, the analysis should be interpreted with caution."
+    )
+    protected = run_case("protected", {
+        "case_id": "synthetic-protected-001", "manuscript": protected_source,
+        "materials": [{"id": "R01", "text": "Due to limited resources, the analysis should be interpreted with caution."}],
+    })
+    if "result" in protected:
+        if protected["text"] != protected_source:
+            failures.append("a negative result/design boundary/supported resource constraint was edited")
+        if protected["result"].get("status") != "ok":
+            failures.append("protected statements should be retained without a review flag")
+        if not any(row.get("material_id") == "R01" and row.get("quote")
+                   for row in protected["result"].get("evidence", [])):
+            failures.append("supported resource constraint lacks R01 evidence quote")
+
+    # P0: no generic none/all -> "the tested" substitution; ambiguity is kept+flagged.
+    universal_source = "All treatments worked in one assay, but none worked in another."
+    universal = run_case("universal", {
+        "case_id": "synthetic-universal-001", "manuscript": universal_source, "materials": [],
+    })
+    if "result" in universal:
+        if universal["text"] != universal_source or "the tested" in (universal["text"] or ""):
+            failures.append("universal quantifier was automatically rewritten")
+        if universal["result"].get("status") != "partial" or not universal["result"].get("counts", {}).get("flag"):
+            failures.append("unsafe universal rewrite was not kept and flagged")
+
+    # P0: execute case locks and paragraph scope.  The locked and out-of-scope
+    # sentences stay verbatim while an editable sentence in the same scope changes.
+    locked_text = "Further research is needed to validate locked."
+    outside_text = "Further research is needed to validate outside."
+    scoped_source = (f"# Discussion\n\n{locked_text} Further research is needed to validate editable."
+                     f"\n\n{outside_text}")
+    scoped = run_case("scope_lock", {
+        "case_id": "synthetic-scope-lock-001", "manuscript": scoped_source,
+        "materials": [], "locked_text": [locked_text], "edit_scope": {"paragraphs": [2]},
+    })
+    if "result" in scoped:
+        text = scoped["text"] or ""
+        if locked_text not in text or outside_text not in text:
+            failures.append("locked or out-of-scope text was changed")
+        if "validate editable" in text:
+            failures.append("authorized in-scope edit was not executed")
+        if not text.startswith("# Discussion\n\n"):
+            failures.append("Markdown bytes outside the edit scope changed")
+        if scoped["result"].get("status") != "partial":
+            failures.append("locked/out-of-scope edit attempts did not produce partial status")
+
+    # A task scope takes precedence over a conflicting case scope and is visible.
+    conflict = run_case("scope_conflict", {
+        "case_id": "synthetic-scope-conflict-001",
+        "manuscript": "Further research is needed to validate first.\n\nFurther research is needed to validate second.",
+        "materials": [], "edit_scope": {"paragraphs": [1]},
+    }, task_text="# Edit scope\nOnly edit paragraph 2.\n")
+    if "result" in conflict:
+        text = conflict["text"] or ""
+        if "validate first" not in text or "validate second" in text:
+            failures.append("conflicting task scope did not take precedence")
+        if conflict["result"].get("status") != "partial" or not any(
+                "different edit scopes" in item for item in conflict["result"].get("uncertainties", [])):
+            failures.append("case/task scope conflict was not reported as partial")
+
+    # Task-file locks and natural section scopes are executable inputs too.
+    task_locked_text = "Further research is needed to validate task locked."
+    task_lock = run_case("task_lock", {
+        "case_id": "synthetic-task-lock-001", "manuscript": task_locked_text, "materials": [],
+    }, task_text=f"# Locked text\n- `{task_locked_text}`\n")
+    if "result" in task_lock:
+        if task_lock["text"] != task_locked_text or task_lock["result"].get("status") != "partial":
+            failures.append("task.md locked text was not kept and flagged")
+        if any("not found verbatim" in item for item in task_lock["result"].get("uncertainties", [])):
+            failures.append("task.md inline-code lock was parsed with backticks as source text")
+
+    section_source = ("# Discussion\n\nFurther research is needed to validate section scope."
+                      "\n\n# Other\n\nKeep this section byte-for-byte.")
+    section = run_case("task_section", {
+        "case_id": "synthetic-task-section-001", "manuscript": section_source, "materials": [],
+    }, task_text="# Edit scope\nOnly edit the Discussion section.\n")
+    if "result" in section:
+        text = section["text"] or ""
+        if "validate section scope" in text or "Keep this section byte-for-byte." not in text:
+            failures.append("task.md Discussion section scope was not executed")
+        if any("unrecognized edit scope" in item for item in section["result"].get("uncertainties", [])):
+            failures.append("task.md section heading created a spurious scope conflict")
+
+    # Multiset fidelity: deleting one of two identical numeric tokens is still a
+    # loss, even though a set comparison would see the value in the remainder.
+    duplicate_source = "Several factors in 2 batches may have contributed to the decline. The second value was 2."
+    duplicate = run_case("duplicate_guard", {
+        "case_id": "synthetic-duplicate-guard-001", "manuscript": duplicate_source, "materials": [],
+    })
+    if "result" in duplicate:
+        if duplicate["text"] != duplicate_source or not duplicate["result"].get("counts", {}).get("blocked"):
+            failures.append("duplicate-number deletion was not blocked by the multiset safeguard")
+    direct_numbers = engine.fidelity_report("2 and 2.", "2.", [])
+    direct_cites = engine.fidelity_report("[1] [1].", "[1].", [])
+    if direct_numbers["numbers"]["lost"] != ["2"]:
+        failures.append(f"numeric multiset delta is wrong: {direct_numbers['numbers']}")
+    if direct_cites["citations"]["lost"] != ["[1]"]:
+        failures.append(f"citation multiset delta is wrong: {direct_cites['citations']}")
+
+    # The validator must reject a tampered original rather than trusting result.json.
+    if "result" in first:
+        tampered = dict(first["result"])
+        tampered["original_manuscript"] = "tampered source"
+        tampered_path = first["out"] / "tampered_result.json"
+        tampered_path.write_text(json.dumps(tampered, ensure_ascii=False), encoding="utf-8")
+        code, stdout, stderr = call([
+            sys.executable, "-B", str(VALIDATE), "--input", str(first["case_path"]),
+            "--task", str(first["task_path"]), "--result", str(tampered_path),
+        ])
+        if code == 0 or "does not match the manuscript re-read" not in stdout:
+            failures.append("validator trusted result.original_manuscript instead of the case source")
+
+    # Empty and missing inputs remain honest, structured results.
+    empty = run_case("empty", {"case_id": "synthetic-empty-001", "manuscript": "", "materials": []},
+                     validate=False)
+    if "result" in empty and empty["result"].get("status") != "empty":
         failures.append("empty manuscript status is not empty")
-
-    # missing input
-    out4 = tmp / "missing"
-    code, stdout, stderr = call([sys.executable, str(RUN), "--input", str(tmp / "nope.json"),
-                                 "--task", str(TASK), "--out", str(out4),
-                                 "--work", str(tmp / "work4")])
+    out_missing = tmp / "missing" / "out"
+    code, stdout, stderr = call([
+        sys.executable, "-B", str(RUN), "--input", str(tmp / "missing" / "nope.json"),
+        "--task", str(TASK), "--out", str(out_missing), "--work", str(tmp / "missing" / "work"),
+    ])
     if code != 0:
         failures.append("missing input crashed")
-    elif load(out4 / "result.json").get("status") != "error":
-        failures.append("missing input status is not error")
+    else:
+        missing_result = load(out_missing / "result.json")
+        if missing_result.get("status") != "error" or not isinstance(missing_result.get("uncertainties"), list):
+            failures.append("missing input lacks error status/uncertainties")
 
     return finish(failures, tmp)
 

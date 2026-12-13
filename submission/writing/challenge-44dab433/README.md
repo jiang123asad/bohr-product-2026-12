@@ -54,7 +54,10 @@ The scripts also accept local paths for development.
 
 `result.json` preserves `case.json.output_contract` verbatim, fills recognized
 keys, sets unknown keys to `null` and lists them in
-`contract_compliance.unmapped`. See `references/output-contract.md`.
+`contract_compliance.unmapped`. Its default `text` field is the complete revised
+manuscript; `uncertainty` and `uncertainties` are identical arrays. Evidence rows
+carry material ids and verbatim quotes whenever a lexical material match exists.
+See `references/output-contract.md`.
 
 ## Limits
 

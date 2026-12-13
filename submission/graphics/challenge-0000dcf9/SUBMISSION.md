@@ -18,21 +18,27 @@
 
 合成自测实际结果：
 
-2 轮正常编辑，`status=ok`；坏 base 场景 `status=partial`；保护哈希与外部字节证明通过；`SELF-TEST PASS`。
+2 轮正常编辑，`status=ok`；坏 base、保护组后代、保护复验失败、必需 edit 失败、渲染失败和契约必需字段 unmapped 均不得为 `ok`；保护失败候选不进入版本链。另覆盖 PNG 父版本/区域保护、RGBA 全通道像素比较及 JPEG 真实格式验收。`SELF-TEST PASS`。
+
+60 秒演示见 `ROADSHOW.md`：`scripts/demo.py` 打印 `v0 → r1 → r2`、保护哈希和本次真实输出路径，并明确本地确定性 SVG 编辑不是生图模型。
 
 自测命令与结果：
 
 ```text
-python3 scripts/selftest.py
+python -B scripts/selftest.py
 SELF-TEST PASS
+python -B scripts/demo.py
+ROADSHOW PASS: status=ok, elapsed=0.61s
+python -B scripts/validate.py --input demo_output/input/case.json --result demo_output/output/result.json --report demo_output/output/validation.json
+{"ok": true, "errors": 0, "warnings": 0}
 ```
 
-**未运行任何官方评分/评测**；以上数字仅来自本包 `examples/` 的合成样例，不能外推为官方分数。
+以上数字仅来自本包 `examples/` 的合成样例，不能外推为正式案例效果。平台公开显示分为 **93.0**（2026-12-13 快照；作者排名 13/30），这是自动评分，不是作者自行运行的官方案例或人工获奖评审。
 
 ## 依赖
 
-Python 3.10+；标准库 ElementTree、difflib。栅格降级需要 Pillow。
+Python 3.10+；标准库 ElementTree、difflib。SVG 渲染需要可用渲染器；栅格编辑/验收需要 Pillow，不强制 numpy。
 
 ## 已知限制
 
-字节级拼接要求输入是未压缩的 UTF-8 SVG；实体/命名空间重写会破坏区间假设，此时改用 XML 级替换并明确降级。
+字节级拼接要求输入是未压缩的 UTF-8 SVG；不会编造任意语义重绘、材质或形状能力。栅格仅支持有界重着色。JPEG 重编码可能改变目标外解码像素，包内分别报告工作图像与编码后证明；若触及保护区则回滚，不声称 JPEG 可普遍做到目标外像素逐值不变。

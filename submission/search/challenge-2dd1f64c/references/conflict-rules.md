@@ -28,7 +28,10 @@ The order is visible in the reason codes: `R8` (non-research) beats `R7`
 | Same PMID | yes | Published version |
 | Near-identical title + same first author + year within 2 | yes | Published version; then most complete |
 | One title is a prefix of the other (>=10 CJK chars or >=18 Latin chars) + compatible author/year | yes | The longer, more complete record |
-| Same title, different authors, years >2 apart | no | Keep both; note possible related work |
+| Same title/author but both years present and more than 2 years apart | no | Keep conflict-separated groups with distinct group ids |
+| Same title/author but different DOIs on ordinary records | no | Do not let title evidence override identifiers |
+| Explicit preprint + published version with different repository/journal DOIs, near-identical title/author and compatible years | yes | Published version; this preserves the mini-case cross-version behavior |
+| Same title, different authors | no | Keep both; note possible related work |
 | Same topic, different study | no | Keep both; do not merge on topic alone |
 
 Normalization:
@@ -37,7 +40,9 @@ Normalization:
   trailing punctuation.
 - Title: Unicode NFKC, lowercase, remove URLs, remove `arxiv`/`biorxiv`/`medrxiv`/
   `preprint`/`预印本`/`手稿` markers and version suffixes, collapse punctuation.
-- arXiv: strip `arXiv:` and `vN`.
+- arXiv: strip `arXiv:` and `vN`. An arXiv id on a formal journal article is a
+  cross-version identifier, not by itself a preprint flag; explicit preprint
+  type/venue/DOI still controls.
 
 The output records one `duplicates` group per unique work:
 
@@ -61,6 +66,11 @@ Every non-canonical row keeps its own id and gets:
   "reason_codes": ["R7"]
 }
 ```
+
+If a canonical record inherits a judgment from another version, each inherited
+evidence object includes `source_id: "<donor id>"`. The validator checks that
+quote against the donor, not against unrelated canonical wording. Without this
+field, a cross-version quote must not be presented as canonical-record evidence.
 
 ## 3. Same study, multiple reports
 
@@ -90,7 +100,7 @@ and the `notes` field.
 
 | Missing field | Effect | Output |
 |---|---|---|
-| Title | Cannot judge; keep the row, mark insufficient | `missing.missing_title_ids`, `R6` |
+| Title | Keep `title` empty, mark insufficient, and never substitute an abstract prefix | `missing.missing_title_ids`, `R6` |
 | Abstract | Judge from title; `maybe/insufficient_info` unless clearly out of scope | `missing.missing_abstract_ids`, confidence <= 0.45 |
 | Year | `time: unknown`; do not exclude solely for this | `missing.missing_year_ids` |
 | DOI | No effect on relevance; lowers metadata score | `missing.missing_doi_ids` |
@@ -105,6 +115,9 @@ Never fill a missing DOI, year or author from memory or from a different record.
 | `candidates: []` | `empty` | Empty result, no fabricated records, explicit note |
 | `case.json` missing | `error` | Error result with the path, no records |
 | Some records unjudged | `partial` | Heuristic fallback, `judged_by: heuristic`, unjudged ids listed |
+| Unmodified heuristic template | `partial` | Fingerprint/prefill marker prevents false `agent` provenance |
+| Malformed judgments or object-form `case_id` mismatch/missing | `partial` | Reject the judgment input, disclose `judgment_input.error`, use heuristics |
+| Legacy bare judgment list | `partial` | Decisions remain readable, but no top-level case id can be verified |
 | Some abstracts missing | `partial` | Lower confidence and `R6`; do not drop the rows |
 | Contract names unknown fields | `ok`/`partial` | Echo the contract, fill known keys, list unmapped keys |
 

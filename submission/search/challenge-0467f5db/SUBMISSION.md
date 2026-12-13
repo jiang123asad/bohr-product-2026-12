@@ -72,7 +72,7 @@ python "/skills/weekly-skill/scripts/validate.py" --input /input/case.json \
 
 | 检查 | 实际结果 |
 |---|---|
-| 端到端自测 | `SELF-TEST PASS` |
+| 端到端自测 | `SELF-TEST PASS`；另覆盖 Crossref/EuropePMC 原始响应、unparsed/failed 状态、跨 query ID、匹配硬冲突、撤稿重复组、at-stop/full-log、空分母与 validator 反假通过 |
 | 参考集去重 | 9 条原始 → 8 条唯一（`r1dup` 并入 `r1`） |
 | 资格分母 | 1 条撤稿 → `ineligible`；7 条 `eligible`/`matchable` |
 | 基线覆盖 | 3/7 = 42.86% |
@@ -102,6 +102,6 @@ python "/skills/weekly-skill/scripts/validate.py" --input /input/case.json \
 - `references/method.md`、`output-contract.md`、`failure-modes.md`
 - `examples/mini_case.json`、`expected.md`（合成，明确标注）
 
-版本 1.0.0。不含账号、令牌、API Key；不依赖作者个人文件或手工步骤。
+版本 1.1.0。不含账号、令牌、API Key；不依赖作者个人文件或手工步骤。
 
 公开作品链接已写入 `GITHUB_URL.txt`：https://github.com/jiang123asad/bohr-product-2026-12/tree/main/submission/search/challenge-0467f5db

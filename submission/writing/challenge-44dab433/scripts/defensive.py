@@ -64,6 +64,37 @@ LIMITATION_CUES = [
     r"(?:局限|限制|不足|仅|单一|无法|未能|偏倚|外推)",
 ]
 
+NEGATIVE_RESULT_CUES = [
+    r"\b(?:no|not)\s+(?:significant|detectable|observed|measured|tested|assessed|included|reported|found)\b",
+    r"\b(?:did|does|do|could|can|was|were|is|are)\s+not\s+(?:detect|observe|measure|test|assess|include|find|show|differ|reach|support)\b",
+    r"\b(?:none|neither)\s+(?:of\s+the\s+[^.!?]{0,100}\s+)?(?:showed|show|demonstrated|demonstrate|met|meet|reported|report|differed|differ)\b",
+    r"\b(?:negative|null)\s+(?:result|finding|outcome)s?\b",
+    r"(?:阴性结果|无显著|不显著|未见|未发现|未观察到|未检测到|未能|没有(?:发现|观察到|检测到)|不包括|未纳入)",
+]
+
+DESIGN_BOUNDARY_CUES = [
+    r"\b(?:restricted|confined|limited)\s+to\b|\bonly\s+(?:in|for|under|at|the|a|an|tested|included|used)\b",
+    r"\b(?:in vitro|ex vivo|pilot|single[- ](?:centre|center|site|arm|batch)|"
+    r"tested (?:conditions|samples|population|materials)|under (?:these|the tested) conditions)\b",
+    r"\b(?:not designed|not powered|outside (?:the|this) (?:study|scope)|excluded from)\b",
+    r"(?:仅(?:在|对|纳入|测试|适用于)|限于|局限于|体外|离体|预实验|单中心|测试条件|本研究范围|未纳入|排除在外)",
+]
+
+RESOURCE_LIMITATION_CUES = [
+    r"\b(?:limited|constrained|constraint(?:s)?|insufficient|unavailable)\b[^.!?]{0,60}"
+    r"\b(?:time|resources?|funding|budget|staff|personnel|equipment|materials?|data|samples?)\b",
+    r"\b(?:time|resources?|funding|budget|staff|personnel|equipment|materials?|data|samples?)\b[^.!?]{0,60}"
+    r"\b(?:limited|constrained|constraint(?:s)?|insufficient|unavailable)\b",
+    r"(?:时间|资源|经费|预算|人员|设备|材料|数据|样本)(?:有限|不足|受限|缺乏|不可用)|受(?:时间|资源|经费|预算|人员|设备|材料|数据|样本)限制",
+]
+
+
+def protected_result_or_boundary(text: str) -> bool:
+    """True when deleting the sentence could erase a result or study boundary."""
+    return (has_any(NECESSARY_CUES, text)
+            or has_any(NEGATIVE_RESULT_CUES, text)
+            or has_any(DESIGN_BOUNDARY_CUES, text))
+
 STOPWORDS = {
     "the", "and", "that", "this", "with", "from", "were", "was", "have", "has",
     "for", "not", "but", "are", "our", "their", "which", "would", "could",
@@ -180,15 +211,41 @@ def classify_span(span: dict, sentence: str, evidence_text: str,
         sentence, re.IGNORECASE))
     tokens = content_tokens(sentence)
     repeated = any(len(tokens & prior) >= max(3, int(0.6 * len(tokens))) for prior in seen_limitations)
+    protected = protected_result_or_boundary(sentence)
 
+    # These two local rewrites do not erase the proposition and can therefore
+    # be applied even when the same sentence also reports a negative result.
     if category == "empty_framing":
         return _verdict("redundant", "empty framing adds no proposition", "", "low")
-    if category == "repeated_limitation":
-        return _verdict("redundant", "same limitation already stated earlier", "", "low")
     if category == "double_hedge":
         return _verdict("redundant", "two modals on one claim; one suffices", collapse_hedge(span["text"]), "low")
-    if category in ("resource_disclaimer", "opinion_hedge"):
-        return _verdict("redundant", "generic disclaimer unrelated to a reported constraint", "", "medium")
+
+    # Safety precedes boilerplate removal.  In particular, a sentence such as
+    # "No significant effect was detected, so caution is needed" is not a
+    # disposable generic-caution sentence: it still carries the negative result.
+    if category == "repeated_limitation" and repeated:
+        # A genuinely repeated proposition is removable even if its wording
+        # contains a design cue; the first, material-bearing statement remains.
+        return _verdict("redundant", "same limitation already stated earlier", "", "low", match)
+    if protected:
+        return _verdict("necessary", "negative result or design boundary; retained", span["text"], "low", match)
+    if category == "repeated_limitation":
+        return _verdict("needs_review", "possible repeated limitation; retained", span["text"], "high", match)
+    if category == "resource_disclaimer":
+        resource = has_any(RESOURCE_LIMITATION_CUES, sentence)
+        if match["supported"] and (resource or limitation_sentence):
+            return _verdict("necessary", "reported resource/design constraint is supported by the materials",
+                            span["text"], "low", match)
+        return _verdict("needs_review", "resource statement lacks a safe evidence match; retained",
+                        span["text"], "high", match)
+    if category == "overgeneralized":
+        # There is no generally valid textual replacement for none/all.  Scope
+        # must come from the study, so an automatic "the tested" substitution
+        # is unsafe; preserve the source and ask the author to narrow it.
+        return _verdict("needs_review", "universal claim requires an explicit, material-supported scope",
+                        span["text"], "high", match)
+    if category == "opinion_hedge":
+        return _verdict("redundant", "generic opinion framing adds no proposition", "", "medium")
     if category == "vague_qualifier":
         if specific_scope:
             return _verdict("necessary", "qualifier is tied to a specific scope condition", span["text"], "low")
@@ -203,9 +260,6 @@ def classify_span(span: dict, sentence: str, evidence_text: str,
         if match["supported"] and future:
             return _verdict("necessary", "specific gap is recorded in the materials", span["text"], "low", match)
         return _verdict("redundant", "generic future-work boilerplate without a specified gap", "", "medium",
-                        match)
-    if category == "overgeneralized":
-        return _verdict("overgeneralized", "universal claim followed by a denial", "the tested", "medium",
                         match)
     if category == "unsourced_alternative_zh":
         if match["supported"]:
@@ -248,47 +302,64 @@ def collapse_hedge(text: str) -> str:
 
 
 def apply_issues(paragraph_text: str, issues: list[dict]) -> str:
-    """Apply remove/rewrite issues to one paragraph, from right to left."""
-    edits = []
+    """Apply decided edits to one sentence/paragraph without silent fallback deletion.
+
+    With no actionable issue the input is returned byte-for-byte.  Sentence-level
+    boilerplate is removed as a whole, which avoids fragments such as "To
+    validate ..." after deleting only "Further research is needed".
+    """
+    actionable = []
     for issue in issues:
-        if issue["kind"] not in ("redundant", "overgeneralized"):
+        action = issue.get("action")
+        if action is not None:
+            if action not in ("remove", "rewrite", "remove_unverified"):
+                continue
+        elif issue.get("kind") not in ("redundant", "overgeneralized"):
             continue
         if issue["span_start"] < 0 or issue["span_end"] > len(paragraph_text):
             continue
+        actionable.append(issue)
+    if not actionable:
+        return paragraph_text
+
+    whole_sentence_categories = {
+        "unsourced_alternative", "unsourced_alternative_zh", "generic_caution",
+        "generic_future_work", "generic_future_work_zh", "repeated_limitation",
+    }
+    for issue in actionable:
+        action = issue.get("action") or "remove"
+        if action == "remove_unverified":
+            return ""
+        if action == "remove" and issue.get("category") in whole_sentence_categories:
+            return ""
+
+    edits = []
+    for issue in actionable:
         replacement = issue.get("replacement", "")
-        if issue["category"] in ("unsourced_alternative", "generic_caution",
-                                 "generic_future_work", "repeated_limitation") \
-                and issue["sentence_text"].strip() == issue["span"]:
-            edits.append((issue["sentence_start"], issue["sentence_end"], ""))
-        else:
-            edits.append((issue["span_start"], issue["span_end"], replacement))
+        edits.append((issue["span_start"], issue["span_end"], replacement))
     out = paragraph_text
     for start, end, repl in sorted(edits, key=lambda x: x[0], reverse=True):
         out = out[:start] + repl + out[end:]
-    out = re.sub(r"\s{2,}", " ", out)
-    out = re.sub(r"\s+([,.;:!?，。；：！？])", r"\1", out)
-    out = re.sub(r"\(\s*\)", "", out)
+    out = re.sub(r"[ \t]{2,}", " ", out)
+    out = re.sub(r"[ \t]+([,.;:!?，。；：！？])", r"\1", out)
+    out = re.sub(r"\([ \t]*\)", "", out)
     out = out.strip()
     # Removing "It is important to note" often leaves a leading "that".
-    out = re.sub(r"^(?:that|which)\s+", "", out, flags=re.IGNORECASE)
+    out = re.sub(r"^(?:that|which)(?:\s+|(?=[.!?。！？]))", "", out, flags=re.IGNORECASE)
+    out = re.sub(r"^[,，;；:：]\s*", "", out)
     if out and out[0].islower():
         out = out[0].upper() + out[1:]
-    # A caveat removed from its sentence often leaves a dangling fragment.
-    if out and len(content_tokens(out)) < 2:
-        return ""
-    if re.match(r"^(?:Overall|In summary|In conclusion)[, ]+(?:the )?(?:results|findings|data)"
-                r"(?: are)?[.]?$", out, re.IGNORECASE):
-        return ""
-    if re.match(r"^(?:to|of|in|for|with|and|but|that|which|while|because)\b", out, re.IGNORECASE) \
-            and len(content_tokens(out)) < 4:
+    # An explicitly removed framing/opinion phrase can leave punctuation only.
+    # This is not a token-count fallback: substantive one-token/Chinese text is
+    # never discarded here.
+    if out and not re.search(r"[\w\u4e00-\u9fff]", out, flags=re.UNICODE):
         return ""
     return out
 
 
 def apply_issues_to_paragraph(paragraph: str, issues: list[dict]) -> str:
-    """Apply edits sentence by sentence so a removed caveat cannot leave a
-    dangling fragment glued to the next sentence."""
-    out_sentences = []
+    """Patch changed sentences while preserving every other source byte."""
+    replacements = []
     for idx, (start, end, sentence) in enumerate(core.split_sentences(paragraph), 1):
         local = []
         for issue in issues:
@@ -301,9 +372,12 @@ def apply_issues_to_paragraph(paragraph: str, issues: list[dict]) -> str:
             copy["sentence_end"] = len(sentence)
             local.append(copy)
         cleaned = apply_issues(sentence, local)
-        if cleaned:
-            out_sentences.append(cleaned)
-    return " ".join(out_sentences).strip()
+        if cleaned != sentence:
+            replacements.append((start, end, cleaned))
+    out = paragraph
+    for start, end, cleaned in sorted(replacements, key=lambda item: item[0], reverse=True):
+        out = out[:start] + cleaned + out[end:]
+    return out
 
 
 DRAFTING_CHECKLIST = [

@@ -2,14 +2,19 @@
 
 ## 1. Unit and locators
 
-The manuscript is segmented into paragraphs and sentences. Each sentence gets a
-locator `manuscript#p<page>/§<section>/¶<para>/s<index>`. Issues and checklist
-entries point at these locators. "Not reported" issues have no locator and no
-quote.
+The manuscript is segmented once into paragraphs and sentences. Each sentence gets a
+locator `manuscript#p<page>/§<section>/¶<para>/s<index>`. `run.py` and
+`validate.py` consume the same shared sentence blocks; neither re-splits an already
+located sentence. Multiple sentences in one paragraph therefore retain distinct
+`s1`, `s2`, ... locators and verbatim quotes. Issues and checklist entries point at
+these locators. "Not reported" issues have no locator and no quote.
 
 ## 2. Design
 
-First matching pattern:
+Current-study statements in Methods (`we conducted`, `this study`, etc.) have
+priority, followed by other current-study statements, other Methods statements,
+and finally the remaining text. Thus a background RCT does not override a current
+cross-sectional design. Within a statement, use the first matching pattern:
 
 | Design | Pattern |
 |---|---|
@@ -35,9 +40,13 @@ n = 24        N = 120
 42 studies   16 sites
 ```
 
-All matches are collected. The minimum is used for the small-sample check. If
-min < 3 → high issue at the sentence containing that number. No sample size →
-medium issue. No sample size is inferred from a p-value or a figure.
+All matches are collected with one extraction/location expression, including
+`2 animals` and `24 fields`. The small-sample check uses the minimum **independent**
+sample-size mention, not the global minimum: `n = 2 technical replicates` is not an
+independent n. If independent n < 3 → high issue at the exact sentence containing
+that mention. If only technical/analytical replicate counts are present, the unclear
+independent sample size is a medium issue. No sample size → medium issue. No sample
+size is inferred from a p-value or a figure.
 
 ## 4. Randomization
 
@@ -56,6 +65,8 @@ medium issue. No sample size is inferred from a p-value or a figure.
 ## 6. Missing data
 
 - Positive: no missing, complete data.
+- Positive handling: multiple imputation, other imputation, complete-case analysis,
+  or last observation carried forward (unless explicitly negated).
 - Concern: missing/dropout/excluded/lost to follow-up/withdrawal without a
   handling method.
 - Neither → medium "not reported".
@@ -73,13 +84,17 @@ For every sentence, capture:
 - assumption cues (normality, homogeneity, equal variance, independence, Shapiro,
   Levene, Bartlett, residual diagnostics, overdispersion, proportional hazards).
 
+Comparison operators are retained (`=0.03`, `<0.001`). Validity is operator-aware:
+`p = 0.000` and `p > 1` are impossible, whereas an upper bound such as `p < 1.2`
+is not misclassified as `p = 1.2`.
+
 ## 8. Issue rules
 
 | Rule | Domain | Severity |
 |---|---|---|
 | no design | design | medium |
 | no sample size | sample_size | medium |
-| min n < 3 | sample_size | high |
+| min independent n < 3 (technical replicates excluded) | sample_size | high |
 | non-random allocation | randomization | high |
 | experimental design, no randomization statement | randomization | medium |
 | experimental design, no blinding statement | blinding | medium |
@@ -89,7 +104,7 @@ For every sentence, capture:
 | p-value without test | statistics | medium |
 | test without assumption check | statistics | low |
 | no statistical reporting | statistics | medium |
-| p <= 0 or p > 1 (e.g. p=0.000) | reporting | high |
+| operator-aware impossible p (e.g. p=0.000, p>1, p<0) | reporting | high |
 | significance without effect size | effect_size | medium |
 | effect size without CI | effect_size | low |
 | multiple outcomes, no correction | multiplicity | medium |
@@ -109,16 +124,21 @@ multiplicity, effect_size, reporting.
 - `not_reported`: relevant but no statement.
 - `not_applicable`: design makes the domain irrelevant.
 
-`reporting` is `concern` if any issue exists, otherwise `pass`.
+Every `concern` has a same-domain issue. `statistics` and `reporting` are `pass`
+when their own rules produce no issue; issues in unrelated domains do not make
+`reporting` concerning. `No Bonferroni`, `unadjusted p-values`, and equivalent
+negations are absence of correction, not positive multiplicity evidence.
 
 ## 10. Severity and status
 
 ```
-overall = high if any high
+overall = not_assessable if no text
+        = high if any high
         = medium if any medium
-        = low if any low
-        = not_assessable if no text
-status = partial if issues else ok
+        = low otherwise (including a clean review with text)
+status = partial if issues or unchecked sources else ok
+       = empty if no text and no declared source failed
+       = partial if no text and a declared source is not_checked
 ```
 
 Severity reflects reporting risk, not the truth of the finding. A high-severity

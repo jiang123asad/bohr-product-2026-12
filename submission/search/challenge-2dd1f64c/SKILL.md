@@ -74,13 +74,20 @@ python "$SKILL_DIR/scripts/screen.py" \
 
 This always writes a complete `result.json` using the deterministic heuristic,
 so a usable deliverable exists even if the agent runs out of time. It also writes
-`worklist.md` and `judgment_template.json`.
+`worklist.md` and `judgment_template.json`. **Prepare never reads an existing
+judgments file**, including the default `/app/work/judgments.json`; stale work
+cannot leak into a fresh baseline.
 
 ### 2. Judge every candidate
 
 Read `/app/output/worklist.md`. For each candidate, check the title **and**
 abstract against the question and criteria, then edit
 `judgment_template.json` and save it as `/app/work/judgments.json`.
+Keep the top-level `case_id` unchanged and equal to the case. Replace the
+`PREFILLED BY HEURISTIC` note after reviewing each row, even when you agree with
+its label. The template carries a heuristic fingerprint: an entirely untouched
+row is treated as heuristic-only, never as an agent judgment, and the result
+stays `partial`.
 
 Rules for the agent:
 
@@ -89,11 +96,14 @@ Rules for the agent:
    range. Mark each as `match`, `partial`, `mismatch` or `unknown`.
 3. Quote a verbatim sentence from the title or abstract in
    `evidence[0].quote`. Do not paraphrase inside the quote field.
-4. Use `keep` only for direct evidence that answers the question. Use `maybe`
-   for method references, background reviews, incomplete records, or conflicts.
-   Use `exclude` for out-of-scope, non-research, retracted, or duplicate records.
+4. Use `keep` only for direct evidence that answers the question **and has
+   confidence >= 0.60**. Use `maybe`
+   for method references, background reviews, incomplete records, lower-confidence
+   direct judgments, or conflicts. Use `exclude` for out-of-scope, non-research,
+   retracted, explicit-exclusion matches, or duplicate records.
 5. If the abstract is missing, judge from the title and mark
-   `insufficient_info`; do not guess the result.
+   `insufficient_info`; do not guess the result. If the title is missing, leave
+   it missing—never replace it with an abstract prefix.
 6. If two labels conflict in the input annotations, mark `conflict` and explain
    which evidence resolves it; if unresolved, leave `maybe`.
 7. If there are more than 40 candidates, judge all records whose
@@ -146,9 +156,14 @@ python "$SKILL_DIR/scripts/screen.py" \
 ```
 
 This merges the agent judgments with the deterministic bookkeeping, transfers a
-version-group judgment to the canonical record when needed, forces duplicate
-members to `exclude/duplicate_version`, ranks, and rewrites `result.json`,
-`review.csv` and `review.md`.
+version-group judgment to the canonical record when needed (each transferred
+evidence item gets the donor's `source_id`), forces duplicate members to
+`exclude/duplicate_version`, ranks, and rewrites `result.json`, `review.csv` and
+`review.md`. Object-form judgments with a missing/mismatched `case_id`, malformed
+JSON, and untouched heuristic templates are not promoted to agent/ok; they are
+reported under `judgment_input` and `uncertainty`, with heuristic fallback as
+needed. Legacy bare judgment lists remain readable but produce `partial` because
+their case id cannot be verified.
 
 ### 4. Validate independently
 
@@ -166,12 +181,16 @@ silence a warning by deleting the evidence.
 ### 5. Self-test (optional but recommended before submission)
 
 ```bash
-python "$SKILL_DIR/scripts/selftest.py"
+python -B "$SKILL_DIR/scripts/selftest.py"
+python -B "$SKILL_DIR/scripts/regression_test.py"
 ```
 
 The self-test uses `examples/mini_case.json` and `examples/mini_judgments.json`,
 both **synthetic**. It checks the expected labels, the duplicate merge, the rank
-order, and the validator.
+order, and the validator. The focused regression suite covers stale and damaged
+judgment inputs, untouched templates, explicit exclusions, the confidence gate,
+review-aware method scoring, version conflicts and evidence provenance, stable
+tie groups, and missing titles.
 
 ## Decision rubric
 
@@ -229,7 +248,9 @@ $$
 - `design`: 1.0 RCT, 0.85 cohort/observational, 0.88 primary article, 0.68
   systematic review (0.90 when a synthesis is requested), 0.48 narrative review,
   0.55 conference abstract, 0.40 protocol, 0.15 editorial.
-- `method`: 1.0 match, 0.55 partial, 0.10 mismatch, 0.50 unknown.
+- `method`: 1.0 match, 0.55 partial, 0.10 mismatch, 0.50 unknown. For a review,
+  the score is capped at 0.60 only when a synthesis was **not** requested; a
+  review request is passed into this component.
 - `recency`: 1.0 inside the stated range (or last 5 years), 0.8 within 10 years,
   0.6 within 20 years, 0.4 older, 0.2 outside the stated range, 0.5 unknown.
 - `evidence`: 1.0 quantitative result in the abstract, 0.75 qualitative abstract,
@@ -237,9 +258,10 @@ $$
 - `metadata`: fraction of title, abstract, year, DOI, venue and authors present.
 
 Tie-break, in order: label group, score descending, year descending, normalized
-title ascending, id ascending. This is deterministic across reruns. Ties are
-disclosed as `tie_group` (`T01`, `T02`, ...); the output never hides a large tie
-behind an arbitrary order.
+title ascending, id ascending. This is deterministic across reruns. Every
+`(label, score)` tie receives one stable `tie_group` (`T01`, `T02`, ...), even if
+exclusion-sublabel sorting makes its members non-adjacent; the output never hides
+a large tie behind an arbitrary order.
 
 `review_k` is 10 by default (or the number of records if smaller). It is a triage
 window, not a gold-standard metric. `precision_at_k` and `ndcg_at_k` are `null`
@@ -251,15 +273,26 @@ when the case has no gold labels; the Skill does not invent them.
   version (not a preprint), then the most complete record, then the newest.
 - **Near-identical title + first author + year (within 2 years)**: one work. A
   title that is a prefix of another (e.g. a Chinese title plus "预印本") is merged
-  when the shorter title is at least 10 characters (18 for English).
+  when the shorter title is at least 10 characters (18 for English). Title
+  evidence does **not** merge ordinary records with different DOIs or clearly
+  conflicting years. An explicit preprint/published pair may have different
+  repository/journal DOIs and still merge on this title/author/year evidence
+  (the existing mini case requires this cross-version exception).
+- **Formal publications with arXiv ids**: an arXiv id alone does not make a
+  journal article a preprint. Explicit preprint type/venue/DOI still does.
 - **Duplicate rows are not deleted**: each keeps its id, `duplicate_of` and
   `version_role`, and is labeled `exclude/duplicate_version`. Counts distinguish
-  input records from unique works.
+  input records from unique works. When a canonical row inherits a judgment,
+  transferred evidence carries the donor record's `source_id`; do not attribute
+  a preprint-only quote to the published record without that provenance.
 - **Same study, multiple reports**: merge only on an identifier or a near-identical
   title/author/year. Otherwise keep both and note the relationship; do not merge
   two different studies that share a topic.
 - **Conflicting annotations**: record the conflict, set `maybe/conflict` unless
   the agent resolves it with evidence, and list the labels in `conflicts`.
+- **Missing title**: leave `title` empty and list the id in
+  `missing.missing_title_ids`; never substitute the abstract's first 120
+  characters.
 - **Missing abstract**: `maybe/insufficient_info` with confidence <= 0.45 unless
   the title is clearly out of scope.
 - **Missing year**: time facet `unknown`; do not exclude solely for a missing year.
@@ -281,6 +314,7 @@ when the case has no gold labels; the Skill does not invent them.
   "research_question": "...",
   "screening_scope": {},
   "counts": {},
+  "judgment_input": {},
   "metrics": {},
   "candidates": [],
   "ranked_candidates": [],
@@ -314,7 +348,9 @@ file and hash; this Skill does not claim a live database search.
 | `case.json` missing or unreadable | Write `status: "error"` with the path and reason; do not invent records. |
 | Candidate list empty | Write `status: "empty"`; explain that no relevance judgment is possible. |
 | Some records lack title/abstract/year/DOI | Screen what is present; list the missing fields and lower confidence; never backfill from memory. |
-| Judgments file missing or malformed | Fall back to the heuristic, mark `judged_by: heuristic`, `status: "partial"`, and name the unjudged ids. |
+| Judgments file missing or malformed | Fall back to the heuristic, mark `judged_by: heuristic`, `status: "partial"`, and name the unjudged ids and read error. |
+| Judgments `case_id` missing/mismatched | Reject object-form judgments, use heuristic fallback, and disclose the rejection in `judgment_input`; legacy bare lists remain partial because they are unverified. |
+| Unmodified heuristic template | Do not count it as agent work; retain heuristic labels and `partial` status. |
 | Duplicate ids in the input | Keep both rows with `#1`, `#2` suffixes; report the original id in `input_id`. |
 | Output contract names unknown fields | Echo the contract, fill recognized keys, set unknown keys to `null`, and report them as unmapped. |
 | Validation fails | Fix the structural issue and rerun; do not delete failing rows or suppress the report. |
@@ -354,7 +390,8 @@ records and judgments are synthetic and exist only to exercise the pipeline.
 SKILL.md
 scripts/screen.py          deterministic screening, dedup, ranking, output
 scripts/validate.py        independent structural and provenance checks
-scripts/selftest.py        synthetic end-to-end test
+scripts/selftest.py        synthetic end-to-end mini-case test
+scripts/regression_test.py focused review-defect regressions
 assets/synonyms.json       bilingual synonym table for the heuristic only
 references/labeling-guide.md
 references/scoring.md

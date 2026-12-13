@@ -8,7 +8,7 @@
 | Empty manuscript | `status: empty` |
 | Only an abstract | review what is reported; missing domains flagged |
 | Sections as dict/list | converted to `# Heading` blocks; locators keep section names |
-| PDF without text | empty after extraction → `status: empty` |
+| Declared PDF missing/unreadable/without text | `status: partial`, source and manuscript `not_checked`; no fabricated review |
 | No design | medium issue; `not_reported` |
 | No sample size | medium issue; no invented n |
 | No statistical reporting | medium issue; no invented test or p-value |
@@ -20,13 +20,15 @@
 | Situation | Behaviour |
 |---|---|
 | p = 0.000 | high, impossible probability; recommend p < 0.001 |
-| p > 1 or p <= 0 | high |
+| Operator-aware impossible bound (`p = 1.2`, `p > 1`, `p < 0`) | high |
+| Upper bound `p < 1.2` | retained as `<1.2`; not an impossible-p high |
 | p-value without test | medium |
 | test without assumption check | low |
-| multiple outcomes without correction | medium |
+| multiple outcomes without correction, including `No Bonferroni`/unadjusted | medium |
+| multiple imputation reported | missing-data handling passes, unless negated |
 | significance without effect size | medium |
 | effect size without CI | low |
-| min n < 3 | high |
+| min independent n < 3; technical replicates excluded | high |
 | non-random allocation | high |
 | observational design without adjustment | medium |
 | meta-analysis without heterogeneity | medium |

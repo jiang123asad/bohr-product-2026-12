@@ -25,6 +25,7 @@ JUDGMENTS = ROOT / "examples" / "mini_judgments.json"
 def run(cmd):
     env = os.environ.copy()
     env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
     return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
 
@@ -49,6 +50,8 @@ def main():
     result = load(out1 / "result.json")
 
     by_id = {r["id"]: r for r in result["candidates"]}
+    if result["status"] != "ok":
+        failures.append(f"verified mini judgments status {result['status']} != ok")
     expected = {
         "p1": ("keep", "core_evidence", 1),
         "p3": ("maybe", "background", 2),

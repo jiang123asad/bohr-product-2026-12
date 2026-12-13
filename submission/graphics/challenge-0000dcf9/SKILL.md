@@ -39,9 +39,9 @@ python3 /skills/weekly-skill/scripts/run.py --input /input/case.json --out /app/
 
 ## 输出
 
-`versions/v*.svg`、`figure.svg`、`figure.png`、`diff.patch`、`version_manifest.json`、`changes.json`、`result.json`。
+SVG 输入输出 `versions/*.svg`、`figure.svg`、渲染预览 `figure.png`、`diff.patch`、`version_manifest.json`、`changes.json`、`result.json`。PNG/JPEG 分别输出真实格式的 `figure.png`/`figure.jpg`，不额外伪造 SVG。
 
-所有输出写入 `/app/output`。PNG 必须由最终 SVG 重新渲染，不能单独画一遍。
+所有输出写入 `/app/output`。SVG 的 PNG 必须由最终 SVG 重新渲染，不能单独画一遍。60 秒合成演示见 `ROADSHOW.md` 与 `scripts/demo.py`；本技能是本地确定性编辑，不是生图模型。
 
 ## 工作流
 
@@ -57,36 +57,39 @@ python3 /skills/weekly-skill/scripts/run.py --input /input/case.json --out /app/
 ### 版本解析
 - 按 `version`/`round`/文件名数字排序，建立 base → 每轮编辑的链。
 - 每轮记录输入版本、输出版本、请求的 edit id、目标元素 selector、属性/文本、保护区域。
-- 若请求引用的 base 版本不存在，整轮标记 `base_mismatch`，不把修改应用到错误版本。
+- 若请求引用的 base 版本不存在，整轮标记 `base_mismatch`，绝不回退到当前版本；若版本存在但不是当前父版本，同样拒绝。SVG 与 raster 共用该检查。
 
 ### 局部拼接
 - 用 `attr_span`/`inner_span` 定位目标属性或文本在原始字节中的区间，只替换该区间；其余字节原样保留。
 - presentation 属性写入 `style` 时用 `replace_style_in_tag`，保留未涉及属性及顺序。
-- 目标位于 `protected` id/区域时拒绝修改，记录冲突。
-- 每轮对保护子树做哈希；输出前后必须相等。
+- 目标是 `protected` 元素本身、其后代/祖先，或位于 protected 区域时拒绝修改，记录冲突。
+- 每轮对保护子树做哈希；输出前后必须相等。保护、目标外内容或编辑后区域复验失败时删除候选、保持 current/父版本不变，不提交危险版本。
 
 ### 证明
 - `verify_outside_equal`：从 base 和 final 中删除所有被编辑的区间，比较剩余字节；必须完全相等。
 - `diff.patch` 是 unified diff，供人工复核。
-- 无法做字节级拼接时（纯栅格图）降级为有界重着色，并用像素掩膜证明目标区域外像素不变。
+- 无法做字节级拼接时（纯栅格图）降级为有界重着色，并直接逐像素比较 RGBA 四通道，证明目标外工作像素不变；不得依赖 RGBA `getbbox()`，也不强制 numpy。
+- PNG 保持无损；JPEG 重编码可能改变目标外解码像素，单独记录 encoded proof。若编码变化触及保护区，候选回滚。
 
 ## 修复规则
 
 - 只应用请求中列出的 edit；不顺手重排、不优化、不统一风格。
-- 一个 edit 失败不影响其他独立 edit；失败项保留 base 内容。
+- 一个 edit 失败不影响其他独立 edit；失败项保留 base 内容，但整体不能因此仍为 `status=ok`。
 - 版本号只增不改；不覆盖历史版本。
 - 保护区域优先级高于用户请求，冲突必须显式报告。
 
 ## 失败处理
 
 - base 版本缺失：`status=partial`，该轮 `base_mismatch`。
-- 目标 selector 不存在：该 edit `skipped`，其余继续。
+- 目标 selector 不存在：该 edit `skipped`，其余可继续，但必需编辑未完成使整体 `status=partial`。
+- 保护哈希/区域复验失败：候选事务回滚，不增加版本、不推进 current，整体 `status=partial`。
+- 渲染失败或 contract 必需字段 `unmapped`：整体不得为 `ok`；`diff` 契约字段显式映射 `diff.patch`。
 - 输出字节外区域不等：`validate.py` 退出 1。
 - 版本链断裂：`status=error`，不生成伪版本。
 
 ## 边界与限制
 
-字节级拼接要求输入是未压缩的 UTF-8 SVG；实体/命名空间重写会破坏区间假设，此时改用 XML 级替换并明确降级。
+字节级拼接要求输入是未压缩的 UTF-8 SVG；不支持任意语义重绘、生成新材质/形状或对象级栅格编辑。无法满足局部 span 或保护证明时拒绝/降级并写明原因，不自动把 XML 全量序列化冒充字节保真。
 
 ## 依赖
 
@@ -94,15 +97,16 @@ Python 3.10+；标准库 ElementTree、difflib。栅格降级需要 Pillow。
 
 ## 合成示例
 
-`examples/figure_v0.svg` 两轮编辑：第一轮改标题颜色，第二轮改线宽；自测断言保护子树哈希不变、编辑区间外字节相同、diff 头正确。另造 `v9` 坏 base，输出 `status=partial`、`base_mismatch`，且 `stroke-width: 2.0` 未被应用。
+`examples/figure_v0.svg` 两轮编辑：第一轮改标题颜色/文字，第二轮改线宽；自测断言保护子树哈希不变、编辑区间外字节相同、diff 映射正确。另造 `v9` 坏 base、保护组后代、强制保护哈希失败、失败 edit、渲染失败、契约 unmapped、raster 保护区/父版本和 JPEG 格式回归。
 
 示例文件在 `examples/`，只含文本 SVG/JSON/CSV；位图/TIFF 在自测运行时生成，不进入包。示例输入明确标注 `SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER`。
 
 ## 自测
 
 ```bash
-python3 /skills/weekly-skill/scripts/selftest.py
-python3 /skills/weekly-skill/scripts/validate.py --input examples/case.json --result /tmp/out/result.json --report /tmp/out/validation.json
+python -B /skills/weekly-skill/scripts/selftest.py
+python -B /skills/weekly-skill/scripts/demo.py
+python -B /skills/weekly-skill/scripts/validate.py --input examples/case.json --result /tmp/out/result.json --report /tmp/out/validation.json
 ```
 
 自测只验证合成样例，不代表官方评分。

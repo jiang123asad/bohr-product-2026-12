@@ -16,7 +16,7 @@ Self-tests: 57/57 `SELF-TEST PASS` (local synthetic fixtures)
 | 6 | experiment | `challenge-8354c69a` | 14 | 137.2 | PASS |
 | 7 | experiment | `challenge-cf1995b5` | 13 | 128.5 | PASS |
 | 8 | experiment | `challenge-ec02b694` | 13 | 114.7 | PASS |
-| 9 | graphics | `challenge-0000dcf9` | 13 | 107.7 | PASS |
+| 9 | graphics | `challenge-0000dcf9` | 15 | 159.0 | PASS |
 | 10 | graphics | `challenge-1233bebf` | 13 | 110.0 | PASS |
 | 11 | graphics | `challenge-aa714625` | 14 | 100.4 | PASS |
 | 12 | graphics | `challenge-b4718418` | 15 | 103.8 | PASS |
@@ -46,11 +46,11 @@ Self-tests: 57/57 `SELF-TEST PASS` (local synthetic fixtures)
 | 36 | research | `challenge-073af7d3` | 13 | 94.0 | PASS |
 | 37 | research | `challenge-51977f9b` | 13 | 110.2 | PASS |
 | 38 | review | `challenge-16d4414d` | 14 | 94.7 | PASS |
-| 39 | review | `challenge-9e7302fd` | 16 | 102.6 | PASS |
+| 39 | review | `challenge-9e7302fd` | 17 | 126.7 | PASS |
 | 40 | review | `challenge-cbe96f01` | 19 | 100.7 | PASS |
-| 41 | search | `challenge-0467f5db` | 15 | 158.7 | PASS |
+| 41 | search | `challenge-0467f5db` | 15 | 198.8 | PASS |
 | 42 | search | `challenge-1e85736f` | 13 | 146.1 | PASS |
-| 43 | search | `challenge-2dd1f64c` | 20 | 164.8 | PASS |
+| 43 | search | `challenge-2dd1f64c` | 21 | 201.6 | PASS |
 | 44 | search | `challenge-5c918ff0` | 13 | 130.7 | PASS |
 | 45 | search | `challenge-ad3e9357` | 13 | 150.0 | PASS |
 | 46 | search | `challenge-bace1c46` | 14 | 157.3 | PASS |
@@ -60,7 +60,7 @@ Self-tests: 57/57 `SELF-TEST PASS` (local synthetic fixtures)
 | 50 | writing | `ai-53cb5f80` | 15 | 114.0 | PASS |
 | 51 | writing | `ai-e194e609` | 15 | 115.8 | PASS |
 | 52 | writing | `challenge-308a6fdc` | 14 | 111.9 | PASS |
-| 53 | writing | `challenge-44dab433` | 17 | 111.2 | PASS |
+| 53 | writing | `challenge-44dab433` | 17 | 168.5 | PASS |
 | 54 | writing | `challenge-4ca18f1d` | 15 | 102.2 | PASS |
 | 55 | writing | `challenge-7817b701` | 15 | 121.1 | PASS |
 | 56 | writing | `challenge-b54a152b` | 15 | 110.1 | PASS |

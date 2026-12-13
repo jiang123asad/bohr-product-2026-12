@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -74,18 +75,56 @@ def main(argv=None):
 
     out_refs = result.get("references") or []
     out_by_id = {r.get("ref_id"): r for r in out_refs}
+    if len(out_refs) != len(out_by_id):
+        errors.append("duplicate ref_id row in result references")
     if set(out_by_id) != set(unique_ids):
         errors.append(f"reference coverage mismatch: missing={sorted(set(unique_ids) - set(out_by_id))[:8]} extra={sorted(set(out_by_id) - set(unique_ids))[:8]}")
     hit_rows = [r for r in out_refs if r.get("status") == "hit"]
-    if coverage.get("numerator") != len(hit_rows):
-        errors.append(f"coverage numerator={coverage.get('numerator')} but {len(hit_rows)} references are hit")
-    if coverage.get("numerator", 0) > coverage.get("denominator_matchable", 0):
+    numerator = coverage.get("numerator")
+    if numerator != len(hit_rows):
+        errors.append(f"coverage numerator={numerator} but {len(hit_rows)} references are hit")
+    if isinstance(numerator, bool) or not isinstance(numerator, (int, float)):
+        errors.append("coverage numerator is not numeric")
+        numerator = 0
+    if numerator > len(matchable):
         errors.append("coverage numerator exceeds denominator")
+    baseline_numerator = coverage.get("baseline_numerator", 0)
+    if isinstance(baseline_numerator, bool) or not isinstance(baseline_numerator, (int, float)):
+        errors.append("coverage baseline_numerator is not numeric")
+        baseline_numerator = 0
+
+    def check_ratio(name, actual, expected):
+        if expected is None:
+            if actual is not None:
+                errors.append(f"{name} must be null for an empty denominator")
+            return
+        expected = round(expected, 4)
+        if (isinstance(actual, bool) or not isinstance(actual, (int, float))
+                or not math.isfinite(actual)):
+            errors.append(f"{name} is not a finite numeric ratio")
+        elif abs(actual - expected) > 0.000051:
+            errors.append(f"{name}={actual} but numerator/denominator gives {expected}")
+
+    denom = len(matchable)
+    check_ratio("coverage_matchable", coverage.get("coverage_matchable"),
+                len(hit_rows) / denom if denom else None)
+    check_ratio("baseline_coverage_matchable", coverage.get("baseline_coverage_matchable"),
+                baseline_numerator / denom if denom else None)
+    check_ratio("coverage_eligible", coverage.get("coverage_eligible"),
+                len(hit_rows) / len(eligible) if eligible else None)
+    check_ratio("coverage_all", coverage.get("coverage_all"),
+                len(hit_rows) / len(refs) if refs else None)
+    check_ratio("coverage.absolute_gain", coverage.get("absolute_gain"),
+                (len(hit_rows) - baseline_numerator) / denom if denom else None)
 
     # Hits point to records that exist in the retrieval index.
     record_ids = {r.get("record_id") for r in (result.get("retrieval") or {}).get("records_index", [])}
     for ref in hit_rows:
-        for rid in ref.get("matched_record_ids") or []:
+        matched_ids = ref.get("matched_record_ids")
+        if not isinstance(matched_ids, list) or not matched_ids:
+            errors.append(f"{ref.get('ref_id')}: hit has empty or invalid matched_record_ids")
+            matched_ids = []
+        for rid in matched_ids:
             if rid not in record_ids:
                 errors.append(f"{ref.get('ref_id')}: matched record {rid} not in retrieval index")
         if not ref.get("match_method"):
@@ -121,18 +160,53 @@ def main(argv=None):
             errors.append("supplemental new hits do not match resolved references")
         before = sup.get("coverage_before")
         after = sup.get("coverage_after")
-        denom = coverage.get("denominator_matchable") or 0
+        denom = len(matchable)
         if denom:
-            if before is not None and abs(before - coverage.get("baseline_numerator", 0) / denom) > 0.001:
-                errors.append("supplemental coverage_before does not use the fixed denominator")
-            if after is not None and abs(after - coverage.get("numerator", 0) / denom) > 0.001:
-                errors.append("supplemental coverage_after does not use the fixed denominator")
+            check_ratio("supplemental coverage_before", before, baseline_numerator / denom)
+            check_ratio("supplemental coverage_after", after, len(hit_rows) / denom)
+            if "coverage_at_stop" in sup:
+                hits_at_stop = sup.get("hits_at_stop")
+                if isinstance(hits_at_stop, bool) or not isinstance(hits_at_stop, (int, float)):
+                    errors.append("supplemental hits_at_stop is not numeric")
+                else:
+                    check_ratio("supplemental coverage_at_stop", sup.get("coverage_at_stop"),
+                                hits_at_stop / denom)
+        else:
+            for key in ("coverage_before", "coverage_after", "coverage_at_stop",
+                        "absolute_gain", "relative_gain", "absolute_gain_at_stop",
+                        "relative_gain_at_stop"):
+                if sup.get(key) is not None:
+                    errors.append(f"supplemental {key} must be null for an empty denominator")
+        full_log = sup.get("full_log")
+        if isinstance(full_log, dict):
+            if full_log.get("coverage_after") != after:
+                errors.append("supplemental full_log coverage_after differs from the top-level full-log value")
+            if full_log.get("new_hit_count") != new_count:
+                errors.append("supplemental full_log new_hit_count mismatch")
+            if denom:
+                check_ratio("supplemental full_log coverage_after", full_log.get("coverage_after"),
+                            len(hit_rows) / denom)
+            elif full_log.get("coverage_after") is not None:
+                errors.append("supplemental full_log coverage_after must be null for an empty denominator")
         if sup.get("denominator") != denom:
             errors.append("supplemental denominator differs from the frozen reference denominator")
         if sup.get("denominator_fixed") is not True:
             errors.append("supplemental search does not declare a fixed denominator")
-        if not sup.get("stop_rule"):
+        stop_rule = sup.get("stop_rule")
+        if not stop_rule:
             errors.append("supplemental search has no stop rule")
+        elif stop_rule.get("decision") == "stop":
+            target = next((r for r in sup.get("per_round") or []
+                           if r.get("round") == stop_rule.get("at_round")), None)
+            if target and target.get("stop_evaluable") is False:
+                errors.append("supplemental stop rule treats a failed/partial round as saturation")
+            if target and target.get("marginal_gain") is not None:
+                gain = target["marginal_gain"]
+                if stop_rule.get("reason") == "no_new_hits" and gain != 0:
+                    errors.append("supplemental no_new_hits stop has non-zero marginal gain")
+                if (stop_rule.get("reason") == "below_threshold"
+                        and not 0 <= gain < stop_rule.get("min_gain", 0.01)):
+                    errors.append("supplemental below_threshold stop is outside [0,min_gain)")
     else:
         if sup.get("marginal_gain") is not None:
             errors.append("marginal gain claimed without supplemental queries")

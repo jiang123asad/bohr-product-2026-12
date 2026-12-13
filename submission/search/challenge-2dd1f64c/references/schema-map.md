@@ -12,6 +12,7 @@ because a label says so.
 | Research question | `research_question`, `question`, `research_problem`, `problem`, `objective`, `aim`, `topic`, `query`, `task`, `title` |
 | Inclusion criteria | `inclusion_criteria`, `include`, `criteria`, `eligibility`, `scope`, `constraints`, `pico`, `population`, `intervention`, `comparator`, `outcome`, `outcomes`, `time_range`, `date_range`, `study_design`, `publication_types`, `language` |
 | Exclusion criteria | `exclusion_criteria`, `exclude`, or clauses containing "exclude"/"排除" |
+| Literal exclusion terms | `exclusion_terms`, `exclusion_term`, `exclude_terms`; complete terms/phrases are matched by the heuristic with `R10` |
 | Candidate records | `candidates`, `papers`, `records`, `items`, `results`, `documents`, `corpus`, `candidate_papers`, `retrieved`, `retrieved_papers`, `search_results`, `hits`, `entries` |
 | Queries | `queries`, `search_queries`, `query_log`, `query_inputs` |
 | Annotations | `annotations`, `annotator_labels`, `labels`, `votes`, `screening_votes`, `decisions` |
@@ -91,9 +92,11 @@ This handles wrappers such as `{"data": {"search": {"items": [...]}}}`.
 | journal article, research article, article, original | `primary` |
 | anything else | `unknown` |
 
-A record with a preprint venue or DOI prefix `10.1101/`, `10.21203/` or
-`10.48550/`, or an arXiv id, is flagged `is_preprint` even if the type field says
-"journal article".
+A record with an explicit preprint type, preprint venue or DOI prefix
+`10.1101/`, `10.21203/` or `10.48550/` is flagged `is_preprint`. An arXiv id
+alone does **not** make a formal journal article a preprint: formal type,
+ordinary venue, or non-preprint DOI takes precedence unless explicit preprint
+metadata says otherwise.
 
 ## Extending the map
 

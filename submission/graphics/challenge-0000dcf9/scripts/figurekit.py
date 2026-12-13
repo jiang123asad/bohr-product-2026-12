@@ -32,7 +32,7 @@ XLINK_NS = "http://www.w3.org/1999/xlink"
 ET.register_namespace("", SVG_NS)
 ET.register_namespace("xlink", XLINK_NS)
 
-SKILL_VERSION = "1.0.0"
+SKILL_VERSION = "1.1.0"
 
 
 # --------------------------------------------------------------------------- #
@@ -912,7 +912,10 @@ def render_svg_to_png(svg_path, png_path, dpi=300, width_mm=None, background="wh
     errors = []
     # 1) PyMuPDF
     try:
-        import fitz  # type: ignore
+        try:
+            import pymupdf as fitz  # type: ignore
+        except ImportError:
+            import fitz  # type: ignore
         doc = fitz.open(svg_path)
         page = doc[0]
         if phys_mm:
@@ -1011,7 +1014,10 @@ def png_info(path):
 
 def svg_to_pdf(svg_path, pdf_path):
     try:
-        import fitz  # type: ignore
+        try:
+            import pymupdf as fitz  # type: ignore
+        except ImportError:
+            import fitz  # type: ignore
         doc = fitz.open(svg_path)
         pdf = doc.convert_to_pdf()
         Path(pdf_path).write_bytes(pdf)
@@ -1158,26 +1164,58 @@ def contract_copy(case):
 
 
 def contract_compliance(contract, result):
-    """Map contract keys to result keys; unknown keys become null + unmapped."""
+    """Map contract fields and separately report required-field failures.
+
+    Flat challenge contracts retain the historical rule that every named field
+    is required.  Structured contracts may declare required_fields/required and
+    optional_fields without mapping those container keys as outputs themselves.
+    """
     if contract is None:
-        return {"present": False, "filled": [], "unmapped": [], "notes": "no output_contract in case.json"}
-    filled, unmapped = [], []
-    keys = []
+        return {"present": False, "filled": [], "unmapped": [], "required_unmapped": [],
+                "notes": "no output_contract in case.json"}
+    filled, unmapped, keys, required_keys = [], [], [], []
     if isinstance(contract, dict):
-        keys = list(contract.keys())
-        for sub in ("required_fields", "fields", "properties", "required"):
-            v = contract.get(sub)
-            if isinstance(v, list):
-                keys.extend(str(x) for x in v)
-            elif isinstance(v, dict):
-                keys.extend(str(x) for x in v.keys())
+        structural = {"required_fields", "fields", "properties", "required", "optional_fields"}
+        structured = any(k in contract for k in ("required_fields", "fields", "properties", "required"))
+        if structured:
+            for sub in ("fields", "properties"):
+                value = contract.get(sub)
+                if isinstance(value, dict):
+                    keys.extend(str(x) for x in value)
+                elif isinstance(value, list):
+                    keys.extend(str(x.get("name") or x.get("key")) if isinstance(x, dict) else str(x)
+                                for x in value if not isinstance(x, dict) or x.get("name") or x.get("key"))
+            for sub in ("required_fields", "required"):
+                value = contract.get(sub)
+                if isinstance(value, list):
+                    required_keys.extend(str(x) for x in value)
+            optional = contract.get("optional_fields")
+            if isinstance(optional, list):
+                keys.extend(str(x) for x in optional)
+            metadata = structural | {"title", "description", "type", "schema", "version"}
+            keys.extend(str(k) for k in contract if k not in metadata)
+            keys.extend(required_keys)
+            if not required_keys:
+                required_keys = list(keys)
+        else:
+            keys = list(contract.keys())
+            required_keys = list(keys)
     keys = list(dict.fromkeys(keys))
+    required_keys = list(dict.fromkeys(required_keys))
     arts = [a for a in (result.get("artifacts") or []) if isinstance(a, dict)]
     def artifact_for(key):
         nk = "".join(ch for ch in str(key).lower() if ch.isalnum())
-        extmap = (("svg", ".svg"), ("png", ".png"), ("pdf", ".pdf"),
+        extmap = (("svg", ".svg"), ("png", ".png"), ("jpg", ".jpg"),
+                  ("jpeg", ".jpg"), ("pdf", ".pdf"),
                   ("tiff", ".tiff"), ("tif", ".tif"), ("eps", ".eps"),
                   ("csv", ".csv"))
+        # ``diff`` is a contract field, not an image-like extension token.
+        # Map it explicitly so a required unified diff is never left null.
+        if nk in ("diff", "patch", "diffpatch", "unifieddiff"):
+            hit = next((a for a in arts if str(a.get("path", "")).replace("\\", "/")
+                        .endswith("diff.patch")), None)
+            if hit:
+                return str(hit["path"])
         for token, ext in extmap:
             if token in nk:
                 hit = next((a for a in arts if str(a.get("path", "")).lower().endswith(ext)), None)
@@ -1205,7 +1243,9 @@ def contract_compliance(contract, result):
             else:
                 result.setdefault(k, None)
                 unmapped.append(k)
+    required_unmapped = [k for k in unmapped if k in set(required_keys)]
     return {"present": True, "filled": filled, "unmapped": unmapped,
+            "required_unmapped": required_unmapped, "required_keys": required_keys,
             "keys_seen": keys}
 
 
@@ -1270,8 +1310,11 @@ def finalize(result, out_dir, validation: Validation, artifacts, summary=None):
         src = (result.get("sources") or [{}])[0].get("path") or ""
         result["evidence"] = [{"claim": result.get("summary") or "outputs produced",
                                "source": src, "locator": "artifacts: " + locator}]
-    result["validation"] = validation.as_dict()
     result["contract_compliance"] = contract_compliance(result.get("output_contract"), result)
+    required_unmapped = result["contract_compliance"].get("required_unmapped") or []
+    validation.check("contract-required-fields", not required_unmapped,
+                     "unmapped required field(s): " + ", ".join(required_unmapped))
+    result["validation"] = validation.as_dict()
     if result.get("status") == "ok" and not validation.ok:
         result["status"] = "partial"
     if summary:

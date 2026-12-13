@@ -34,7 +34,9 @@ script is in `ROADSHOW.md`.
 ## Inputs
 
 - `manuscript` with text/fulltext/sections/path
-- optional `output_contract`
+- optional `output_contract` (known aliases are materialised with real values)
+- optional `task.md`, read and recorded in `result.json.scope`
+- declared missing/unreadable sources are `partial` + `not_checked`, not silently empty
 
 ## Outputs
 
