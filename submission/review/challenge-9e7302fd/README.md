@@ -17,12 +17,19 @@ Given a manuscript, the Skill:
 ## Quick start
 
 ```bash
+python scripts/demo.py          # bundled synthetic manuscript, one command
+```
+
+For a real case:
+
+```bash
 python scripts/run.py --input /input/case.json --task /input/task.md --out /app/output
 python scripts/validate.py --input /input/case.json --result /app/output/result.json
 python scripts/selftest.py
 ```
 
-Evaluator path: `/skills/weekly-skill/scripts/...`.
+Evaluator path: `/skills/weekly-skill/scripts/...`. The 3-minute roadshow
+script is in `ROADSHOW.md`.
 
 ## Inputs
 

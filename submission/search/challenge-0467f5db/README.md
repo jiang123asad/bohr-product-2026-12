@@ -10,11 +10,19 @@ marginal gain against the same denominator.
 ## Quick start
 
 ```bash
+python scripts/demo.py          # bundled synthetic case, one command
+```
+
+For a real case:
+
+```bash
 python scripts/run.py --input /input/case.json --task /input/task.md --out /app/output
 python scripts/validate.py --input /input/case.json --result /app/output/result.json \
   --report /app/output/validation.json
 python scripts/selftest.py
 ```
+
+The 3-minute roadshow script is in `ROADSHOW.md`.
 
 Synthetic example:
 

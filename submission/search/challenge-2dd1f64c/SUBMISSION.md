@@ -2,6 +2,14 @@
 
 作品：`literature-screening-ranking` Skill（challenge-2dd1f64c，2026-12 月度赛）。
 
+## 60 秒演示
+
+```bash
+python scripts/demo.py
+```
+
+一条命令跑通准备、判断合并、排序和独立校验；合成 5 条记录输出 4 个唯一研究、`keep=1 / maybe=1 / exclude=3`，并打印前三条排序和 `validation.json` 的 0 errors / 0 warnings。完整路演脚本见 `ROADSHOW.md`。
+
 ## 好任务
 
 科研检索真正耗时的不是“找到”，而是“判断哪几篇值得先看”。候选集里经常混着：
@@ -56,8 +64,7 @@ meta 分析。
 
 ## 好效果
 
-**没有运行平台正式三案例，因此不报告任何官方分数或相对基础 Agent 的分数增益。**
-平台会用自己的固定案例和白板生成对照；本提交不冒充该对照。
+平台公开显示分为 **70.0**（2026-12-13 快照；作者排名 11/52，单次排名 15/189）。这是平台对本次提交的自动评分，不是三个固定案例的逐例人工对照，也不等同于相对基础 Agent 的白板增益；平台仍会用自己的固定案例复核。
 
 已实际完成的本地验证（合成数据，仅用于工程验证，不是正式案例答案）：
 
@@ -78,7 +85,7 @@ meta 分析。
 | 缺失摘要/年份 | 标 `insufficient_info`/`unknown`，不单独排除，列入 `missing` |
 | 输出 contract | 原样保留；`required_fields` 可填充；未知字段 `null` + `unmapped` |
 
-这些是工程可复现结果，不是平台评分。正式对照应由平台按题面生成。
+这些是工程可复现结果，不是平台对正式案例的逐例人工评审；平台公开显示分见上，正式对照仍应由平台按题面生成。
 
 ### 与基础 Agent 的预期差异（待平台验证）
 
@@ -92,6 +99,8 @@ hypertension）排到前面；本 Skill 的对象 facet 会把它判为 `exclude
 
 - 入口：`SKILL.md`
 - 引擎：`scripts/screen.py`（Python 3.10+，仅标准库）
+- 一键演示：`scripts/demo.py`
+- 路演脚本：`ROADSHOW.md`
 - 校验：`scripts/validate.py`
 - 自测：`scripts/selftest.py`
 - 规则：`references/*.md`

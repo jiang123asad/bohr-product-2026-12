@@ -12,8 +12,12 @@ A Skill for the revision pass on a finished discussion. It treats every defensiv
 
 ## Install and run
 
-Copy this directory to `/skills/weekly-skill` (the evaluator's mount point), or
-run it in place:
+```bash
+python scripts/demo.py          # bundled synthetic manuscript, one command
+```
+
+For a real case, copy this directory to `/skills/weekly-skill` (the evaluator's
+mount point), or run it in place:
 
 ```bash
 python scripts/run.py --input /input/case.json --task /input/task.md \
@@ -22,6 +26,8 @@ python scripts/validate.py --input /input/case.json \
   --result /app/output/result.json --report /app/output/validation.json
 python scripts/selftest.py
 ```
+
+The 3-minute roadshow script is in `ROADSHOW.md`.
 
 If `/input/task.md` is absent, pass `--task examples/none.md` or omit `--task`.
 The scripts also accept local paths for development.
@@ -32,6 +38,8 @@ The scripts also accept local paths for development.
 - `SUBMISSION.md` - task, design and honest effect statement
 - Public repository link: https://github.com/jiang123asad/bohr-product-2026-12/tree/main/submission/writing/challenge-44dab433
 - `scripts/run.py` - main deterministic entry point
+- `scripts/demo.py` - one-command synthetic demo
+- `ROADSHOW.md` - 3-minute product demo, judge questions and limits
 - `scripts/core.py` - shared document, text and result helpers
 - `scripts/defensive.py` - shared defensive-language taxonomy and editor
 - `scripts/validate.py` - independent structural checks

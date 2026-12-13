@@ -6,14 +6,18 @@ December 2026 edition, one per challenge across 11 tracks.
 - Full package index: [`submission/INDEX.md`](submission/INDEX.md)
 - Shared design, verification and submission notes: [`submission/README.md`](submission/README.md)
 - Suite status and integrity hashes: [`submission/SUITE_STATUS.md`](submission/SUITE_STATUS.md), [`submission/suite_manifest.json`](submission/suite_manifest.json)
+- Award-priority portfolio: [`submission/AWARD_PORTFOLIO.md`](submission/AWARD_PORTFOLIO.md)
+- Score/rank snapshot: [`submission/SCORE_RANK_REPORT.md`](submission/SCORE_RANK_REPORT.md)
 - Publishing steps: [`PUBLISHING.md`](PUBLISHING.md)
 
 ## Status
 
 All 57 packages pass their local synthetic self-test (`SELF-TEST PASS`), have
 valid `SKILL.md` YAML frontmatter, and stay within the 50-file / 500 KB-per-file
-/ 2 MB-per-package limits. No official case has been run and no official score is
-claimed; the platform generates its own fixed cases and comparison.
+/ 2 MB-per-package limits. As of 2026-12-13, 49 of 57 challenges have a platform
+public display score; the snapshot and per-challenge ranks are in
+`submission/SCORE_RANK_REPORT.md`. These are automatic platform scores, not an
+official human review or a base-agent benchmark gain.
 
 ## Flagship
 

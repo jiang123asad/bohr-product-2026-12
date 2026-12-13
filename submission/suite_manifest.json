@@ -1,6 +1,6 @@
 {
   "suite": "Bohr Product 2026-12",
-  "generated": "2026-12-12",
+  "generated": "2026-12-13",
   "challenge_count": 57,
   "all_selftests_pass": true,
   "challenges": [
@@ -389,8 +389,8 @@
       "title": "Reviewing Research Methods and Statistics",
       "track": "review",
       "package": "submission/review/challenge-9e7302fd",
-      "files": 14,
-      "bytes": 97638,
+      "files": 16,
+      "bytes": 105063,
       "selftest": "PASS",
       "skill_sha256": "a791cd9a714a8617639992504ff227869d78d4d2211ddf28bc85804b4000a5a8"
     },
@@ -409,8 +409,8 @@
       "title": "检索覆盖率与遗漏分析",
       "track": "search",
       "package": "submission/search/challenge-0467f5db",
-      "files": 13,
-      "bytes": 154725,
+      "files": 15,
+      "bytes": 162540,
       "selftest": "PASS",
       "skill_sha256": "3ca56c3b077126b7db3d54aa5d5c725b6a364907ccb838a16c51a51ab4381d03"
     },
@@ -429,8 +429,8 @@
       "title": "文献筛选与智能排序",
       "track": "search",
       "package": "submission/search/challenge-2dd1f64c",
-      "files": 18,
-      "bytes": 160293,
+      "files": 20,
+      "bytes": 168745,
       "selftest": "PASS",
       "skill_sha256": "d5f93ef4735faaf0f0845f9c83995064728dee23f9ac6649a68381e1c65ca996"
     },
@@ -529,8 +529,8 @@
       "title": "科研写作·去除稿件中的冗余防御性表达",
       "track": "writing",
       "package": "submission/writing/challenge-44dab433",
-      "files": 15,
-      "bytes": 106566,
+      "files": 17,
+      "bytes": 113902,
       "selftest": "PASS",
       "skill_sha256": "27b93cbe88e3e999b8b7f2d6f1a0e4c4a0d01a31720d4a05384fe148a748b06f"
     },

@@ -1,5 +1,13 @@
 # SUBMISSION
 
+## 60 秒演示
+
+```bash
+python scripts/demo.py
+```
+
+一条命令跑通编辑与独立校验：合成 7 个 defensive span 得到 1 kept / 5 removed / 1 rewritten，1/1 条必要限制保留，validation 0 errors / 0 warnings。完整中文路演脚本见 `ROADSHOW.md`。
+
 ## 好任务
 
 The Skill is for a discussion that is already written but has accumulated cautious filler. The input is the manuscript plus research records and edit requirements; the output is a complete revised draft, a diff and a per-span rationale. It does not draft from scratch, judge whether a request should trigger editing, translate, or touch protected text.
@@ -20,5 +28,7 @@ On the synthetic eight-sentence case, `selftest.py` prints `SELF-TEST PASS`: sev
 
 Limitations that remain: Does not verify whether a limitation is scientifically complete; it checks whether the manuscript's claim is supported by the supplied records. Lexical detection can miss implicit hedging and field-specific cautious phrasing. Does not rewrite the scientific argument or add new limitations. A blocked edit leaves a redundant span in place; this is intentional when removing it would lose a number or citation.
 
-No official score, benchmark gain or human review is claimed. The only evidence
-reported here is the synthetic self-test that ships with the package.
+The platform's public display score is **81.5** (2026-12-13 snapshot; author rank
+3/31, attempt rank 3/57). This is an automatic platform score, not an official
+human review or a benchmark gain over a baseline agent. The synthetic self-test
+that ships with the package is the only local evidence reported here.

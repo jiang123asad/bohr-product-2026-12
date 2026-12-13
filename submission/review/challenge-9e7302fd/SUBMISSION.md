@@ -2,6 +2,14 @@
 
 作品：`methods-statistics-review`（challenge-9e7302fd，Bohr Product 2026-12，Academic review 赛道）。
 
+## 60 秒演示
+
+```bash
+python scripts/demo.py
+```
+
+一条命令跑通审查与独立校验：合成手稿输出 7 个定位问题（2 high / 4 medium / 1 low），其中 `n=2` 仍做检验、`p=0.000` 为 high；validation 0 errors / 0 warnings。完整路演脚本见 `ROADSHOW.md`。
+
 ## 好任务
 
 方法与统计审查最常见的问题是“泛泛而谈”：说样本量不足却不写 n 是多少，说统计方法不当却
@@ -60,8 +68,7 @@ test、p 值、effect size、CI 和 assumption 检查。Skill 用规则化清单
 
 ## 好效果
 
-**没有运行平台正式三案例，因此不报告任何官方分数或相对基础 Agent 的分数增益。**
-平台会用自己的固定案例和白板生成对照；本提交不冒充该对照。
+平台公开显示分为 **85.0**（2026-12-13 快照；作者排名 5/49，单次排名 5/170）。这是平台对本次提交的自动评分，不是三个固定案例的逐例人工对照，也不等同于相对基础 Agent 的白板增益；平台仍会用自己的固定案例复核。
 
 已实际完成的本地验证（合成数据，仅用于工程验证，不是正式案例答案）：
 
@@ -85,7 +92,7 @@ test、p 值、effect size、CI 和 assumption 检查。Skill 用规则化清单
 | 缺失 case | `status: error`，退出码 2 |
 | Contract | `reviewer_notes` 保留并列入 `unmapped` |
 
-这些是工程可复现结果，不是平台评分。
+这些是工程可复现结果，不是平台对正式案例的逐例人工评审；平台公开显示分见上。
 
 ### 与基础 Agent 的预期差异（待平台验证）
 
@@ -99,6 +106,8 @@ test、p 值、effect size、CI 和 assumption 检查。Skill 用规则化清单
 
 - 入口：`SKILL.md`
 - 引擎：`scripts/run.py`（Python 3.10+，仅标准库）
+- 一键演示：`scripts/demo.py`
+- 路演脚本：`ROADSHOW.md`
 - 校验：`scripts/validate.py`
 - 自测：`scripts/selftest.py`
 - 规则：`references/method.md`、`references/output-contract.md`、`references/failure-modes.md`

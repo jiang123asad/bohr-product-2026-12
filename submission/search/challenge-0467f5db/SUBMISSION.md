@@ -2,6 +2,14 @@
 
 作品：`search-coverage-omission` Skill（Bohr Product 2026-12，search track）。
 
+## 60 秒演示
+
+```bash
+python scripts/demo.py
+```
+
+一条命令跑通覆盖率计算、漏检归因和独立校验；合成样例输出 `3/7 -> 7/7`、4 条基线漏检（query/field/source 三类定位）和 0 errors / 0 warnings。完整路演脚本见 `ROADSHOW.md`。
+
 ## 好任务
 
 "检索到很多结果"不等于"关键文献都找到了"。覆盖率分析最容易犯的四个错误是：
@@ -57,8 +65,7 @@ python "/skills/weekly-skill/scripts/validate.py" --input /input/case.json \
 
 ## 好效果
 
-**没有运行平台正式三案例，因此不报告任何官方分数，也不声称相对基础 Agent 的分数增益。**
-平台会用固定案例与白板生成对照；本提交不冒充该对照。
+平台公开显示分为 **80.0**（2026-12-13 快照；作者排名 4/46，单次排名 5/150）。这是平台对本次提交的自动评分，不是三个固定案例的逐例人工对照，也不等同于相对基础 Agent 的白板增益；平台仍会用自己的固定案例复核。
 
 已实际完成的本地合成自测（`scripts/selftest.py`，明确标注
 `SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER`）：
@@ -82,12 +89,14 @@ python "/skills/weekly-skill/scripts/validate.py" --input /input/case.json \
 | 缺失输入 | `status: error`，写明路径 |
 | 中文/UTF-8 | 标题与 JSON 输出均为 UTF-8 |
 
-这些是工程可复现结果，不是平台评分。正式对照应由平台按题面生成。
+这些是工程可复现结果，不是平台对正式案例的逐例人工评审。平台公开显示分见上；正式对照仍应由平台白板生成。
 
 ## 文件与复现
 
 - `SKILL.md`：用途、输入输出、工作流、判定规则、失败处理、限制
 - `scripts/run.py`：覆盖率引擎（Python 3.10+，仅标准库）
+- `scripts/demo.py`：一键合成演示
+- `ROADSHOW.md`：3 分钟路演脚本、评审追问与边界
 - `scripts/validate.py`：独立结构校验（重点检查分母来源）
 - `scripts/selftest.py`：合成端到端测试
 - `references/method.md`、`output-contract.md`、`failure-modes.md`

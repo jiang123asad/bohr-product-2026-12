@@ -9,11 +9,19 @@ submission for `challenge-2dd1f64c` in the December 2026 Bohr Product challenge.
 Requirements: Python 3.10+, standard library only. No network, no credentials.
 
 ```bash
+python scripts/demo.py          # bundled synthetic case, one command
+```
+
+For a real case:
+
+```bash
 python scripts/screen.py --input /input/case.json --task /input/task.md --out /app/output --stage prepare
 # edit /app/output/judgment_template.json -> save as /app/work/judgments.json
 python scripts/screen.py --input /input/case.json --task /input/task.md --out /app/output --judgments /app/work/judgments.json --stage finalize
 python scripts/validate.py --input /input/case.json --result /app/output/result.json --report /app/output/validation.json
 ```
+
+The 3-minute roadshow script is in `ROADSHOW.md`.
 
 `screen.py` always writes a complete baseline result, even if the agent never
 edits the judgment file. The agent's judgments are what resolve semantic cases
@@ -44,8 +52,10 @@ human, keyword-in-title but wrong object, preprint versus published version.
 |---|---|
 | `SKILL.md` | the Skill entry point: triggers, workflow, rubric, failure handling |
 | `scripts/screen.py` | deterministic engine |
+| `scripts/demo.py` | one-command demo on the bundled synthetic case |
 | `scripts/validate.py` | independent structural/provenance validator |
 | `scripts/selftest.py` | synthetic end-to-end test |
+| `ROADSHOW.md` | 3-minute product demo, judge questions and limits |
 | `assets/synonyms.json` | bilingual synonym table for the heuristic only |
 | `references/labeling-guide.md` | label definitions and boundary cases |
 | `references/scoring.md` | formula, weights, ties, k |

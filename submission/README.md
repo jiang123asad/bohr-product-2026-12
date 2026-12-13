@@ -16,11 +16,26 @@ package is `submission/search/challenge-2dd1f64c/` (文献筛选与智能排序)
 | Binary files in packages | 0 |
 | Symlinks | 0 |
 | Credentials / API keys | 0 |
-| Official case results / scores | Not run; the platform generates them |
+| Platform public scores | 49 / 57 challenges scored as of 2026-12-13; see `SCORE_RANK_REPORT.md` |
+| Award-priority roadshows | 4 packages with `ROADSHOW.md` + `scripts/demo.py`; see `AWARD_PORTFOLIO.md` |
 
 See `submission/INDEX.md` for the full challenge-to-package map, and
 `submission/SUITE_STATUS.md` / `submission/suite_manifest.json` for the
 per-package file counts, sizes and integrity hashes.
+
+## Award-priority packages
+
+The four packages below have a one-command synthetic demo and a 3-minute
+roadshow script. They were re-submitted after the documentation/demo update;
+the public scores in `SCORE_RANK_REPORT.md` are the 2026-12-13 snapshot.
+
+- `writing/challenge-44dab433` — defensive-language editor (81.5, 3/31)
+- `search/challenge-0467f5db` — search coverage/omission audit (80.0, 4/46)
+- `review/challenge-9e7302fd` — methods/statistics review (85.0, 5/49)
+- `search/challenge-2dd1f64c` — literature screening/ranking (70.0, 11/52)
+
+See `AWARD_PORTFOLIO.md` for the recommended roadshow order and the honest
+scope of the award claims.
 
 ## Track coverage
 
@@ -98,8 +113,9 @@ python audit_meta.py           # YAML frontmatter and credential scan
 
 The self-tests use synthetic fixtures created for engineering validation. They
 are **not** official case answers and do not predict platform scores. No package
-claims an official score, a base-agent comparison, or a human review that was not
-performed.
+claims a human review that was not performed, a base-agent comparison, or an
+official contest award. The platform public display scores are reported as a
+dated snapshot in `SCORE_RANK_REPORT.md`.
 
 ## GitHub link (5 bonus points)
 
