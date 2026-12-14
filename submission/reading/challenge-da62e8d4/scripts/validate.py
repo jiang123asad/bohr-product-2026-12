@@ -55,7 +55,7 @@ def main(argv=None):
             errors.append(f"reference {r.get('metric')}: value is not finite numeric")
         if not is_number(r.get("tolerance")) or r["tolerance"] < 0:
             errors.append(f"reference {r.get('metric')}: invalid tolerance")
-        if r.get("tolerance_type") not in ("relative", "absolute"):
+        if r.get("tolerance_type") not in ("relative", "absolute", "percent"):
             errors.append(f"reference {r.get('metric')}: invalid tolerance_type")
 
     candidates = result.get("candidates") or []
@@ -99,7 +99,7 @@ def main(argv=None):
             errors.append(f"comparison {key}: invalid status {state}")
         if not is_number(c.get("reference")):
             errors.append(f"comparison {key}: reference not finite numeric")
-        if c.get("tolerance_type") not in ("relative", "absolute"):
+        if c.get("tolerance_type") not in ("relative", "absolute", "percent"):
             errors.append(f"comparison {key}: invalid tolerance_type")
         if not is_number(c.get("tolerance")) or c.get("tolerance", -1) < 0:
             errors.append(f"comparison {key}: invalid tolerance")
@@ -112,14 +112,21 @@ def main(argv=None):
             if not is_number(c.get("observed")):
                 errors.append(f"comparison {key}: observed not finite numeric")
             numeric = all(is_number(c.get(k)) for k in ("reference", "observed", "tolerance"))
-            if numeric and c.get("tolerance_type") in ("relative", "absolute"):
+            if numeric and c.get("tolerance_type") in ("relative", "absolute", "percent"):
                 expected_abs = abs(c["observed"] - c["reference"])
-                expected_rel = expected_abs / max(1e-12, abs(c["reference"]))
-                limit = (c["tolerance"] * abs(c["reference"])
-                         if c["tolerance_type"] == "relative" else c["tolerance"])
+                expected_rel = None if c["reference"] == 0 else expected_abs / abs(c["reference"])
+                if c["tolerance_type"] == "relative":
+                    limit = c["tolerance"] * abs(c["reference"])
+                elif c["tolerance_type"] == "percent":
+                    limit = c["tolerance"] * abs(c["reference"]) / 100.0
+                else:
+                    limit = c["tolerance"]
                 if not is_number(c.get("abs_error")) or not close(c["abs_error"], expected_abs):
                     errors.append(f"comparison {key}: abs_error does not match observed/reference")
-                if not is_number(c.get("rel_error")) or not close(c["rel_error"], expected_rel):
+                if expected_rel is None:
+                    if c.get("rel_error") is not None or c.get("relative_error_defined") is not False:
+                        errors.append(f"comparison {key}: relative error must be undefined at zero reference")
+                elif not is_number(c.get("rel_error")) or not close(c["rel_error"], expected_rel):
                     errors.append(f"comparison {key}: rel_error does not match observed/reference")
                 if c.get("limit") is not None and (not is_number(c["limit"]) or not close(c["limit"], limit)):
                     errors.append(f"comparison {key}: limit does not match tolerance")

@@ -93,14 +93,14 @@ def protected_items(case):
                         regions.append(region)
         for item in values:
             if isinstance(item, str):
-                ids.append(item.lstrip("#"))
+                ids.append(item.strip().lstrip("#"))
             elif isinstance(item, dict):
                 if item.get("kind") == "region" and "value" in item:
                     regions.append(item["value"])
                 elif item.get("kind") == "id" and "value" in item:
-                    ids.append(str(item["value"]).lstrip("#"))
+                    ids.append(str(item["value"]).strip().lstrip("#"))
                 elif item.get("id"):
-                    ids.append(str(item["id"]))
+                    ids.append(str(item["id"]).strip().lstrip("#"))
                 elif "bbox" in item or all(k in item for k in ("x", "y", "width", "height")):
                     regions.append(item)
 
@@ -265,8 +265,8 @@ def main(argv=None):
                     val.check(f"protected-hash:{eid}",
                               fk.stable_hash_subtree(b) == fk.stable_hash_subtree(f),
                               "protected element or descendant changed")
-            base_html = Path(base).read_text(encoding="utf-8", errors="replace")
-            final_html = Path(final).read_text(encoding="utf-8", errors="replace")
+            base_html = fk.read_utf8_text(base)
+            final_html = fk.read_utf8_text(final)
             targets = sorted({(str(a.get("target", "")).lstrip("#"), a.get("kind", "attribute"))
                               for a in changes.get("applied") or [] if a.get("target")})
             sa, sb, missing = [], [], []

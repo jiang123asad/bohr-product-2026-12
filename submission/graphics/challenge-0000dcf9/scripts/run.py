@@ -76,14 +76,29 @@ TRANSFORM_RE = re.compile(r"(matrix|translate|scale|rotate|skewX|skewY)\s*\(([^)
 
 
 def _covered_tokens(text, token_re):
-    """Tokenize numeric/path syntax and reject every uncovered character."""
+    """Tokenize numeric/path syntax and reject every uncovered character.
+
+    SVG's ``comma-wsp`` is not an arbitrary run of commas.  In particular,
+    leading/trailing/doubled commas and commas next to a path command produce
+    malformed values that some renderers silently ignore.  Empty separators
+    remain valid where the numeric tokens are self-delimiting (for example
+    ``M0-1``).
+    """
     tokens, pos = [], 0
     for match in token_re.finditer(text):
-        if not re.fullmatch(r"[\s,]*", text[pos:match.start()]):
+        token = match.group(0)
+        gap = text[pos:match.start()]
+        if not re.fullmatch(r"[\s,]*", gap):
             return None
-        tokens.append(match.group(0))
+        if "," in gap:
+            previous = tokens[-1] if tokens else None
+            if gap.count(",") != 1 or previous is None or \
+                    previous[0].isalpha() or token[0].isalpha():
+                return None
+        tokens.append(token)
         pos = match.end()
-    if not re.fullmatch(r"[\s,]*", text[pos:]):
+    trailing = text[pos:]
+    if not re.fullmatch(r"[\s,]*", trailing) or "," in trailing:
         return None
     for token in tokens:
         if token[0].isalpha():
@@ -112,7 +127,8 @@ def _valid_path_data(value):
     if not value.strip():
         return True
     tokens = _covered_tokens(value, PATH_TOKEN_RE)
-    if not tokens or not tokens[0][0].isalpha():
+    if not tokens or tokens[0] not in ("M", "m"):
+        # Every SVG path must establish its initial current point with moveto.
         return False
     segments, current = [], None
     for token in tokens:
@@ -134,8 +150,10 @@ def _valid_path_data(value):
         n = arity.get(op)
         if n is None or not nums or len(nums) % n:
             return False
-        if op == "A" and any(nums[i + 3] not in ("0", "1") or nums[i + 4] not in ("0", "1")
-                             for i in range(0, len(nums), 7)):
+        if op == "A" and any(
+                float(nums[i]) < 0 or float(nums[i + 1]) < 0 or
+                nums[i + 3] not in ("0", "1") or nums[i + 4] not in ("0", "1")
+                for i in range(0, len(nums), 7)):
             return False
     return True
 
@@ -143,14 +161,17 @@ def _valid_path_data(value):
 def _valid_transform(value):
     transforms, pos = [], 0
     for match in TRANSFORM_RE.finditer(value):
-        if not re.fullmatch(r"[\s,]*", value[pos:match.start()]):
+        gap = value[pos:match.start()]
+        if not re.fullmatch(r"[\s,]*", gap) or \
+                ("," in gap and (not transforms or gap.count(",") != 1)):
             return False
         args = _covered_tokens(match.group(2), NUMBER_TOKEN_RE)
         if args is None:
             return False
         transforms.append((match.group(1), args))
         pos = match.end()
-    if not transforms or not re.fullmatch(r"[\s,]*", value[pos:]):
+    trailing = value[pos:]
+    if not transforms or not re.fullmatch(r"[\s,]*", trailing) or "," in trailing:
         return False
     for name, args in transforms:
         valid_counts = {"matrix": (6,), "translate": (1, 2), "scale": (1, 2),
@@ -286,13 +307,90 @@ def validate_svg_attribute(tag_name, attr, value):
     return attr
 
 
+def _style_declaration_spans(text):
+    """Yield top-level CSS declaration spans without splitting URLs/strings.
+
+    A plain ``split(';')`` corrupts perfectly valid existing declarations such
+    as ``stroke:url(data:image/svg+xml;base64,...)`` when an unrelated property
+    is edited.  This small lexer only locates declaration boundaries; it does
+    not reserialize or sanitize the pre-existing stylesheet.
+    """
+    start = 0
+    i = 0
+    quote = None
+    escaped = False
+    comment = False
+    round_depth = square_depth = curly_depth = 0
+    while i < len(text):
+        ch = text[i]
+        if comment:
+            if text.startswith("*/", i):
+                comment = False
+                i += 2
+                continue
+            i += 1
+            continue
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == quote:
+                quote = None
+            i += 1
+            continue
+        if text.startswith("/*", i):
+            comment = True
+            i += 2
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+        elif ch == "(":
+            round_depth += 1
+        elif ch == ")":
+            round_depth = max(0, round_depth - 1)
+        elif ch == "[":
+            square_depth += 1
+        elif ch == "]":
+            square_depth = max(0, square_depth - 1)
+        elif ch == "{":
+            curly_depth += 1
+        elif ch == "}":
+            curly_depth = max(0, curly_depth - 1)
+        elif ch == ";" and not (round_depth or square_depth or curly_depth):
+            yield start, i
+            start = i + 1
+        i += 1
+    yield start, len(text)
+
+
 def replace_style_in_tag(tag_text, prop, value):
-    """Set one property inside the tag's style attribute, preserving the rest."""
+    """Set one inline declaration, retaining every unrelated CSS character."""
     m = re.search(r"(\sstyle\s*=\s*)(['\"])(.*?)\2", tag_text, re.S)
     if m:
-        st = fk.parse_style(m.group(3))
-        st[prop] = str(value)
-        new_style = fk.style_str(st)
+        content = m.group(3)
+        pieces, cursor, replacements = [], 0, 0
+        for a, b in _style_declaration_spans(content):
+            pieces.append(content[cursor:a])
+            declaration = content[a:b]
+            match = re.match(r"^(\s*)" + re.escape(prop) + r"(\s*:\s*)",
+                             declaration, re.I)
+            if match:
+                old_value = declaration[match.end():]
+                important = re.search(r"!\s*important\s*$", old_value, re.I)
+                replacement = str(value)
+                if important and not re.search(r"!\s*important\s*$", replacement, re.I):
+                    replacement += " !important"
+                pieces.append(declaration[:match.end()] + replacement)
+                replacements += 1
+            else:
+                pieces.append(declaration)
+            cursor = b
+        pieces.append(content[cursor:])
+        if not replacements:
+            separator = "" if not content.strip() or content.rstrip().endswith(";") else ";"
+            pieces.append(separator + (" " if content else "") + f"{prop}: {value}")
+        new_style = "".join(pieces)
         return tag_text[:m.start(3)] + new_style + tag_text[m.end(3):]
     # no style attribute: append one
     idx = tag_text.rfind("/>")
@@ -320,6 +418,11 @@ def selector_id(target):
     return None
 
 
+def normalized_protection_id(value):
+    """Accept the same optional ``#`` spelling as target selectors."""
+    return str(value).strip().lstrip("#")
+
+
 def protected_list(case):
     out = []
     for key in ("protected", "protect", "locked", "protected_elements", "must_preserve",
@@ -328,27 +431,29 @@ def protected_list(case):
         if isinstance(v, list):
             for x in v:
                 if isinstance(x, str):
-                    out.append({"kind": "id", "value": x.lstrip("#")})
+                    out.append({"kind": "id", "value": normalized_protection_id(x)})
                 elif isinstance(x, dict):
                     if x.get("kind") in ("id", "region") and "value" in x:
-                        out.append({"kind": x["kind"], "value": x["value"]})
+                        out.append({"kind": x["kind"], "value": normalized_protection_id(x["value"])
+                                            if x["kind"] == "id" else x["value"]})
                     elif x.get("id"):
-                        out.append({"kind": "id", "value": str(x["id"])})
+                        out.append({"kind": "id", "value": normalized_protection_id(x["id"])})
                     elif all(k in x for k in ("x", "y", "width", "height")):
                         out.append({"kind": "region", "value": x})
                     elif "bbox" in x:
                         out.append({"kind": "region", "value": {"bbox": x["bbox"]}})
         elif isinstance(v, dict):
             if v.get("kind") in ("id", "region") and "value" in v:
-                out.append({"kind": v["kind"], "value": v["value"]})
+                out.append({"kind": v["kind"], "value": normalized_protection_id(v["value"])
+                                            if v["kind"] == "id" else v["value"]})
             elif v.get("id"):
-                out.append({"kind": "id", "value": str(v["id"])})
+                out.append({"kind": "id", "value": normalized_protection_id(v["id"])})
             elif "bbox" in v or all(k in v for k in ("x", "y", "width", "height")):
                 out.append({"kind": "region", "value": v})
             else:
                 for k, val in v.items():
                     if k in ("ids", "elements") and isinstance(val, list):
-                        out.extend({"kind": "id", "value": str(x).lstrip("#")} for x in val)
+                        out.extend({"kind": "id", "value": normalized_protection_id(x)} for x in val)
                     elif k in ("regions", "boxes") and isinstance(val, list):
                         out.extend({"kind": "region", "value": x} for x in val)
     return out
@@ -418,6 +523,10 @@ def base_file(case, input_dir, versions, rounds):
     file happens to be current.
     """
     want = rounds[0].get("base_version") if rounds else None
+    if want is None or not str(want).strip():
+        # A round may omit its parent for the single-chain convenience.  The
+        # top-level declaration must still win over catalogue insertion order.
+        want = fk.case_get(case, "base_version", "base_id", "version")
     declared_catalog = fk.case_get(case, "versions", "version_files", "history")
     if want is not None and str(want).strip() and declared_catalog:
         return versions.get(str(want))
@@ -459,8 +568,15 @@ def protection_regions(protections):
             box = region_box(p.get("value") or {})
         except (TypeError, ValueError) as exc:
             box = None
-        if box is None:
-            invalid.append({"protection": p, "reason": "invalid protected region"})
+        if box is not None:
+            try:
+                box = tuple(float(v) for v in box)
+            except (TypeError, ValueError):
+                box = None
+        if box is None or len(box) != 4 or not all(math.isfinite(v) for v in box) or \
+                box[2] < box[0] or box[3] < box[1]:
+            invalid.append({"protection": p,
+                            "reason": "protected region must be finite and have non-negative extent"})
         else:
             boxes.append(box)
     return boxes, invalid
@@ -561,8 +677,14 @@ def apply_svg_edit(html, edit):
         inner = fk.inner_span(html, eid)
         if not inner:
             raise ValueError(f"#{eid} is not a simple <text> element")
-        new_text = edit.get("text") or edit.get("new_text") or edit.get("content") or \
-            edit.get("replacement_text")
+        new_text = None
+        for key in ("text", "new_text", "content", "replacement_text"):
+            if key in edit and edit[key] is not None:
+                new_text = edit[key]
+                break
+        if new_text is None:
+            raise ValueError("text edit has no replacement text")
+        # Empty text and numeric zero are real replacements, not missing values.
         new_text = str(new_text)
         before = html[inner[0]:inner[1]]
         # keep XML escaping correct
@@ -653,13 +775,13 @@ def _remove_spans(text, spans):
 
 def verify_outside_equal(base_html, final_html, applied):
     """Strong proof: after deleting every edited span, the bytes must be equal."""
-    by_id = {}
-    for rec in applied:
-        eid = rec["target"].lstrip("#")
-        by_id[eid] = rec["kind"]
+    # One element can receive both an attribute and a text edit in one round.
+    # Remove each kind of edited span; a single kind-per-id map would leave the
+    # other legitimate change looking like collateral damage.
+    targets = sorted({(rec["target"].lstrip("#"), rec["kind"]) for rec in applied})
     sa, sb = [], []
     missing = []
-    for eid, kind in by_id.items():
+    for eid, kind in targets:
         if kind == "text":
             a = fk.inner_span(base_html, eid)
             b = fk.inner_span(final_html, eid)
@@ -964,6 +1086,8 @@ def main(argv=None):
     rounds = collect_rounds(case, input_dir)
     base = base_file(case, input_dir, versions, rounds)
     requested_base = rounds[0].get("base_version") if rounds else None
+    if requested_base is None or not str(requested_base).strip():
+        requested_base = fk.case_get(case, "base_version", "base_id", "version")
     if not base:
         declared_catalog = fk.case_get(case, "versions", "version_files", "history")
         unknown_version = bool(requested_base and declared_catalog)
@@ -1003,10 +1127,11 @@ def main(argv=None):
 
     # Snapshot the real base in its real format; never label JPEG bytes as PNG.
     base_copy = os.path.join(out_dir, "versions", f"{fk.safe_name(current_id, 'v0')}{output_ext}")
+    committed_version_paths = {os.path.normcase(os.path.abspath(base_copy))}
     fk.ensure_dir(os.path.dirname(base_copy))
     import shutil
     if is_svg:
-        fk.write_text(base_copy, Path(base).read_text(encoding="utf-8", errors="replace"))
+        fk.write_text(base_copy, fk.read_utf8_text(base))
     else:
         shutil.copyfile(base, base_copy)
     manifest["versions"].append({
@@ -1021,7 +1146,7 @@ def main(argv=None):
     doc = None
     protected_hashes = {}
     if is_svg:
-        html = Path(base).read_text(encoding="utf-8", errors="replace")
+        html = fk.read_utf8_text(base)
         try:
             doc = fk.SVGDocument(base)
         except Exception as exc:  # noqa: BLE001
@@ -1057,6 +1182,16 @@ def main(argv=None):
             manifest["rounds"].append({"id": rid, "status": "version_conflict",
                                        "current": current_id, "reason": reason})
             val.check(f"round-version-id:{rid}", False, reason)
+            continue
+        version_path = os.path.join(out_dir, "versions", f"{safe_rid}{output_ext}")
+        version_path_key = os.path.normcase(os.path.abspath(version_path))
+        if version_path_key in committed_version_paths:
+            reason = (f"output version id {rid} maps to snapshot path {version_path} "
+                      "already used in this chain; refusing to overwrite history")
+            manifest["rounds"].append({"id": rid, "status": "version_conflict",
+                                       "base": current_id, "current": current_id,
+                                       "path": version_path, "reason": reason})
+            val.check(f"round-version-path:{rid}", False, reason)
             continue
         protections = effective_protected(manifest, rnd)
         regions, invalid_regions = protection_regions(protections)
@@ -1141,7 +1276,6 @@ def main(argv=None):
                 continue
 
             round_base = current_id
-            version_path = os.path.join(out_dir, "versions", f"{safe_rid}.svg")
             try:
                 os.replace(tmp, version_path)
             except Exception as exc:  # noqa: BLE001
@@ -1155,6 +1289,7 @@ def main(argv=None):
             current_id = rid
             current_path = version_path
             known_version_ids.add(rid)
+            committed_version_paths.add(version_path_key)
             round_hashes = {c["id"]: c["after"] for c in protection_checks if c.get("id")}
             manifest["versions"].append({
                 "id": rid, "parent": round_base, "path": version_path,
@@ -1225,7 +1360,6 @@ def main(argv=None):
                          f"{proof['encoded_pixels_changed_outside_target']} encoded pixels outside "
                          "targets differ because of JPEG re-encoding")
             round_base = current_id
-            version_path = os.path.join(out_dir, "versions", f"{safe_rid}{output_ext}")
             try:
                 os.replace(tmp, version_path)
             except Exception as exc:  # noqa: BLE001
@@ -1237,6 +1371,7 @@ def main(argv=None):
             current_id = rid
             current_path = version_path
             known_version_ids.add(rid)
+            committed_version_paths.add(version_path_key)
             manifest["versions"].append({"id": rid, "parent": round_base, "path": version_path,
                                          "sha256": fk.sha256(version_path), "role": "edited",
                                          "edits": applied, "proof": proof, "protected_ok": True})
@@ -1250,7 +1385,7 @@ def main(argv=None):
     final_path = os.path.join(out_dir, "figure" + output_ext)
     if is_svg:
         fk.write_text(final_path, html)
-        original_html = Path(base).read_text(encoding="utf-8", errors="replace")
+        original_html = fk.read_utf8_text(base)
         opcodes = changed_opcodes(original_html, html)
         diff_lines = list(difflib.unified_diff(
             original_html.splitlines(True), html.splitlines(True),

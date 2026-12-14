@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import reading_common as rc  # noqa: E402
 
 CHALLENGE_ID = "challenge-da62e8d4"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 MAX_CANDIDATES = 6
 TIMEOUT_DEFAULT = 120
 METRIC_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_.\- ]{0,60}?)\s*[=:]\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)")
@@ -94,6 +94,9 @@ def _finalize_references(refs, case):
         if not r.get("tolerance_type"):
             r["tolerance_type"] = case.get("tolerance_type", "relative")
         r["tolerance_type"] = str(r["tolerance_type"]).lower()
+        r["tolerance_type"] = {"rel": "relative", "abs": "absolute",
+                               "percentage": "percent", "%": "percent"}.get(
+                                   r["tolerance_type"], r["tolerance_type"])
         try:
             if isinstance(r.get("value"), bool) or isinstance(r.get("tolerance"), bool):
                 raise ValueError("boolean is not a numeric reference")
@@ -103,7 +106,7 @@ def _finalize_references(refs, case):
             raise ValueError(f"invalid numeric reference for {r['metric']}: {exc}") from exc
         if not math.isfinite(r["value"]) or not math.isfinite(r["tolerance"]) or r["tolerance"] < 0:
             raise ValueError(f"reference {r['metric']} requires finite value/tolerance and tolerance >= 0")
-        if r["tolerance_type"] not in ("relative", "absolute"):
+        if r["tolerance_type"] not in ("relative", "absolute", "percent"):
             raise ValueError(f"reference {r['metric']} has invalid tolerance_type {r['tolerance_type']}")
         for key in ("source", "page", "paragraph_id", "quote", "unit"):
             r.setdefault(key, None)
@@ -115,11 +118,14 @@ def normalize_references(raw, case):
     """Normalize list/dict references, including candidate-specific overrides."""
     refs = []
     if isinstance(raw, dict):
-        for k, v in raw.items():
-            if isinstance(v, dict):
-                refs.append({"metric": k, **v})
-            else:
-                refs.append({"metric": k, "value": v})
+        if (raw.get("metric") or raw.get("name")) and raw.get("value") is not None:
+            refs.append(dict(raw))
+        else:
+            for k, v in raw.items():
+                if isinstance(v, dict):
+                    refs.append({"metric": k, **v})
+                else:
+                    refs.append({"metric": k, "value": v})
     elif isinstance(raw, list):
         for x in raw:
             if isinstance(x, dict) and (x.get("metric") or x.get("name")):
@@ -165,6 +171,21 @@ def reference_values(case, input_dir):
                                  "quote": txt[max(0, m.start() - 80):m.end() + 80].replace("\n", " ")})
         refs = _finalize_references(raw_text, case)
     return refs
+
+
+def merge_reference_sets(global_refs, override_raw, case):
+    """Override matching metrics without discarding the other global references."""
+    overrides = normalize_references(override_raw, case)
+    positions = {normalize_metric_key(r["metric"]): i for i, r in enumerate(global_refs)}
+    merged = [dict(r) for r in global_refs]
+    for ref in overrides:
+        key = normalize_metric_key(ref["metric"])
+        if key in positions:
+            merged[positions[key]] = ref
+        else:
+            positions[key] = len(merged)
+            merged.append(ref)
+    return merged
 
 
 def materialize(spec, input_dir, work_dir):
@@ -314,9 +335,15 @@ def compare(refs, metrics):
         mv = float(mv)
         rec["observed"] = mv
         err = abs(mv - r["value"])
-        rel = err / max(1e-12, abs(r["value"]))
-        limit = float(r["tolerance"]) * abs(r["value"]) if rec["tolerance_type"] == "relative" else float(r["tolerance"])
+        rel = None if r["value"] == 0 else err / abs(r["value"])
+        if rec["tolerance_type"] == "relative":
+            limit = float(r["tolerance"]) * abs(r["value"])
+        elif rec["tolerance_type"] == "percent":
+            limit = float(r["tolerance"]) * abs(r["value"]) / 100.0
+        else:
+            limit = float(r["tolerance"])
         rec.update({"abs_error": err, "rel_error": rel, "limit": limit, "within_tolerance": err <= limit,
+                    "relative_error_defined": rel is not None,
                     "status": "pass" if err <= limit else "fail"})
         out.append(rec)
     return out
@@ -486,9 +513,10 @@ def write_artifacts(result, out_dir):
                      "abs_error": c["abs_error"], "rel_error": c["rel_error"],
                      "tolerance": c["tolerance"], "tolerance_type": c["tolerance_type"],
                      "limit": c.get("limit"), "status": c["status"],
+                      "within_tolerance": c.get("within_tolerance"),
                      "source": c.get("source"), "page": c.get("page")})
     fields = ["candidate_id", "metric", "reference", "observed", "abs_error", "rel_error",
-              "tolerance", "tolerance_type", "limit", "status", "source", "page"]
+              "tolerance", "tolerance_type", "limit", "status", "within_tolerance", "source", "page"]
     rc.write_csv(rows, out / "comparison.csv", fields)
     rc.write_csv(rows, out / "results.csv", fields[:-2])
     att = ["# Attribution", ""]
@@ -566,7 +594,7 @@ def main(argv=None):
     seen_refs = {json.dumps(r, sort_keys=True, ensure_ascii=False, default=str) for r in reported_refs}
     for spec, run in zip(specs, runs):
         run_refs = ([dict(r) for r in refs] if not spec.get("reference")
-                    else normalize_references(spec["reference"], case))
+                    else merge_reference_sets(refs, spec["reference"], case))
         run["reference_values"] = run_refs
         for r in run_refs:
             fingerprint = json.dumps(r, sort_keys=True, ensure_ascii=False, default=str)

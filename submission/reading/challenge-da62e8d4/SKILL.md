@@ -54,8 +54,9 @@ Candidate schema:
   `{work}`, `{input}` are substituted.
 - No command -> Python/R/Julia launcher based on suffix.
 - `code` can supply source text inline; it is materialized under `/app/work`.
-- `reference` overrides the global reference list for that candidate; list/dict
-  entries retain `tolerance`, `tolerance_type` and provenance fields.
+- `reference` overrides matching global metrics for that candidate while retaining
+  all other global references; list/dict/single-object entries retain `tolerance`,
+  `tolerance_type` and provenance fields.
 - `timeout`/`timeout_s` and `env` are candidate-specific; selected effective
   thread/hash variables are recorded without dumping arbitrary environment secrets.
 
@@ -68,7 +69,7 @@ Reference schema:
  "quote": "y_final = 0.348678"}
 ```
 
-`tolerance_type` is `relative` (default) or `absolute`. Tolerance must be
+`tolerance_type` is `relative` (default), `absolute`, or `percent`. Tolerance must be
 declared before the run; the Skill does not tune it afterward.
 
 ## Outputs
@@ -144,9 +145,10 @@ For each candidate x reference:
 
 ```
 abs_error = |observed - reference|
-relative_error = abs_error / |reference|
-limit = tolerance * |reference|  (relative)
-      = tolerance                (absolute)
+relative_error = abs_error / |reference|  (nonzero reference; otherwise null)
+limit = tolerance * |reference|          (relative)
+      = tolerance * |reference| / 100    (percent)
+      = tolerance                        (absolute)
 status = pass if abs_error <= limit else fail
 ```
 

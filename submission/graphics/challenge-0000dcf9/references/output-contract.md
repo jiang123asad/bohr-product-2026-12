@@ -48,7 +48,7 @@
 ## 契约处理
 
 - `case.json` 的 `output_contract` **原样复制**到 `result.json`。
-- 能识别的键写入对应字段；`diff` 显式映射为 `diff.patch`，`before_after`→`comparison.png`、`pixel_diff`→`pixel_diff.png`、`comparison_report`→`comparison.json`、`before_png`/`after_png`→对应真实预览；语义字段优先于泛化扩展名匹配。
+- 能识别的键写入对应字段；`diff` 显式映射为 `diff.patch`，`before_after`→`comparison.png`、`pixel_diff`→`pixel_diff.png`、`comparison_report`/`comparison_json`→`comparison.json`、`before_png`/`after_png`→对应真实预览；语义字段优先于泛化扩展名匹配。
 - 不能识别的必需键保留 `null`，列入 `contract_compliance.unmapped`/`required_unmapped`，并使整体状态不得为 `ok`。
 - 不擅自改契约键名，不把未产出的文件写进 `artifacts`。
 

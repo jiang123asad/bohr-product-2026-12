@@ -25,6 +25,7 @@ python scripts/run.py --input /input/case.json --task /input/task.md \
 python scripts/validate.py --input /input/case.json \
   --result /app/output/result.json --report /app/output/validation.json
 python scripts/selftest.py
+python scripts/regression.py   # 278 positive/negative boundary checks
 ```
 
 The 3-minute roadshow script is in `ROADSHOW.md`.
@@ -48,6 +49,7 @@ source-offset audit so counts and rationale describe the actual response.
 - `scripts/defensive.py` - shared defensive-language taxonomy and editor
 - `scripts/validate.py` - independent structural checks
 - `scripts/selftest.py` - synthetic end-to-end test
+- `scripts/regression.py` - 94 positive and 184 negative finalist boundary checks
 - `references/method.md` - decision rules and thresholds
 - `references/output-contract.md` - fields, invariants and status semantics
 - `references/failure-modes.md` - empty, missing, conflict and permission cases
@@ -64,6 +66,14 @@ manuscript; `uncertainty` and `uncertainties` are identical arrays. `manuscript`
 material ids and verbatim quotes whenever a lexical material match exists.
 Rationale rows carry absolute source offsets and separate proposed/final actions.
 See `references/output-contract.md`.
+
+## Finalist hardening
+
+Version 1.2.0 preserves the complete-response and Agent-audit contract while adding
+clause-level cleanup for mixed finding/boilerplate sentences, canonical Chinese
+rules, per-record evidence matching, bidirectional duplicate-limitation checks,
+multi-target scopes and structural locks. `scripts/regression.py` verifies 94
+authorized-edit cases and 184 scientific/scope/fidelity negative cases.
 
 ## Limits
 

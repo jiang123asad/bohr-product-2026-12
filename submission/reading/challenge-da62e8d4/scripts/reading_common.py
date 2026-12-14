@@ -26,7 +26,7 @@ import tempfile
 import unicodedata
 from pathlib import Path
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 STATUSES = ("ok", "partial", "empty", "error")
 TEXT_EXTS = {".txt", ".md", ".markdown", ".json", ".jsonl", ".csv", ".tsv", ".xml", ".html", ".htm", ".tex", ".yaml", ".yml"}
 PDF_EXTS = {".pdf"}

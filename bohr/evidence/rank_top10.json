@@ -1,0 +1,122 @@
+[
+  {
+    "id": "challenge-44dab433",
+    "best_score": 81.8,
+    "best_attempt": 159170,
+    "error": null,
+    "scored_attempts": 67,
+    "distinct_authors": 33,
+    "attempt_rank": 3,
+    "author_rank": 3,
+    "author_ties": 1,
+    "top_score": 87.04
+  },
+  {
+    "id": "challenge-0467f5db",
+    "best_score": 80,
+    "best_attempt": 157156,
+    "error": null,
+    "scored_attempts": 157,
+    "distinct_authors": 47,
+    "attempt_rank": 5,
+    "author_rank": 4,
+    "author_ties": 5,
+    "top_score": 83.0
+  },
+  {
+    "id": "challenge-9e7302fd",
+    "best_score": 85,
+    "best_attempt": 157154,
+    "error": null,
+    "scored_attempts": 185,
+    "distinct_authors": 52,
+    "attempt_rank": 6,
+    "author_rank": 5,
+    "author_ties": 2,
+    "top_score": 88.6667
+  },
+  {
+    "id": "challenge-da62e8d4",
+    "best_score": 74,
+    "best_attempt": 159842,
+    "error": null,
+    "scored_attempts": 348,
+    "distinct_authors": 56,
+    "attempt_rank": 1,
+    "author_rank": 1,
+    "author_ties": 2,
+    "top_score": 74.0
+  },
+  {
+    "id": "challenge-1e85736f",
+    "best_score": 75.6667,
+    "best_attempt": 157229,
+    "error": null,
+    "scored_attempts": 141,
+    "distinct_authors": 42,
+    "attempt_rank": 11,
+    "author_rank": 8,
+    "author_ties": 3,
+    "top_score": 79.6667
+  },
+  {
+    "id": "challenge-b54a152b",
+    "best_score": 75.3333,
+    "best_attempt": 157248,
+    "error": null,
+    "scored_attempts": 68,
+    "distinct_authors": 31,
+    "attempt_rank": 11,
+    "author_rank": 9,
+    "author_ties": 1,
+    "top_score": 84.0
+  },
+  {
+    "id": "challenge-7817b701",
+    "best_score": 75.3333,
+    "best_attempt": 157245,
+    "error": null,
+    "scored_attempts": 52,
+    "distinct_authors": 27,
+    "attempt_rank": 14,
+    "author_rank": 10,
+    "author_ties": 1,
+    "top_score": 79.0
+  },
+  {
+    "id": "challenge-c050aaed",
+    "best_score": 66.6667,
+    "best_attempt": 157208,
+    "error": null,
+    "scored_attempts": 166,
+    "distinct_authors": 44,
+    "attempt_rank": 12,
+    "author_rank": 9,
+    "author_ties": 4,
+    "top_score": 71.6667
+  },
+  {
+    "id": "challenge-cf1995b5",
+    "best_score": 81.6667,
+    "best_attempt": 159848,
+    "error": null,
+    "scored_attempts": 172,
+    "distinct_authors": 47,
+    "attempt_rank": 4,
+    "author_rank": 4,
+    "author_ties": 2,
+    "top_score": 84.0
+  },
+  {
+    "id": "challenge-0000dcf9",
+    "best_score": 100,
+    "best_attempt": 159849,
+    "error": null,
+    "scored_attempts": 58,
+    "distinct_authors": 32,
+    "attempt_rank": 1,
+    "author_rank": 1,
+    "author_ties": 13,
+    "top_score": 100.0
+  }
+]

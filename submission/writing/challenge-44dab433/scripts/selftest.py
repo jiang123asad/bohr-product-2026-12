@@ -266,6 +266,21 @@ def main():
     if direct_cites["citations"]["lost"] != ["[1]"]:
         failures.append(f"citation multiset delta is wrong: {direct_cites['citations']}")
 
+    blocked_pair_source = (
+        "Further research is needed to validate 2 mechanisms, and the treatment may potentially improve outcomes."
+    )
+    blocked_pair = run_case("blocked_pair_counts", {
+        "case_id": "synthetic-blocked-pair-counts-001",
+        "manuscript": blocked_pair_source, "materials": [],
+    })
+    if "result" in blocked_pair:
+        result = blocked_pair["result"]
+        blocked_rows = [row for row in result.get("rationale", []) if "[blocked:" in row.get("reason", "")]
+        if (blocked_pair["text"] != blocked_pair_source or len(blocked_rows) != 2
+                or result.get("counts", {}).get("blocked") != len(blocked_rows)
+                or result.get("status") != "partial"):
+            failures.append(f"blocked decision counts/status do not match rationale: {result.get('counts')}")
+
     # P0: --edits must describe the final response, not merely carry baseline
     # counts.  No-op/truncating/necessary-limitation-deleting candidates are
     # rejected, leaving a complete deterministic revision and truthful rows.
@@ -319,6 +334,89 @@ def main():
                 or rewrite_rows[0].get("replacement") != agent_rewrite_text
                 or rewrite_rows[0].get("replacement_scope") != "sentence"):
             failures.append("accepted --edits rewrite lacks the complete final-response sentence")
+
+    # End-to-end clause/multilingual/paragraph coverage: the complete response
+    # aliases retain every finding while each disposable clause is removed.
+    complete_source = (
+        "# Discussion\n\nTreatment improved outcomes; further research is needed to validate the mechanism."
+        "\n\n处理改善了结局，但结果应谨慎解读。"
+        "\n\nThe exact mechanism is unclear, but further research is needed."
+    )
+    complete_expected = (
+        "# Discussion\n\nTreatment improved outcomes.\n\n处理改善了结局。\n\n"
+        "The exact mechanism is unclear."
+    )
+    complete = run_case("complete_multilingual_clauses", {
+        "case_id": "synthetic-complete-multilingual-001",
+        "manuscript": complete_source, "materials": [],
+    })
+    if "result" in complete:
+        result = complete["result"]
+        if complete["text"] != complete_expected:
+            failures.append(f"complete multilingual clause revision is wrong: {complete['text']!r}")
+        for key in ("text", "manuscript", "revised_manuscript", "main_result"):
+            if result.get(key) != complete_expected:
+                failures.append(f"complete response alias {key} is stale or truncated")
+        counts = result.get("counts", {})
+        action_total = sum(counts.get(key, 0) for key in
+                           ("keep", "remove", "rewrite", "flag", "remove_unverified"))
+        if (counts.get("issues") != 3 or action_total != 3
+                or counts.get("blocked") != 0 or result.get("status") != "ok"):
+            failures.append(f"complete response counts/status are inconsistent: {counts}; {result.get('status')}")
+        for row in result.get("rationale", []):
+            start, end = row.get("source_span_start"), row.get("source_span_end")
+            if not isinstance(start, int) or complete_source[start:end] != row.get("span"):
+                failures.append(f"rationale source offsets do not locate the span: {row}")
+
+    # A complete agent edit may remove the deleted paragraph's adjacent blank
+    # lines.  It must be accepted, remain complete, and pass independent audit.
+    agent_paragraph_source = (
+        "First finding remains.\n\nFurther research is needed to validate the mechanism."
+        "\n\nLast finding remains."
+    )
+    agent_paragraph_text = "First finding remains.\n\nLast finding remains."
+    agent_paragraph = run_case("agent_paragraph_whitespace", {
+        "case_id": "synthetic-agent-paragraph-whitespace-001",
+        "manuscript": agent_paragraph_source, "materials": [],
+    }, edits=agent_paragraph_text)
+    if "result" in agent_paragraph:
+        result = agent_paragraph["result"]
+        if (agent_paragraph["text"] != agent_paragraph_text
+                or not result.get("edits_source") or result.get("edits_rejected")
+                or result.get("counts", {}).get("remove") != 1):
+            failures.append("a legal complete agent paragraph deletion was falsely rejected or miscounted")
+
+    # Structural natural-language locks protect the selected paragraph while
+    # another authorized defensive sentence is still edited.
+    natural_lock = run_case("natural_paragraph_lock", {
+        "case_id": "synthetic-natural-paragraph-lock-001",
+        "manuscript": "Further research is needed to validate first.\n\nFurther research is needed to validate second.",
+        "materials": [],
+    }, task_text="Do not edit paragraph 2.\n")
+    if "result" in natural_lock:
+        text = natural_lock["text"] or ""
+        if "validate first" in text or "validate second" not in text:
+            failures.append("natural-language paragraph lock did not preserve the locked source")
+        if natural_lock["result"].get("status") != "partial":
+            failures.append("locked defensive target was not visibly marked partial")
+
+    # Evidence support must come from one locatable record, not from pooling
+    # generic words across unrelated records.  Quotes remain verbatim.
+    cross_record = run_case("cross_record_evidence", {
+        "case_id": "synthetic-cross-record-evidence-001",
+        "manuscript": "Further research is needed to validate membrane transport mechanisms.",
+        "materials": [
+            {"id": "E01", "text": "Membrane flux was measured."},
+            {"id": "E02", "text": "Transport coefficients were described."},
+        ],
+    })
+    if "result" in cross_record:
+        result = cross_record["result"]
+        if cross_record["text"] != "" or result.get("counts", {}).get("remove") != 1:
+            failures.append("cross-record token pooling created unsupported necessary evidence")
+        for row in result.get("evidence", []):
+            if row.get("supported") or not row.get("source") or not row.get("quote"):
+                failures.append(f"evidence localization/support is inconsistent: {row}")
 
     # The validator must reject a tampered original rather than trusting result.json.
     if "result" in first:

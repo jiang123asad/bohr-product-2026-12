@@ -62,7 +62,12 @@ n/group = 2*(z... )² / (relative_effect / CV)²
 
 If none of `Δ/σ`, `p1/p2`, `CV/relative effect` is supplied, the Skill emits a
 3×3 grid (CV 0.1/0.2/0.3; relative effect 20/30/50%) and explicitly labels it a
-planning aid. It never picks one cell and presents it as the answer.
+planning aid. It never picks one cell and presents it as the answer. Supplied
+alpha/power/tails, effect sizes, proportions and population sizes must be finite
+numeric scalars in their mathematical domains. Embedded units, booleans, NaN/Inf,
+incomplete method pairs and competing complete methods produce `input_error`;
+they do not silently activate planning defaults. `relative_effect_unit` explicitly
+distinguishes fraction from percent.
 
 Achieved power for a computed n:
 
@@ -75,36 +80,44 @@ power = Φ(sqrt(n/2)*Δ/σ - z_{1-α/2}) + Φ(-sqrt(n/2)*Δ/σ - z_{1-α/2})
 - Only supplied catalogue numbers/prices are written.
 - Missing catalogue → `null`; missing price → `null`.
 - Cost = fixed material cost + per-sample material cost × total n + equipment
-  day rate × days, only for known prices.
-- If any required price is missing, `cost_known` is `null` and
-  `cost_status=partial_unknown_prices`; known line items are still listed.
+  quantity × day rate × booking days, only for fully supplied numeric inputs.
+- Missing quantity/price, invalid numeric input or mixed explicit currencies makes
+  `cost_known=null` and `cost_status=partial_unknown_resource_inputs`; the known
+  subtotal and issues remain separate. Unavailable resources are not feasible.
 
 ## 6. Steps, DAG and timing
 
 Steps have `id`, `depends_on`, `duration_min`, `wait_days`, `per_sample`.
+Explicit `s/min/h/d` values are converted without stripping units; bare `duration`
+uses minutes and `wait_days` uses calendar days. `workday_hours` defaults to 8 only
+as a disclosed planning convention.
 
 ```
-start = max(finish[pred])          for all predecessors
-finish = start + duration/60/8 + wait_days
+effective_min = duration_min × total_n    if per_sample, else duration_min
+start = max(finish[pred])                 for all predecessors
+finish = start + effective_min/(60×workday_hours) + wait_days
 duration = max(finish)
-critical path = backtrack from the latest finish through the latest predecessor
+critical path = backtrack from latest finish, then reverse into execution order
 ```
 
-A cycle is detected before timing; the Skill refuses to report a critical path
-for a cyclic graph. Durations are only from the input; a generic template marks
-them as planning assumptions.
+A cycle, unknown dependency, negative/invalid time or unresolved per-sample total n
+prevents a claimed schedule. Durations are only from the input; a generic template
+marks them as planning assumptions. Multi-batch and shared-resource calendars are
+not established by this earliest-start dependency calculation.
 
 ## 7. Parameters and stopping
 
 The allowed range for each independent variable comes from `levels`/`range`.
-Out-of-range action defaults to "stop; do not extrapolate". Risks have detection,
-mitigation and a stop rule; the stopping-rules artifact maps trigger → action and
+Out-of-range action defaults to "stop; do not extrapolate". Risks have likelihood/
+impact, detection, mitigation, stop rule and alternative path; missing assessments
+remain confirmations. The stopping-rules artifact maps trigger → action and
 adds a human-escalation condition for safety/approval events.
 
 ## 8. Safety and ethics
 
 - hazards: name, SDS, PPE, waste, first aid;
-- human/animal involvement inferred from the case text;
+- human/animal involvement inferred conservatively from case text unless explicitly
+  declared by Boolean fields; other ethics-required scopes are honoured;
 - approval status/ID/consent;
 - missing SDS or approval is a `to_confirm` blocking item.
 
@@ -114,16 +127,16 @@ The protocol is **never** execution-ready while these are open.
 
 | Version | Design choice | Purpose |
 |---|---|---|
-| V1 | screening, fewer levels/batches, base n | minimum viable |
-| V2 | confirmatory, all levels, 2 batches, base n | recommended balance |
-| V3 | high-information, all levels + intermediate, 1.5× n, 3 batches | highest information |
+| V1 | screening, declared primary arms, base n/group/batch, 1 batch | minimum replication |
+| V2 | confirmatory, declared primary arms, base n/group/batch, 2 independent batches | fallback balance |
+| V3 | high-information, declared primary arms, 1.5× n/group/batch, 3 independent batches | highest information |
 
-Each version reports n/group, total n, batches, power, duration, known cost,
-unknown price items, budget status and information score. The recommendation is
-the highest-information version with `within_budget=true` and target power. If
-no version has a fully known in-budget cost (missing price), the Skill defaults
-to the confirmatory V2 and discloses the unknown cost; it never treats unknown
-cost as affordable.
+Each version reports n/group/batch, total n, batches, power and its basis, dependency
+schedule, known subtotal/total cost, currencies, resource/deadline status and a
+deterministic planning heuristic. Recommendation requires known in-budget cost,
+target power and no declared resource/deadline conflict. Otherwise V2 is labelled
+a fallback with unresolved affordability, power, availability or timing; unknown
+is never treated as affordable or feasible.
 
 ## 10. Facts vs assumptions
 
@@ -182,10 +195,11 @@ Accepted input records may be flat (parameter/target names as keys) or nested:
 }
 ```
 
-For each row, the Skill checks declared parameter/target presence, explicit unit
-compatibility, finite levels/ranges and QC. Rejected rows are quarantined with
-`input:case.json#/measurements/<index>` provenance. Unreadable or absent domains
-are not treated as satisfied. Constraint expressions are preserved for a
+For each row, the Skill checks declared parameter/target presence, finite numeric
+or declared categorical values, explicit unit compatibility, finite levels/ranges
+and QC. Only an executed row with explicit `qc_pass=true` is accepted; pending,
+planned, failed and unconfirmed rows are quarantined with their actual JSON-pointer
+provenance. Unreadable or absent domains are not treated as satisfied. Constraint expressions are preserved for a
 recommender/preflight check and are not claimed to be evaluated when they are
 not. Accepted rows can be cited in a later finalize revision; no next optimized
 configuration, surrogate fit or measured future response is generated implicitly.
@@ -205,12 +219,15 @@ The revision log contains:
 - compact before/after arm/domain/response/n/timeline/budget/candidate signatures;
 - `estimand_or_domain_changed`, `measurement_evidence_updated`,
   `resource_or_procedure_only` or `no_input_change` scope classification;
-- a statement preventing inference beyond revised domains and accepted evidence.
+- a statement preventing inference beyond revised domains and accepted evidence;
+- accepted-measurement/evidence links and per-review-request responses with changed
+  paths or a reasoned no-change disposition.
 
 `effective_case.json` allows independent recomputation of every diff and hash.
-Every change also enters `result.change_records`. Changed inputs without both a
-reason and evidence fail `validate.py`. Invalid override JSON returns an honest
-error instead of being silently ignored.
+Every change also enters `result.change_records`. Changed inputs require reason,
+evidence and explicit conclusion scope; measurement and reviewer feedback must
+also be completely dispositioned. Invalid override JSON returns an honest error
+instead of being silently ignored.
 
 ## 15. Structured preflight and offline Opentrons simulation
 
@@ -220,8 +237,9 @@ execution confirmations** (undefined variables/domains, unconfirmed controls,
 missing step parameters/durations, safety/ethics gaps or absent simulation).
 `ok` means no structural error; it never means approved or executable. The
 critical path is suppressed for cyclic graphs, and unknown dependencies are not
-silently deleted. Declared zero durations remain zero; missing durations yield
-only a disclosed lower-bound timing calculation.
+silently deleted. Declared zero durations remain zero; missing/invalid durations
+or unresolved per-sample workload leave the schedule unresolved rather than
+creating a lower-bound claim.
 
 For automation, steps should specify API/robot requirements, labware and deck
 slots, pipette/instrument and mounts, source/destination wells, transfer volumes,

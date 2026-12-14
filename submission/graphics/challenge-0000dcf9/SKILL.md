@@ -61,7 +61,7 @@ SVG 输入输出 `versions/*.svg`、`figure.svg`、渲染预览 `figure.png`、`
 
 ### 局部拼接
 - 用 `attr_span`/`inner_span` 定位目标属性或文本在原始字节中的区间，只替换该区间；其余字节原样保留。
-- presentation 属性直接写入真实 SVG 属性；若原 inline `style` 已声明该属性则同步更新，避免只改 JSON/style 记录而渲染器仍显示旧颜色。未涉及属性保持原位。
+- presentation 属性直接写入真实 SVG 属性；若原 inline `style` 已声明该属性则同步更新，避免只改 JSON/style 记录而渲染器仍显示旧颜色。同步只替换目标 declaration，保留无关 CSS 的原始字符；未涉及属性保持原位。
 - 属性编辑采用按元素收窄的白名单和值词法校验：支持颜色/透明度/线型/字体、常见几何、`d`/`points`/`transform` 与本地 `url(#id)`；拒绝事件属性、外部/活动 URI、CSS 拼接和 malformed 数值。该校验只针对本次写入值，不宣称清理整份不可信 SVG。
 - 目标是 `protected` 元素本身、其后代/祖先，或位于 protected 区域时拒绝修改，记录冲突。
 - 每轮对保护子树做哈希；输出前后必须相等。保护、目标外内容或编辑后区域复验失败时删除候选、保持 current/父版本不变，不提交危险版本。
@@ -99,7 +99,7 @@ Python 3.10+；标准库 ElementTree、difflib。栅格降级需要 Pillow。
 
 ## 合成示例
 
-`examples/figure_v0.svg` 两轮编辑：第一轮改标题颜色/文字，第二轮改线宽；自测断言保护子树哈希不变、编辑区间外字节相同、diff 映射正确，并直接读取前后渲染像素证明填色真实生效。另造 `v9` 坏 base、保护组后代、强制保护哈希失败、失败 edit、渲染失败、契约 unmapped、raster 保护区/父版本和 JPEG 格式回归；新增危险属性/外部 IRI 拒绝、合法几何与 transform、对照计数篡改、视觉契约映射及尺寸变化无伪 diff 回归。
+`examples/figure_v0.svg` 两轮编辑：第一轮改标题颜色/文字，第二轮改线宽；自测断言保护子树哈希不变、编辑区间外字节相同、diff 映射正确，并直接读取前后渲染像素证明填色真实生效。另造 `v9` 坏 base、保护组后代、强制保护哈希失败、失败 edit、渲染失败、契约 unmapped、raster 保护区/父版本和 JPEG 格式回归；覆盖危险属性/外部 IRI 拒绝、合法几何与 transform、对照计数篡改、视觉契约映射及尺寸变化无伪 diff。`adversarial_test.py` 另验证 namespace prefix、空文本、复杂既有 style、path/comma-wsp 合法性、CRLF 原字节、同元素混合 edit、顶层父版本、保护 `#id`/区域、版本文件名碰撞、结构化契约及多种尺寸 PNG/JPEG。
 
 示例文件在 `examples/`，只含文本 SVG/JSON/CSV；位图/TIFF 在自测运行时生成，不进入包。示例输入明确标注 `SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER`。
 
@@ -107,6 +107,7 @@ Python 3.10+；标准库 ElementTree、difflib。栅格降级需要 Pillow。
 
 ```bash
 python -B /skills/weekly-skill/scripts/selftest.py
+python -B /skills/weekly-skill/scripts/adversarial_test.py
 python -B /skills/weekly-skill/scripts/demo.py
 python -B /skills/weekly-skill/scripts/validate.py --input examples/case.json --result /tmp/out/result.json --report /tmp/out/validation.json
 ```

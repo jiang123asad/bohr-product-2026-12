@@ -2,9 +2,10 @@
 
 Turn an objective into a schedulable protocol with controls, sample-size
 arithmetic, resources, timing, decision rules, risks, safety/ethics confirmations
-and three versioned candidate plans. Version 1.1 adds hypothesis-to-evidence
-traceability, validated measurement feedback, auditable revisions and structured
-preflight with optional offline Opentrons simulation.
+and three versioned candidate plans. Version 1.2 strengthens strict numerical/time
+inputs, per-sample scheduling, resource/currency feasibility, design preflight and
+feedback-linked revisions while retaining hypothesis-to-evidence traceability and
+optional offline Opentrons simulation.
 
 ## Run
 
@@ -16,15 +17,17 @@ python -B scripts/validate.py --input /input/case.json --result /app/output/resu
 ```
 
 Python 3.10+; no third-party dependency is required for baseline generation or
-validation. Use `python -B scripts/selftest.py` for the synthetic positive and
-negative regression suite.
+validation. Use `python -B scripts/selftest.py` for the 65-check end-to-end suite
+and `python -B scripts/finalist_regression.py` for 49 focused numerical, unit,
+timing, feedback, revision and contract boundary checks.
 
 ## Measurement-aware revision
 
 `feedback_loop.json` distinguishes independent parameters, measured targets and
 constraints. Supply one flat or nested record per executed configuration, with
-all parameter/target values, optional explicit units and QC status. Incomplete,
-unit-incompatible, out-of-domain and QC-failed rows are rejected. The Skill does
+all parameter/target values, optional explicit units and QC status. Only records
+with explicit `qc_pass=true` are eligible for revision. Incomplete, non-finite,
+unit-incompatible, out-of-domain, pending/planned and QC-failed rows are rejected. The Skill does
 not silently run BayBE or invent a next optimized configuration.
 
 Example `/app/work/protocol_overrides.json`:
@@ -42,8 +45,27 @@ Example `/app/work/protocol_overrides.json`:
 ```
 
 Finalize writes exact before/after JSON-pointer diffs, input hashes, plan impact,
-conclusion scope and the effective revised input. Missing revision reason or
-evidence is an independent-validation error.
+conclusion scope and the effective revised input. Missing revision reason,
+evidence or explicit scope is an independent-validation error. Measurement changes
+must link every accepted row to operator evidence; explicit reviewer requests
+require an action plus changed-path evidence or a reasoned no-change disposition.
+
+## Finalist numerical and feasibility rules
+
+- `alpha`, `power`, `tails`, effect sizes, proportions, quantities and prices are
+  finite numeric scalars. Embedded units, booleans, NaN/Inf, incomplete method
+  pairs and conflicting sample-size methods produce `input_error`, not defaults.
+- Molarity preserves case (`mM` vs `mm`, `µM` vs `µm`). Durations support explicit
+  `s/min/h/d`; bare `duration` remains minutes and `wait_days` remains calendar days.
+- `per_sample=true` multiplies unit duration by candidate `total_n`. Unknown total
+  sample size leaves the schedule unresolved; dependency cycles and negative or
+  incompatible times never yield a duration. Critical paths use execution order.
+- Cost subtotals never stand in for a fully known total. Missing quantity/price,
+  mixed currencies and unavailable resources stay visible. Multi-batch durations
+  are lower bounds until repetition/calendar capacity is confirmed.
+- Hypothesis testability, randomization/blocking/blinding, decision gates, risks,
+  ethics and explicit non-budget constraints are separate preflight checks. No
+  optimizer, laboratory booking or real execution is inferred.
 
 ## Optional Opentrons simulation
 
@@ -92,7 +114,8 @@ New review/feedback artifacts:
 | `scripts/run.py` | protocol engine |
 | `scripts/design.py` | ledger, feedback, revision, graph and preflight logic |
 | `scripts/validate.py` | independent arithmetic/DAG/provenance/preflight checks |
-| `scripts/selftest.py` | synthetic positive and negative end-to-end regressions |
+| `scripts/selftest.py` | 65-check synthetic positive and negative end-to-end suite |
+| `scripts/finalist_regression.py` | 49 focused finalist boundary checks |
 | `scripts/opentrons_simulate.py` | optional offline simulation evidence adapter |
 | `scripts/common.py` | shared utilities |
 | `references/method.md` | formulas, DAG, feedback, revision and simulation rules |

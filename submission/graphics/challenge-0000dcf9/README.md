@@ -20,6 +20,7 @@
 │   ├── run.py             # 主处理
 │   ├── validate.py        # 独立校验（按 SVG/PNG/JPEG 验收）
 │   ├── selftest.py        # 合成端到端与失败回滚回归
+│   ├── adversarial_test.py # 命名空间/CRLF/语法/版本路径等对抗回归
 │   └── demo.py            # 60 秒真实输出演示
 └── examples/              # 合成输入（文本文件）
 ```
@@ -30,10 +31,11 @@
 python -B scripts/run.py --input examples/case.json --out /tmp/out
 python -B scripts/validate.py --input examples/case.json --result /tmp/out/result.json --report /tmp/out/validation.json
 python -B scripts/selftest.py
+python -B scripts/adversarial_test.py
 python -B scripts/demo.py
 ```
 
-演示与完整讲解见 [`ROADSHOW.md`](ROADSHOW.md)。这是本地确定性 SVG 编辑，不是生图模型。
+演示与完整讲解见 [`ROADSHOW.md`](ROADSHOW.md)。演示默认写入新的系统临时目录，可用 `--out` 指定持久目录，避免把 PNG 运行时产物混入提交包。这是本地确定性 SVG 编辑，不是生图模型。
 
 
 ## 输出
@@ -42,7 +44,7 @@ SVG 输入输出 `versions/*.svg`、`figure.svg`、`figure.png`、`diff.patch`�
 
 最终图可用时另交付 `before.png`、`comparison.png`、`comparison.json`；同尺寸前后图另有 `pixel_diff.png`。三联图来自实际 base/final 渲染或解码，差异图以品红标出精确 RGBA 变化，JSON 记录源哈希、尺寸、变化数和 bbox。校验器独立重算这些指标；尺寸不同时明确不生成像素 diff，而非缩放后伪造一致。
 
-属性编辑采用元素/属性白名单和值校验，支持常见 presentation、几何、`d`、`points`、`transform` 与本地 `#id` 引用；拒绝事件属性、外部/活动 URI 和 CSS 拼接。presentation 修改写真实 SVG 属性，并按需同步既有 inline 声明。`replace_with` 和外部素材替换仍不支持。
+属性编辑采用元素/属性白名单和值校验，支持常见 presentation、几何、`d`、`points`、`transform` 与本地 `#id` 引用；拒绝事件属性、外部/活动 URI、CSS 拼接、缺初始 moveto 的 path 和 malformed comma-wsp。presentation 修改写真实 SVG 属性，并按需同步既有 inline 声明；同步时保留无关 CSS 声明的原始字符。UTF-8 SVG 的 CRLF 与未编辑 base 快照也按原字节保留。`replace_with` 和外部素材替换仍不支持。
 
 保护校验失败不提交候选版本；必需编辑失败、渲染/对照生成失败或必需契约字段未映射时整体状态为 `partial`/`error`，不会标成 `ok`。
 

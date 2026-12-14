@@ -4,7 +4,8 @@
 |---|---|---|---|
 | No objective | both case/task empty | `status: empty` | invent a research goal |
 | No hypothesis | no hypothesis field | `to_confirm` template; no direction claim | invent H1 |
-| No effect size/SD | sample-size inputs incomplete | 3×3 sensitivity grid; `partial` | choose one n |
+| No complete effect-size method | no complete Δ/σ, p1/p2 or CV/effect pair | 3×3 sensitivity grid; `partial` | choose one n |
+| Invalid/incomplete numeric method | strict scalar/domain/method-pair checks | `input_error`; no n | silently use defaults |
 | No steps | no procedure | generic phase template, labelled | claim SOP compliance |
 | Missing catalogue | material field absent | `null` + `to_confirm` | invent SKU/vendor |
 | Missing price | unit price absent | `null`, cost partial | estimate a market price |
@@ -20,9 +21,9 @@
 | Measurement missing parameter/target | row-level schema check | reject row; preflight error | update from partial evidence |
 | Measurement unit mismatch | explicit units differ | preserve units; reject row | silently convert or relabel |
 | Measurement outside parameter domain | finite levels/range check | quarantine row; expert review | clamp or call it in-domain |
-| Measurement QC failed/pending | `qc_pass=false`/failed status | exclude from revision evidence | treat as a successful observation |
+| Measurement QC failed/pending/unconfirmed | `qc_pass` is not true or failed/pending status | exclude from revision evidence | treat as a successful observation |
 | No declared parameter/target schema | feedback schema check | reject measurement rows | accept unconstrained numbers |
-| Revision lacks reason/evidence | `_revision` envelope + diff audit | mark incomplete; validator exits 1 | hide or silently apply the edit |
+| Revision lacks reason/evidence/scope or feedback response | `_revision` envelope + diff/link audit | mark incomplete; validator exits 1 | hide or silently apply the edit |
 | Malformed override JSON | parse/object-root check | `status=error`, nonzero exit | silently use the baseline |
 | Duplicate step IDs | graph diagnostic | preflight error; validator exits 1 | rename or overwrite a step |
 | Automation simulation unavailable/missing | adapter/preflight evidence check | disclose confirmation; no execution | fabricate a simulation pass |
@@ -53,9 +54,9 @@
 - a material has an invented-looking catalogue/price with no source;
 - `execution_ready` is true;
 - a ledger references an unknown variable/step/decision or the wrong sample size;
-- an incomplete, unit-incompatible, out-of-domain or QC-failed row was accepted;
+- an incomplete, non-finite, unit-incompatible, out-of-domain or QC-failed/unconfirmed row was accepted;
 - original/effective hashes or the independent revision diff do not match;
-- a changed revision lacks reason/evidence or native change records;
+- a changed revision lacks reason/evidence/conclusion scope, feedback links or native change records;
 - preflight counts/semantics are inconsistent or structural preflight fails;
 - automation evidence status disagrees with independent hash verification;
-- the contract changed.
+- the contract changed, a declared field is unmapped, or its delivered type differs.

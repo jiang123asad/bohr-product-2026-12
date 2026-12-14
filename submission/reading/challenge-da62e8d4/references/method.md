@@ -77,13 +77,15 @@ Every reference gets:
 
 - `value` as float;
 - `tolerance` (default `case.default_tolerance` or 0.05);
-- `tolerance_type` (`relative` default, `absolute`);
+- `tolerance_type` (`relative` default, `absolute`, or `percent`; aliases `rel`,
+  `abs`, `percentage`, `%` are normalized);
 - optional `unit`, `source`, `page`, `paragraph_id`, `quote`.
 
-A per-candidate `reference` overrides the global list for that candidate. Its
-list/dict entries use the same normalization as global references, and effective
-candidate-scoped values are included in the result's reference catalog even when
-no global reference list exists.
+A per-candidate `reference` overrides matching global metrics for that candidate;
+all nonmatching global references remain in its comparison set. A single
+`{"metric": ..., "value": ...}` object and keyed mappings are both accepted.
+Effective candidate-scoped values are included in the result's reference catalog
+even when no global reference list exists.
 
 **Pre-declared:** tolerance must exist before the run; the Skill never widens it
 after seeing a deviation.
@@ -92,9 +94,11 @@ after seeing a deviation.
 
 ```
 abs_error = |observed - reference|
-rel_error = abs_error / max(1e-12, |reference|)
-limit     = tolerance * |reference|   (relative)
-          = tolerance                (absolute)
+rel_error = abs_error / |reference|       (reference != 0)
+          = null                          (reference == 0; undefined)
+limit     = tolerance * |reference|       (relative)
+          = tolerance * |reference| / 100 (percent)
+          = tolerance                     (absolute)
 status    = pass if abs_error <= limit else fail
           = not_reported if observed is None
 ```
@@ -103,7 +107,10 @@ status    = pass if abs_error <= limit else fail
 candidate is `not_reported`, never zero. The computed `limit`, tolerance type and
 `within_tolerance` are explicit. Metrics recovered after a non-zero exit/timeout
 remain in the diagnostic run log but are compared as `not_reported`, so a crashed
-process cannot be classified as reproduced.
+process cannot be classified as reproduced. At a zero reference, a relative or
+percentage tolerance has limit zero: only an exact observation passes, and the
+undefined relative error is reported as `null` with
+`relative_error_defined=false`, rather than using an arbitrary epsilon denominator.
 
 ## 6. Attribution
 

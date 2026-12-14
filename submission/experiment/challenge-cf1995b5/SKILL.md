@@ -102,10 +102,10 @@ Anything marked `to_confirm` is a blocker for execution, not a value to guess.
 
 For each executed configuration, add either a flat BayBE-like row or nested
 `parameters`/`targets`. Include every declared independent parameter and target,
-actual values (not assigned values alone), optional `units` and `qc_pass`. Never
-invent pending or failed measurements. Rows with missing fields, incompatible
-units, out-of-domain parameters or failed QC are quarantined; unresolved domains
-remain an expert confirmation. Constraints are preserved and are not declared
+actual values (not assigned values alone), optional `units` and explicit `qc_pass=true`.
+Never invent pending or failed measurements. Rows with missing/non-finite fields,
+incompatible units, out-of-domain parameters, pending/planned status, failed QC or
+unconfirmed QC are quarantined; unresolved domains remain an expert confirmation. Constraints are preserved and are not declared
 satisfied without a separate check.
 
 Save `/app/work/protocol_overrides.json` with corrected fields (same shape as
@@ -132,8 +132,11 @@ python -B /skills/weekly-skill/scripts/run.py ... --stage finalize --work /app/w
 The three candidate versions are regenerated; no previous answer is reused.
 `revision_log.json` and `result.change_records` retain exact JSON-pointer diffs,
 reason, evidence, before/after plan signatures and conclusion-scope impact.
-Changed inputs without reason/evidence fail independent validation. The
-`effective_case.json` artifact binds the revision to the actual regenerated plan.
+Changed inputs without reason/evidence/explicit conclusion scope fail independent
+validation. Measurement revisions must link each accepted row to evidence, and
+explicit review requests require a changed-path response or reasoned no-change
+disposition. The `effective_case.json` artifact binds the revision to the actual
+regenerated plan.
 This dependency-light Skill does **not** silently fit BayBE or claim an optimized
 recommendation; a separate recommender can consume validated rows and must
 recheck all domains/constraints.
@@ -164,6 +167,8 @@ python -B /skills/weekly-skill/scripts/validate.py \
   --input /input/case.json \
   --result /app/output/result.json \
   --out /app/output
+python -B /skills/weekly-skill/scripts/selftest.py
+python -B /skills/weekly-skill/scripts/finalist_regression.py
 ```
 
 `validate.py` independently checks sample-size arithmetic, DAG/dependency
@@ -193,27 +198,35 @@ remain visible warnings because `execution_ready` is always false.
    - standardised: `2(z... )² / (relative effect / CV)²`;
    - if no effect size/SD/CV: a 3×3 sensitivity grid (CV 0.1/0.2/0.3 × relative
      effect 20/30/50%), not a single fabricated n.
+   Supplied scalars must be finite and within mathematical domains. Embedded units,
+   booleans, NaN/Inf, incomplete method pairs and multiple competing methods return
+   `input_error`; alpha=0.05/power=0.8 defaults apply only when those fields are absent.
 5. **Materials/equipment.** Quantities, units, catalogue and price only from the
-   input. Missing catalogue → `null`; missing price → `null` and the cost is
-   `partial_unknown_prices`. No invented vendor, SKU or quote.
+   input. Missing catalogue → `null`; missing quantity/price or mixed currencies →
+   unknown total cost and `partial_unknown_resource_inputs`. Known subtotals remain
+   visible but are not affordability claims. No invented vendor, SKU or quote.
 6. **Steps and timing.** A dependency DAG; earliest start = max predecessor
-   finish; finish = start + duration + wait. The critical path is the longest
-   path. Durations only from the input; a generic template is labelled.
+   finish; finish = start + effective duration + wait. `per_sample` work is unit
+   duration × candidate total n; critical paths are reported in execution order.
+   Explicit `s/min/h/d` are converted with declared units; bare `duration` is
+   minutes and `wait_days` is calendar days. Unknown total n, invalid dependencies,
+   negative times and incompatible units leave the schedule unresolved.
 7. **Parameter ranges.** From the supplied domains; out-of-range action is
    "stop; do not extrapolate" unless a rule says otherwise.
-8. **Risks/stopping.** Failure modes with detection, mitigation and a stop rule;
-   human escalation for safety events, approval lapse or out-of-range parameters.
+8. **Risks/stopping.** Failure modes with likelihood/impact, detection, mitigation,
+   stop rule and alternative path; unevaluated fields stay `to_confirm`. Human
+   escalation covers safety events, approval lapse or out-of-range parameters.
 9. **Safety/ethics.** Hazards with SDS/PPE/waste; human/animal involvement;
    approval status/ID/consent. Missing approval is a blocking confirmation.
 10. **Data management.** Raw location, naming, backup, access, retention,
     analysis-script version and metadata fields.
-11. **Three versions.** V1 screening (fewer levels/batches), V2 confirmatory
-    (full levels, 2 batches), V3 high-information (more replicates/batches).
-    Compare n, power, duration, known cost, unknown prices and budget; recommend
-    the highest-information version that is within a **known** budget and meets
-    target power. If no version has a fully known in-budget cost (for example a
-    missing vehicle price), default to the confirmatory V2 and disclose the
-    unknown cost rather than treating unknown as affordable.
+11. **Three versions.** V1 screening (one batch), V2 confirmatory (two independent
+    batches), V3 high-information (1.5× n/group/batch, three independent batches).
+    All retain the declared primary arms. Compare n, power, dependency schedule,
+    cost/currency and resource availability; recommend the highest-information
+    version only with a known in-budget cost, target power and no declared resource
+    or deadline conflict. Otherwise select V2 as a disclosed fallback, not as proof
+    of affordability or feasibility.
 12. **Facts vs assumptions.** Every row in `assumptions.csv` is `fact`,
     `assumption` or `to_confirm` with a source and impact. `execution_ready` is
     always `false`; external human authorization is outside this Skill.
@@ -257,8 +270,8 @@ Opentrons simulation are in `references/method.md` sections 12–15.
 | DAG cycle | break/report; timeline not valid |
 | No critical path | report; timeline incomplete |
 | Unit mismatch | keep original; reject the feedback row; no silent conversion |
-| Incomplete/out-of-domain/QC-failed measurement | quarantine row; preflight structural error; do not update from it |
-| Revision without reason/evidence | preserve diff and mark incomplete; independent validator exits 1 |
+| Incomplete/non-finite/out-of-domain/QC-failed-or-unconfirmed measurement | quarantine row; preflight structural error; do not update from it |
+| Revision without reason/evidence/conclusion scope or feedback links | preserve diff and mark incomplete; independent validator exits 1 |
 | Duplicate IDs/unknown dependencies/cycles | preflight error; no critical path for cycles; validator exits 1 |
 | Opentrons package/protocol/runlog missing | explicit unavailable/error evidence; never claim a pass |
 | Opentrons simulation failed | preflight structural error; no hardware execution attempted |

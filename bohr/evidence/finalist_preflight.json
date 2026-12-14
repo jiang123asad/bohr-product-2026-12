@@ -1,0 +1,81 @@
+{
+  "ok": true,
+  "packages": [
+    {
+      "id": "challenge-0000dcf9",
+      "path": "C:\\Users\\江\\.bohrium\\desktop\\prod\\sessions\\6ddf2c7c-e954-487c-9c18-889507dcc51d\\submission\\graphics\\challenge-0000dcf9",
+      "files": 16,
+      "bytes": 233462,
+      "largest_file_bytes": 72764,
+      "frontmatter_keys": [
+        "name",
+        "description",
+        "version",
+        "license",
+        "tags",
+        "triggers",
+        "inputs",
+        "outputs"
+      ],
+      "preflight": "pass"
+    },
+    {
+      "id": "challenge-da62e8d4",
+      "path": "C:\\Users\\江\\.bohrium\\desktop\\prod\\sessions\\6ddf2c7c-e954-487c-9c18-889507dcc51d\\submission\\reading\\challenge-da62e8d4",
+      "files": 16,
+      "bytes": 136516,
+      "largest_file_bytes": 33946,
+      "frontmatter_keys": [
+        "name",
+        "description"
+      ],
+      "preflight": "pass"
+    },
+    {
+      "id": "challenge-44dab433",
+      "path": "C:\\Users\\江\\.bohrium\\desktop\\prod\\sessions\\6ddf2c7c-e954-487c-9c18-889507dcc51d\\submission\\writing\\challenge-44dab433",
+      "files": 18,
+      "bytes": 245795,
+      "largest_file_bytes": 72349,
+      "frontmatter_keys": [
+        "name",
+        "description"
+      ],
+      "preflight": "pass"
+    },
+    {
+      "id": "challenge-cf1995b5",
+      "path": "C:\\Users\\江\\.bohrium\\desktop\\prod\\sessions\\6ddf2c7c-e954-487c-9c18-889507dcc51d\\submission\\experiment\\challenge-cf1995b5",
+      "files": 16,
+      "bytes": 299369,
+      "largest_file_bytes": 92138,
+      "frontmatter_keys": [
+        "name",
+        "description"
+      ],
+      "preflight": "pass"
+    },
+    {
+      "id": "challenge-0467f5db",
+      "path": "C:\\Users\\江\\.bohrium\\desktop\\prod\\sessions\\6ddf2c7c-e954-487c-9c18-889507dcc51d\\submission\\search\\challenge-0467f5db",
+      "files": 15,
+      "bytes": 278455,
+      "largest_file_bytes": 105512,
+      "frontmatter_keys": [
+        "name",
+        "description"
+      ],
+      "preflight": "pass"
+    }
+  ],
+  "limits": {
+    "files": 50,
+    "package_bytes": 2000000,
+    "file_bytes": 500000,
+    "encoding": "UTF-8 text",
+    "required_frontmatter_keys": [
+      "name",
+      "description"
+    ]
+  }
+}

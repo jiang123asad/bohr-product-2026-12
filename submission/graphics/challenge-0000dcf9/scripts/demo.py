@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -37,11 +38,12 @@ def main(argv=None):
     if hasattr(sys.stderr, "reconfigure"):
         sys.stderr.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--out", default=str(PKG / "demo_output"),
-                    help="persistent demo directory (default: package/demo_output)")
+    ap.add_argument("--out", default="",
+                    help="persistent demo directory (default: fresh system temp dir)")
     args = ap.parse_args(argv)
     started = time.monotonic()
-    root = Path(args.out).resolve()
+    root = (Path(args.out).resolve() if args.out else
+            Path(tempfile.mkdtemp(prefix="g03-roadshow-")))
     input_dir = root / "input"
     output = root / "output"
     input_dir.mkdir(parents=True, exist_ok=True)

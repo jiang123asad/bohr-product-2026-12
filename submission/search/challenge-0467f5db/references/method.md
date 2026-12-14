@@ -65,10 +65,11 @@ retain provenance lists. These fields occur on both the representative and its
 
 Primary coverage uses `matchable`; conservative coverage uses `eligible`
 (unmatchable counted as missed); `coverage_all` uses `total` for transparency.
-All three are always reported. `missed` and `baseline_missed` include every
-eligible non-hit, including `unmatchable`; separate `matchable_missed_count` and
-`baseline_matchable_missed_count` preserve the primary-denominator view. Every
-unmatchable row also receives `miss_analysis.category=unmatchable_reference` and
+All three are always reported. Legacy `missed` and `baseline_missed` contain
+matchable misses only; `eligible_missed` and `baseline_eligible_missed` add every
+eligible unmatchable non-hit. Separate matchable/eligible counts preserve both
+views. Every unmatchable row also receives
+`miss_analysis.category=unmatchable_reference` and
 `omission_scope=eligible_unmatchable`. No denominator is computed from retrieved
 records, and supplemental search never changes it.
 
@@ -88,9 +89,11 @@ one another. A retrieval record also keeps `source`, `query_id`, `query`, `field
 
 ### 4.2 Conflict filter and ladder
 
-Before matching, discard every candidate with a different non-empty DOI,
-a different known first-author surname, or a known year difference >1. Then
-select from **all** remaining candidates:
+For title-based matching, discard every candidate with a different non-empty
+persistent identifier, a different known first-author surname, or a known year
+difference >1. Identifier equality is evaluated first and remains a hit even if
+weak metadata conflicts; those conflicts set `needs_review=true` and are listed
+in `metadata_conflicts`. Then select from all conflict-free title candidates:
 
 1. **Identifier exact** — DOI, then PMID, then arXiv. Confidence 0.99.
 2. **Title exact** — normalised title equal, first-author surnames compatible,
@@ -102,9 +105,10 @@ select from **all** remaining candidates:
    applies, so title-only never overrides an author/DOI/year conflict.
 
 A hit keeps up to five matching record ids, the method, source and query. Exact
-identifier wins even when the title differs, but not through a hard metadata
-conflict. Missing author/year can never produce `title_author_year_exact` or the
-higher-confidence fuzzy method.
+identifier wins even when the title differs, with any conflict exposed for review
+rather than silently converting a known record into a miss. Title-only evidence
+never overrides a hard conflict. Missing author/year can never produce
+`title_author_year_exact` or the higher-confidence fuzzy method.
 
 ### 4.3 Best candidate for misses
 
@@ -195,8 +199,8 @@ This is deliberately distinct from a generic “database coverage” excuse.
 
 An eligible reference has no title and no DOI/PMID/arXiv id. This is a
 reference-metadata gap, not evidence of irrelevance and not a query-specific
-causal claim. It remains in `missed`, `baseline_missed`, the eligible denominator
-and `miss_analysis`, with `source=reference_set`, the inspected metadata fields,
+causal claim. It remains in `eligible_missed`, `baseline_eligible_missed`, the
+eligible denominator and `miss_analysis`, with `source=reference_set`, the inspected metadata fields,
 an actionable metadata fix and `omission_scope=eligible_unmatchable`. It cannot be
 resolved by supplemental matching until metadata is supplied.
 
@@ -225,10 +229,12 @@ Outputs:
   at-stop gains/query/round lists apply the stopping prefix without discarding
   later supplied evidence from the full-log view.
 - Every round has `marginal_gain = new_hit_count / denominator` in [0,1]. The
-  first successful round with zero gain stops with `no_new_hits`; the first with
-  gain <0.01 stops with `below_threshold`. Failed, partial or unparsed rounds
-  are not saturation evidence and cannot trigger either stop. Otherwise the
-  decision is `end_of_log`.
+  first successful round with zero gain stops with `no_new_hits`. If no such round
+  occurs, full-log absolute gain <0.01 stops at the final round with
+  `below_threshold`, preserving the historical best implementation's threshold
+  semantics. Failed, partial or unparsed rounds cannot trigger either stop.
+  Otherwise the decision is `end_of_log`. A zero/low-gain stop sets `stop_condition_met=true`
+  but leaves `saturated=null` with `saturation_status=not_established_from_supplied_log`.
 
 A query that returns records already found by main search has `new_hit_count=0`.
 It is not reported as a gain. With an empty denominator, gain/coverage values

@@ -20,7 +20,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 # --------------------------------------------------------------------------- #
 # basic IO
@@ -249,7 +249,8 @@ def deep_find(obj: Any, names: Iterable[str], max_depth: int = 6) -> Any:
                 if str(k).lower() in wanted and v not in (None, "", [], {}):
                     return v
             if depth < max_depth:
-                queue.extend((v, depth + 1) for v in node.values() if isinstance(v, (dict, list)))
+                queue.extend((v, depth + 1) for k, v in node.items()
+                             if str(k).lower() != "output_contract" and isinstance(v, (dict, list)))
         elif isinstance(node, list) and depth < max_depth:
             queue.extend((v, depth + 1) for v in node if isinstance(v, (dict, list)))
     return None
@@ -550,6 +551,11 @@ def normalize_unit(unit: str | None) -> str | None:
     u = unicodedata.normalize("NFKC", str(unit)).strip()
     u = u.replace("μ", "µ").replace("Âµ", "µ").replace("Â", "")
     u = u.replace(" ", "").replace("·", "/").replace("^", "")
+    # Preserve molarity's case before the general lower-case length aliases:
+    # mM (millimolar) is not mm (millimetre), and µM is not µm.
+    molar = {"M": "mol/l", "mM": "mmol/l", "µM": "µmol/l", "uM": "µmol/l", "nM": "nmol/l"}
+    if u in molar:
+        return molar[u]
     low = u.lower()
     low = UNIT_ALIASES.get(low, low)
     if low in {"mg/l", "mg·l-1", "mg.l-1", "mg/l-1"}:
@@ -797,7 +803,8 @@ class ResultBuilder:
     def apply_contract(self, known: dict[str, str] | None = None) -> None:
         known = known or {}
         contract = self.case.get("output_contract")
-        compliance = {"mapped": {}, "unmapped": [], "contract_type": type(contract).__name__ if contract is not None else "none"}
+        compliance = {"mapped": {}, "unmapped": [], "null_fields": [], "type_errors": [],
+                      "contract_type": type(contract).__name__ if contract is not None else "none"}
         if isinstance(contract, dict):
             keys = list(contract.keys())
         elif isinstance(contract, list):
@@ -806,18 +813,45 @@ class ResultBuilder:
             keys = [contract]
         else:
             keys = []
+
+        def matches_type(value, expected) -> bool:
+            if isinstance(expected, dict):
+                expected = expected.get("type")
+            if not isinstance(expected, str):
+                return True
+            name = expected.strip().lower()
+            types = {"object": dict, "array": list, "string": str, "boolean": bool}
+            if name in types:
+                return isinstance(value, types[name])
+            if name in {"number", "integer"}:
+                return isinstance(value, (int, float)) and not isinstance(value, bool) and \
+                    (name != "integer" or int(value) == value)
+            if name == "null":
+                return value is None
+            return True
+
         for key in keys:
             norm = re.sub(r"[^a-z0-9]+", "_", str(key).lower()).strip("_")
-            target = known.get(norm, known.get(str(key), None))
-            if target and target in self.data and self.data[target] not in (None, "", [], {}):
-                self.data[str(key)] = self.data[target]
+            target = known.get(norm) or known.get(str(key))
+            if not target and str(key) in self.data:
+                target = str(key)
+            if not target and norm in self.data:
+                target = norm
+            if target and target in self.data:
+                value = self.data[target]
+                self.data[str(key)] = value
                 compliance["mapped"][str(key)] = target
-            elif target:
-                self.data.setdefault(str(key), None)
-                compliance["mapped"][str(key)] = target
+                if value is None:
+                    compliance["null_fields"].append(str(key))
+                expected = contract.get(key) if isinstance(contract, dict) else None
+                if not matches_type(value, expected):
+                    compliance["type_errors"].append({"field": str(key), "expected": expected,
+                                                      "actual": type(value).__name__})
             else:
-                self.data.setdefault(str(key), None)
+                self.data[str(key)] = None
                 compliance["unmapped"].append(str(key))
+                compliance["null_fields"].append(str(key))
+        compliance["ok"] = not compliance["unmapped"] and not compliance["type_errors"]
         self.data["contract_compliance"] = compliance
 
     def finish(self, status: str, summary: str) -> None:

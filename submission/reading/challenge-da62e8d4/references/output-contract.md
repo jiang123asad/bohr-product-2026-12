@@ -70,7 +70,7 @@ order); comparison rows are grouped by candidate then reference order.
 | `metric` | non-empty |
 | `value` | numeric |
 | `tolerance` | numeric >= 0 |
-| `tolerance_type` | `relative` or `absolute` |
+| `tolerance_type` | `relative`, `absolute`, or `percent` |
 | `source`/`page`/`paragraph_id`/`quote` | optional locator |
 
 ## Comparison cell
@@ -87,7 +87,9 @@ order); comparison rows are grouped by candidate then reference order.
 `status`: `pass`, `fail`, `not_reported`. `observed` is null only for
 `not_reported`. A `pass` must have `abs_error <= limit`; pass/fail cells are only
 valid for a candidate whose run status is `ran`. `limit` is the declared absolute
-threshold after applying relative tolerance when applicable.
+threshold after applying relative or percentage tolerance when applicable. At a
+zero reference, `rel_error=null` and `relative_error_defined=false`; pass/fail
+still uses the declared absolute limit (zero for relative/percentage tolerance).
 
 ## Reproducibility
 

@@ -21,14 +21,16 @@ Requirements: Python 3.10+. Candidate runtimes depend on the supplied method
 1. Reads candidate specs from `case.candidates` / `implementations` / `methods`;
    falls back to `.py/.R/.jl` files under `/input`.
 2. Reads reference metrics from the case or `reference-values.csv`, preserving
-   each row's `tolerance` and `tolerance_type` (`relative` default, `absolute` optional).
+   each row's `tolerance` and `tolerance_type` (`relative`, `absolute`, or `percent`).
 3. Runs each candidate in a freshly recreated isolated directory with a timeout,
    no shell, `PYTHONHASHSEED=0`, single-thread defaults, and optional per-candidate env.
 4. Captures command, exit code, duration, stdout/stderr, and environment
    (Python/platform/CPU/packages/env vars).
 5. Parses finite metrics from stdout `key=value`, JSON, or CSV; first occurrence
    wins and ambiguous suffixes are not guessed.
-6. Compares each metric: absolute/relative error, explicit tolerance limit, pass/fail.
+6. Compares each metric: absolute error, relative error when the reference is nonzero,
+   explicit absolute/relative/percentage tolerance limit, and pass/fail. Candidate
+   overrides replace only matching global metrics and retain every other reference.
    Output from a non-zero/timed-out process cannot count as a pass.
 7. Attributes: missing dependency, timeout, missing file/command, runtime error,
    metric not reported, deviation, cross-candidate difference, shared deviation.
@@ -80,7 +82,9 @@ exit 0, A-only `reproduced`/`ok`, and no-code `not_attempted`. Added regressions
 cover CSV reference/metric ingestion, per-reference and candidate-scoped absolute
 tolerances, quoted command strings, per-candidate timeout/env, stale-work
 contamination, crashed processes that print target values, duplicate/ambiguous
-metric names, persisted validation, and rejection of tampered error fields.
+metric names, persisted validation, and rejection of tampered error fields. Finalist
+regressions cover single-object references, per-metric override merging, percentage
+tolerances, and zero-reference relative-error semantics.
 
 ## Limits
 
@@ -96,7 +100,7 @@ metric names, persisted validation, and rejection of tampered error fields.
 
 ## Maintenance
 
-Version 1.1.0. Add metric formats in `parse_metrics`, attribution rules in
+Version 1.2.0. Add metric formats in `parse_metrics`, attribution rules in
 `attribution_for`, tolerance handling in `compare`; rerun `selftest.py`.
 
 No credentials, no network, no author-specific files.

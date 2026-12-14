@@ -1,0 +1,35 @@
+{
+  "submitted": [
+    {
+      "id": "challenge-0000dcf9",
+      "ok": true,
+      "attempt_id": 161966,
+      "bundle": "C:\\Users\\江\\.bohrium\\desktop\\prod\\sessions\\6ddf2c7c-e954-487c-9c18-889507dcc51d\\work\\bundles_finalist5\\challenge-0000dcf9.zip",
+      "trace": "C:\\Users\\江\\.bohrium\\desktop\\prod\\sessions\\6ddf2c7c-e954-487c-9c18-889507dcc51d\\work\\traces_finalist5\\challenge-0000dcf9.jsonl",
+      "log": "C:\\Users\\江\\.bohrium\\desktop\\prod\\sessions\\6ddf2c7c-e954-487c-9c18-889507dcc51d\\work\\submit_logs_finalist5\\challenge-0000dcf9.log",
+      "seconds": 1.4
+    },
+    {
+      "id": "challenge-da62e8d4",
+      "ok": true,
+      "attempt_id": 161967,
+      "bundle": "C:\\Users\\江\\.bohrium\\desktop\\prod\\sessions\\6ddf2c7c-e954-487c-9c18-889507dcc51d\\work\\bundles_finalist5\\challenge-da62e8d4.zip",
+      "trace": "C:\\Users\\江\\.bohrium\\desktop\\prod\\sessions\\6ddf2c7c-e954-487c-9c18-889507dcc51d\\work\\traces_finalist5\\challenge-da62e8d4.jsonl",
+      "log": "C:\\Users\\江\\.bohrium\\desktop\\prod\\sessions\\6ddf2c7c-e954-487c-9c18-889507dcc51d\\work\\submit_logs_finalist5\\challenge-da62e8d4.log",
+      "seconds": 0.8
+    },
+    {
+      "id": "challenge-cf1995b5",
+      "ok": true,
+      "attempt_id": 161969,
+      "bundle": "C:\\Users\\江\\.bohrium\\desktop\\prod\\sessions\\6ddf2c7c-e954-487c-9c18-889507dcc51d\\work\\bundles_finalist5\\challenge-cf1995b5.zip",
+      "trace": "C:\\Users\\江\\.bohrium\\desktop\\prod\\sessions\\6ddf2c7c-e954-487c-9c18-889507dcc51d\\work\\traces_finalist5\\challenge-cf1995b5.jsonl",
+      "log": "C:\\Users\\江\\.bohrium\\desktop\\prod\\sessions\\6ddf2c7c-e954-487c-9c18-889507dcc51d\\work\\submit_logs_finalist5\\challenge-cf1995b5.log",
+      "seconds": 1.1
+    }
+  ],
+  "not_submitted_quota_exhausted": [
+    "challenge-44dab433",
+    "challenge-0467f5db"
+  ]
+}

@@ -66,10 +66,11 @@ LIMITATION_CUES = [
 
 NEGATIVE_RESULT_CUES = [
     r"\b(?:no|not)\s+(?:significant|detectable|observed|measured|tested|assessed|included|reported|found)\b",
-    r"\b(?:did|does|do|could|can|was|were|is|are)\s+not\s+(?:detect|observe|measure|test|assess|include|find|show|differ|reach|support)\b",
+    r"\bno\s+(?:significant\s+)?(?:difference|effect|association|change|evidence|improvement|reduction|increase)s?\b",
+    r"\b(?:did|does|do|could|can|was|were|is|are)\s+not\s+(?:detect|observe|measure|test|assess|include|find|show|differ|reach|support|improve|reduce|increase|alter|affect)\b",
     r"\b(?:none|neither)\s+(?:of\s+the\s+[^.!?]{0,100}\s+)?(?:showed|show|demonstrated|demonstrate|met|meet|reported|report|differed|differ)\b",
     r"\b(?:negative|null)\s+(?:result|finding|outcome)s?\b",
-    r"(?:阴性结果|无显著|不显著|未见|未发现|未观察到|未检测到|未能|没有(?:发现|观察到|检测到)|不包括|未纳入)",
+    r"(?:阴性结果|无显著|不显著|无差异|无统计学意义|未见|未发现|未观察到|未检测到|未能|没有(?:发现|观察到|检测到|差异)|未(?:改善|提高|降低|减少|增加|改变|达到|支持)|不包括|未纳入)",
 ]
 
 DESIGN_BOUNDARY_CUES = [
@@ -128,6 +129,26 @@ def evidence_match(sentence: str, evidence_text: str) -> dict:
             "shared": shared[:12]}
 
 
+def best_evidence_match(sentence: str, evidence_text: str = "",
+                        evidence_records: list[str] | None = None) -> dict:
+    """Match within individual materials instead of pooling unrelated records.
+
+    Two records that each share one generic word do not jointly establish a
+    limitation or an author's recommended follow-up.  Explicit record text is
+    used by the runtime; the line-wise fallback keeps the older text-only API
+    conservative and deterministic.
+    """
+    if evidence_records is None:
+        texts = [line.strip() for line in (evidence_text or "").splitlines() if line.strip()]
+    else:
+        texts = [text.strip() for text in evidence_records if isinstance(text, str) and text.strip()]
+    if not texts:
+        return {"score": 0.0, "supported": False, "shared": []}
+    matches = [evidence_match(sentence, text) for text in texts]
+    return max(matches, key=lambda match: (
+        bool(match.get("supported")), float(match.get("score", 0)), len(match.get("shared", []))))
+
+
 def sentence_units(text: str) -> list[dict]:
     out = []
     for p_idx, para in enumerate(core.split_paragraphs(text), 1):
@@ -152,7 +173,30 @@ def overgeneralized_spans(sentence: str) -> list[dict]:
     return out
 
 
-def classify_text(text: str, evidence_text: str = "") -> list[dict]:
+def _is_repeated_limitation(tokens: set[str], seen_limitations: list[set[str]]) -> bool:
+    """Require bidirectional overlap before treating two limitations as repeats.
+
+    A later, longer sentence often introduces a new population, comparison or
+    follow-up constraint while sharing most of the earlier limitation's
+    vocabulary.  One-directional 60% overlap deleted that new boundary.  The
+    later sentence must now be mostly covered *and* cover a substantial part of
+    the earlier statement; exact/near duplicates such as the bundled example
+    still satisfy both directions.
+    """
+    if len(tokens) < 3:
+        return False
+    for prior in seen_limitations:
+        if len(prior) < 3:
+            continue
+        shared = len(tokens & prior)
+        if (shared >= 3 and shared / len(tokens) >= 0.75
+                and shared / len(prior) >= 0.60):
+            return True
+    return False
+
+
+def classify_text(text: str, evidence_text: str = "",
+                  evidence_records: list[str] | None = None) -> list[dict]:
     """Return one issue per defensive span, with a keep/remove decision."""
     issues: list[dict] = []
     seen_limitations: list[set[str]] = []
@@ -163,9 +207,8 @@ def classify_text(text: str, evidence_text: str = "") -> list[dict]:
         # A limitation repeated in a later sentence is redundant even when it
         # contains no defensive phrase of its own.
         tokens_sentence = content_tokens(sentence)
-        if (has_any(LIMITATION_CUES, sentence) and len(tokens_sentence) >= 3
-                and any(len(tokens_sentence & prior) >= max(3, int(0.6 * len(tokens_sentence)))
-                        for prior in seen_limitations)):
+        if (has_any(LIMITATION_CUES, sentence)
+                and _is_repeated_limitation(tokens_sentence, seen_limitations)):
             if not any(s["start"] == 0 and s["end"] == len(sentence) for s in spans):
                 spans.append({"start": 0, "end": len(sentence),
                               "text": sentence, "category": "repeated_limitation"})
@@ -177,7 +220,8 @@ def classify_text(text: str, evidence_text: str = "") -> list[dict]:
                 continue
             deduped.append(span)
         for span in deduped:
-            verdict = classify_span(span, sentence, evidence_text, seen_limitations)
+            verdict = classify_span(span, sentence, evidence_text, seen_limitations,
+                                    evidence_records=evidence_records)
             issues.append({
                 "paragraph": unit["paragraph"],
                 "sentence": unit["sentence"],
@@ -199,9 +243,10 @@ def classify_text(text: str, evidence_text: str = "") -> list[dict]:
 
 
 def classify_span(span: dict, sentence: str, evidence_text: str,
-                  seen_limitations: list[set[str]]) -> dict:
+                  seen_limitations: list[set[str]],
+                  evidence_records: list[str] | None = None) -> dict:
     category = span["category"]
-    match = evidence_match(sentence, evidence_text)
+    match = best_evidence_match(sentence, evidence_text, evidence_records)
     limitation_sentence = has_any(LIMITATION_CUES, sentence)
     unverified = has_any(UNVERIFIED_CUES, sentence)
     future = has_any(FUTURE_CUES, sentence)
@@ -210,12 +255,12 @@ def classify_span(span: dict, sentence: str, evidence_text: str,
         r"for (?:samples|patients|adults)|tested conditions)\b|在.*条件下|仅当|适用于",
         sentence, re.IGNORECASE))
     tokens = content_tokens(sentence)
-    repeated = any(len(tokens & prior) >= max(3, int(0.6 * len(tokens))) for prior in seen_limitations)
+    repeated = _is_repeated_limitation(tokens, seen_limitations)
     protected = protected_result_or_boundary(sentence)
 
     # These two local rewrites do not erase the proposition and can therefore
     # be applied even when the same sentence also reports a negative result.
-    if category == "empty_framing":
+    if category in ("empty_framing", "empty_framing_zh"):
         return _verdict("redundant", "empty framing adds no proposition", "", "low")
     if category == "double_hedge":
         return _verdict("redundant", "two modals on one claim; one suffices", collapse_hedge(span["text"]), "low")
@@ -231,6 +276,14 @@ def classify_span(span: dict, sentence: str, evidence_text: str,
         return _verdict("necessary", "negative result or design boundary; retained", span["text"], "low", match)
     if category == "repeated_limitation":
         return _verdict("needs_review", "possible repeated limitation; retained", span["text"], "high", match)
+    # Unknown/unclear statements can be genuine scientific uncertainty.  They
+    # are not "unverified defects" merely because the manuscript says unknown.
+    # Adjacent generic caution/future-work clauses remain eligible for a local
+    # cleanup below, while all other uncertain propositions are retained.
+    if unverified and category not in (
+            "generic_caution", "generic_caution_zh",
+            "generic_future_work", "generic_future_work_zh"):
+        return _verdict("necessary", "genuine unresolved uncertainty; retained", span["text"], "low", match)
     if category == "resource_disclaimer":
         resource = has_any(RESOURCE_LIMITATION_CUES, sentence)
         if match["supported"] and (resource or limitation_sentence):
@@ -250,13 +303,13 @@ def classify_span(span: dict, sentence: str, evidence_text: str,
         if specific_scope:
             return _verdict("necessary", "qualifier is tied to a specific scope condition", span["text"], "low")
         return _verdict("redundant", "vague qualifier without a measurable referent", "", "medium")
-    if category in ("unsourced_alternative", "generic_caution"):
+    if category in ("unsourced_alternative", "generic_caution", "generic_caution_zh"):
         if match["supported"] and (limitation_sentence or match["score"] >= 0.30):
             return _verdict("necessary", "matches a limitation recorded in the materials", span["text"], "low",
                             match)
         return _verdict("redundant", "alternative explanation is not recorded in the materials", "", "medium",
                         match)
-    if category == "generic_future_work":
+    if category in ("generic_future_work", "generic_future_work_zh"):
         if match["supported"] and future:
             return _verdict("necessary", "specific gap is recorded in the materials", span["text"], "low", match)
         return _verdict("redundant", "generic future-work boilerplate without a specified gap", "", "medium",
@@ -301,6 +354,79 @@ def collapse_hedge(text: str) -> str:
     return out
 
 
+def _terminal_punctuation_start(sentence: str) -> int:
+    match = re.search(r"[.!?。！？](?:[\"'”’）】\]]*)\s*$", sentence)
+    return match.start() if match else len(sentence)
+
+
+def _substantive_remainder(text: str) -> bool:
+    """Reject a purpose fragment as the only remainder of clause deletion."""
+    stripped = (text or "").strip(" \t\r\n,，;；:：.!?。！？")
+    if not stripped or re.match(r"^(?:to\b|以(?:便|求)?|用于|为了)", stripped, re.IGNORECASE):
+        return False
+    return bool(content_tokens(stripped) or re.search(r"[A-Za-z\u4e00-\u9fff]", stripped))
+
+
+def _boilerplate_clause_range(sentence: str, issue: dict) -> tuple[int, int] | None:
+    """Return an isolated clause range, or ``None`` for whole-sentence removal.
+
+    Historically every generic-caution/future-work match removed its complete
+    sentence.  That was safe only when the sentence contained no other claim.
+    This helper recognizes explicit clause boundaries and preserves the other
+    proposition.  If no reliable boundary exists, the caller retains the old
+    whole-sentence behaviour for standalone boilerplate.
+    """
+    start, end = issue["span_start"], issue["span_end"]
+    prefix, suffix = sentence[:start], sentence[end:]
+    terminal = _terminal_punctuation_start(sentence)
+
+    # Boilerplate in a trailing clause: keep the preceding finding/condition
+    # and the original terminal punctuation.
+    trailing_patterns = [
+        r"(?:;|；)\s*$",
+        r",\s*(?:but|yet|and|or|so|although|though|while|because|since)\b[^,;；]*$",
+        r"\b(?:and|but|yet|so|although|though|because|since|while)\b[^.;!?。！？]*$",
+        r"，\s*(?:但|但是|然而|不过|而|并且|和|同时|因为|所以)[^，；]*$",
+    ]
+    for pattern in trailing_patterns:
+        match = re.search(pattern, prefix, re.IGNORECASE)
+        if match and _substantive_remainder(prefix[:match.start()]):
+            return match.start(), terminal
+
+    # A comma without an explicit conjunction is safe to isolate only when the
+    # leading clause itself carries a finding, uncertainty or study boundary.
+    comma = re.search(r"[,，]\s*$", prefix)
+    if (comma and _substantive_remainder(prefix[:comma.start()])
+            and (has_any(FINDING_CUES, prefix) or has_any(UNVERIFIED_CUES, prefix)
+                 or protected_result_or_boundary(prefix))):
+        return comma.start(), terminal
+
+    # Boilerplate in a leading clause: remove the clause and its connector,
+    # leaving the substantive following clause.  Purpose-only tails such as
+    # "to validate ..." are explicitly not treated as findings.
+    leading_match = re.match(r"^[,，]\s*(?:(?:but|yet|and|or|although|though|while|because|since)\b\s*|(?:但|但是|然而|不过|而|并且|和|同时|因为|所以)\s*)?", suffix, re.IGNORECASE)
+    if leading_match and (not prefix.strip()
+                          or re.fullmatch(r"(?:although|though|while|because|since|尽管|虽然|由于)\s*", prefix.strip(), re.IGNORECASE)):
+        remainder = suffix[leading_match.end():]
+        if _substantive_remainder(remainder):
+            return 0, end + leading_match.end()
+
+    # The detector may stop before an object/purpose fragment ("to the
+    # decline" or "以验证机制").  If the boilerplate occupies the leading
+    # clause, include that residue through the first explicit clause boundary.
+    leading_with_residue = re.match(
+        r"^[^,，;；]*[,，]\s*(?:(?:but|yet|and|or|although|though|while|because|since)\b\s*|"
+        r"(?:但|但是|然而|不过|而|并且|和|同时|因为|所以)\s*)?",
+        suffix, re.IGNORECASE)
+    if leading_with_residue and (not prefix.strip()
+                                 or re.fullmatch(r"(?:although|though|while|because|since|尽管|虽然|由于)\s*", prefix.strip(), re.IGNORECASE)):
+        remainder = suffix[leading_with_residue.end():]
+        if _substantive_remainder(remainder):
+            return 0, end + leading_with_residue.end()
+
+    return None
+
+
 def apply_issues(paragraph_text: str, issues: list[dict]) -> str:
     """Apply decided edits to one sentence/paragraph without silent fallback deletion.
 
@@ -324,21 +450,37 @@ def apply_issues(paragraph_text: str, issues: list[dict]) -> str:
 
     whole_sentence_categories = {
         "unsourced_alternative", "unsourced_alternative_zh", "generic_caution",
-        "generic_future_work", "generic_future_work_zh", "repeated_limitation",
+        "generic_caution_zh", "generic_future_work", "generic_future_work_zh",
+        "repeated_limitation",
     }
+    edits = []
     for issue in actionable:
         action = issue.get("action") or "remove"
         if action == "remove_unverified":
             return ""
         if action == "remove" and issue.get("category") in whole_sentence_categories:
-            return ""
-
-    edits = []
-    for issue in actionable:
+            if issue.get("category") == "repeated_limitation":
+                return ""
+            clause_range = _boilerplate_clause_range(paragraph_text, issue)
+            if clause_range is None:
+                return ""
+            edits.append((clause_range[0], clause_range[1], ""))
+            continue
         replacement = issue.get("replacement", "")
         edits.append((issue["span_start"], issue["span_end"], replacement))
+
+    # Expanded clause ranges can contain another local defensive span.  Apply
+    # only non-overlapping edits, preferring the widest explicitly authorized
+    # clause so reverse offset patching can never corrupt the source.
+    selected = []
+    for edit in sorted(edits, key=lambda item: item[1] - item[0], reverse=True):
+        start, end, _ = edit
+        if any(start < other_end and other_start < end
+               for other_start, other_end, _ in selected):
+            continue
+        selected.append(edit)
     out = paragraph_text
-    for start, end, repl in sorted(edits, key=lambda x: x[0], reverse=True):
+    for start, end, repl in sorted(selected, key=lambda x: x[0], reverse=True):
         out = out[:start] + repl + out[end:]
     out = re.sub(r"[ \t]{2,}", " ", out)
     out = re.sub(r"[ \t]+([,.;:!?，。；：！？])", r"\1", out)

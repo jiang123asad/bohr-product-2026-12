@@ -262,6 +262,48 @@ Path("metrics.csv").write_text("metric,value\\nrmse,0.0104\\nomp_threads," + os.
                "candidate-reference: reference metadata was dropped")
         validator(inp8, out8, failures, "candidate-reference")
 
+    # A single reference object overrides only its matching global metric.
+    inp9, out9 = tmp / "override" / "input", tmp / "override" / "output"
+    case9 = {"case_id": "synthetic-reference-merge",
+             "candidates": [{"id": "merged", "code": "print('rmse=1.04')\nprint('bias=0.0')\n",
+                             "reference": {"metric": "rmse", "value": 1.0,
+                                           "tolerance": 5, "tolerance_type": "percentage"}}],
+             "reference_values": [
+                 {"metric": "rmse", "value": 1.0, "tolerance": 1, "tolerance_type": "percent"},
+                 {"metric": "bias", "value": 0.0, "tolerance": 0.05, "tolerance_type": "relative"}]}
+    write_input(inp9, case9)
+    rr = engine(inp9, out9, tmp / "override" / "work", failures, "reference-merge")
+    if rr is not None:
+        comparisons = rr.get("comparison") or []
+        by_metric = {c["metric"]: c for c in comparisons}
+        expect(failures, len(comparisons) == 2 and set(by_metric) == {"rmse", "bias"},
+               "reference-merge: candidate override discarded a global metric")
+        expect(failures, by_metric.get("rmse", {}).get("status") == "pass" and
+               by_metric.get("rmse", {}).get("tolerance_type") == "percent",
+               "reference-merge: single-object percent override was not applied")
+        expect(failures, by_metric.get("bias", {}).get("status") == "pass" and
+               by_metric.get("bias", {}).get("rel_error") is None,
+               "reference-merge: zero-reference relative error should be undefined")
+        expect(failures, rr.get("status") == "ok", "reference-merge: all effective metrics should pass")
+        validator(inp9, out9, failures, "reference-merge")
+
+    # A nonzero observation at a zero reference cannot pass a relative tolerance.
+    inp10, out10 = tmp / "zero-relative" / "input", tmp / "zero-relative" / "output"
+    case10 = {"case_id": "synthetic-zero-relative",
+              "candidates": [{"id": "zero", "code": "print('bias=0.01')\n"}],
+              "reference_values": [{"metric": "bias", "value": 0.0,
+                                    "tolerance": 5, "tolerance_type": "percent"}]}
+    write_input(inp10, case10)
+    zr = engine(inp10, out10, tmp / "zero-relative" / "work", failures, "zero-relative")
+    if zr is not None:
+        comparison = (zr.get("comparison") or [{}])[0]
+        expect(failures, comparison.get("status") == "fail" and comparison.get("limit") == 0.0,
+               "zero-relative: nonzero observation passed a zero reference")
+        expect(failures, comparison.get("rel_error") is None and
+               comparison.get("relative_error_defined") is False,
+               "zero-relative: relative error must be null, not an arbitrary 1e-12 ratio")
+        validator(inp10, out10, failures, "zero-relative")
+
     print("SELF-TEST", "PASS" if not failures else "FAIL")
     for f in failures:
         print(" -", f)

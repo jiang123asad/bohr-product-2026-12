@@ -44,19 +44,26 @@ python "/skills/weekly-skill/scripts/validate.py" --input /input/case.json \
 2. **资格分层**：撤稿/显式排除的条目标 `ineligible`；无标题且无标识符的条目标
    `unmatchable`。主分母 `matchable`、保守分母 `eligible`、总分母 `total` 同时报告，
    不隐藏任何一条。
-3. **匹配阶梯**：标识符精确 → 标题+作者+年份精确 → 标题相似度 ≥0.92 模糊 →
-   标题 ≥0.96 但作者/年份缺失的 `needs_review`。每个命中记录方法、置信度、
-   匹配到的记录 id、来源与查询 id。
+3. **匹配阶梯**：DOI/PMID/arXiv 精确命中优先；弱元数据冲突保留命中并标
+   `needs_review`/`metadata_conflicts`。标题匹配仍先排除标识符、作者和年份硬冲突，
+   再按标题+作者+年份精确 → 标题相似度 ≥0.92 模糊 → 标题 ≥0.96 但作者/年份缺失的
+   `needs_review`。每个命中记录方法、置信度、匹配到的记录 id、来源与查询 id。
 4. **基线漏检归因**：在补检之前先对主检索的漏检做归因，类别包括
    `time_window_gap`、`source_unavailable`、`source_gap`、`field_restriction`、
    `query_term_gap`、`title_variant`、`identifier_gap`、`not_retrieved_unknown`。
    每条带 query/field/source/window、缺失词、证据与可执行修复建议。
 5. **补检边际收益**：按输入顺序评估补充查询，每条查询只计入"首次由它命中"的参考；
    `coverage_before`/`after` 使用同一固定分母；逐查询、逐轮、停止规则
-   （`no_new_hits`/`below_threshold`/`end_of_log`）全部输出。补检没有新增就报 0，
+   （`no_new_hits`/`below_threshold`/`end_of_log`）全部输出。`below_threshold`
+   延续历史最佳的全日志增益口径，不因单个早期低增益轮次误停。补检没有新增就报 0，
    不把"又跑了一次"当成改进。
 6. **保留基线结论**：补检填上的漏检仍保留在 `miss_analysis` 中，标
    `resolved_by_supplemental=true`，不会被"最终覆盖率 100%"擦掉。
+7. **双口径兼容**：主 `missed`/`baseline_missed` 保持 matchable 历史口径；
+   `eligible_missed`/`baseline_eligible_missed` 和 `miss_analysis` 额外覆盖 unmatchable
+   eligible 条目，既不漏报，也不悄然改变旧下游字段的含义。
+8. **停止不等于饱和**：零新增/低增益只满足停止规则，`saturated=null` 并说明
+   无法由有限日志证明穷尽；基线来源状态与补检阶段失败严格隔离。
 
 ### 适用条件
 
@@ -65,7 +72,7 @@ python "/skills/weekly-skill/scripts/validate.py" --input /input/case.json \
 
 ## 好效果
 
-平台公开显示分为 **80.0**（2026-12-13 快照；作者排名 4/46，单次排名 5/150）。这是平台对本次提交的自动评分，不是三个固定案例的逐例人工对照，也不等同于相对基础 Agent 的白板增益；平台仍会用自己的固定案例复核。
+平台公开最佳为 **80.0**（attempt `157156`，2026-12-14 快照；作者排名 4/47，单次排名 5/157）。后续四次分别为 78、77.6667、78.3333、77.6667，未覆盖历史最佳。1.2.1 是配额用尽后的兼容性与正确性增强，未进行平台复评；以上是自动评分，不是逐例人工对照或基础 Agent 白板增益。
 
 已实际完成的本地合成自测（`scripts/selftest.py`，明确标注
 `SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER`）：
@@ -73,6 +80,7 @@ python "/skills/weekly-skill/scripts/validate.py" --input /input/case.json \
 | 检查 | 实际结果 |
 |---|---|
 | 端到端自测 | `SELF-TEST PASS`；另覆盖 Crossref/EuropePMC 原始响应、unparsed/failed 状态、跨 query ID、匹配硬冲突、撤稿重复组、at-stop/full-log、空分母与 validator 反假通过 |
+| 决赛兼容回归 | matchable/eligible 双清单、精确 ID 的元数据冲突复核、普通 API message、阶段隔离、JSON Schema required、非饱和语义均通过 |
 | 参考集去重 | 9 条原始 → 8 条唯一（`r1dup` 并入 `r1`） |
 | 资格分母 | 1 条撤稿 → `ineligible`；7 条 `eligible`/`matchable` |
 | 基线覆盖 | 3/7 = 42.86% |
@@ -102,6 +110,6 @@ python "/skills/weekly-skill/scripts/validate.py" --input /input/case.json \
 - `references/method.md`、`output-contract.md`、`failure-modes.md`
 - `examples/mini_case.json`、`expected.md`（合成，明确标注）
 
-版本 1.2.0。不含账号、令牌、API Key；不依赖作者个人文件或手工步骤。
+版本 1.2.1。不含账号、令牌、API Key；不依赖作者个人文件或手工步骤。
 
 公开作品链接已写入 `GITHUB_URL.txt`：https://github.com/jiang123asad/bohr-product-2026-12/tree/main/submission/search/challenge-0467f5db

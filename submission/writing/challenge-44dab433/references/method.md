@@ -12,7 +12,7 @@ A Skill for the revision pass on a finished discussion. It treats every defensiv
 2. Detect defensive spans: empty framing, double hedges, unsourced alternative explanations, generic caution, generic future work, vague qualifiers, resource disclaimers, overgeneralized claims and repeated limitations.
 3. Classify each span against the evidence. A specific design limitation or negative result is `necessary`; an unsourced alternative explanation is `redundant`; an item the materials mark unverified is `unverified`; an ambiguous span is `needs_review`.
 4. Keep every necessary limitation, including one that has no defensive phrase of its own. Add it to the rationale as `retained_limitation` so the author can see it was checked.
-5. Patch only authorized source ranges and never alter locked text. If case/task scopes conflict, use the task scope and return `partial`. Remove redundant spans and repeated limitations sentence by sentence; sentence-level boilerplate is removed whole so no `To validate ...` fragment survives. Collapse double hedges to one modal. Never apply a generic `none`/`all` → `the tested` replacement: retain and flag a universal claim unless an explicit safe scope is available.
+5. Patch only authorized source ranges and never alter locked text. If case/task scopes conflict, use the task scope and return `partial`. Standalone boilerplate is removed whole; when it shares a sentence with a substantive finding or genuine uncertainty, isolate an explicit clause boundary and preserve the other proposition. If no safe boundary exists, retain rather than leave a purpose fragment. Collapse double hedges to one modal. Never apply a generic `none`/`all` → `the tested` replacement: retain and flag a universal claim unless an explicit safe scope is available.
 6. Run a per-sentence multiset fidelity guard: if an edit would remove any occurrence of a repeated or unique number/citation, block the edit and record why. Never trade a datum for smoother prose.
 7. Check that every necessary limitation survives, numbers/citations retain their multiplicities, and all changed bytes lie inside the authorized range and outside locks. `status: ok` requires fidelity, retention and scope/lock checks to pass.
 8. For `--edits`, compare the candidate with the original using absolute source offsets. Reject a no-op, an unapplied proposed edit, a change outside actionable defensive sentences, any retained/flagged-span change, or loss of a necessary limitation. Reconcile accepted final actions and counts; an alternative rewrite records the complete final sentence (`replacement_scope: sentence`). The validator repeats these checks independently and also requires `text == manuscript == revised_manuscript == main_result == revised.md`.
@@ -26,6 +26,23 @@ A Skill for the revision pass on a finished discussion. It treats every defensiv
 | Rewrite | double hedge; a caveat with an explicit safe local rewrite |
 | Fidelity guard | number/citation occurrence multisets before must be contained in after; otherwise block |
 | Status partial | a flagged/needs_review span, an unverified removal, a blocked edit, a scope/lock conflict or a failed retention check |
+
+## Finalist hardening
+
+- Material support is selected within one evidence record, never by pooling generic
+  words from unrelated records. Nested `materials`/`records` containers and files
+  under `materials/` are included without allowing manuscript self-support.
+- Repeated limitations require bidirectional token overlap, so a later sentence
+  that adds a population, comparison or constraint is not deleted as a duplicate.
+- Chinese double hedges, generic caution and future-work phrasing share the same
+  canonical decisions as their English counterparts. Negative-result protection
+  covers explicit no-difference/no-effect statements in both languages.
+- Multiple exact excerpts, paragraph lists, line lists and section selectors in
+  one instruction are unioned. Narrative structural locks resolve to source
+  intervals; their instruction prose is not mistaken for literal manuscript text.
+- Agent revisions may remove whitespace adjacent to an authorized deleted
+  paragraph, but not a neighboring proposition. `counts.blocked` counts blocked
+  rationale rows and is independently recomputed by the validator.
 
 ## Boundaries
 

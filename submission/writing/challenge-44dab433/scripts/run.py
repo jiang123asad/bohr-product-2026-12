@@ -87,28 +87,31 @@ def collect_evidence_records(case: dict, docs: list[core.Doc], manuscript_name: 
         records.append({"material_id": material_id, "text": quote,
                         "quote": quote, "source": source})
 
-    for key in ("materials", "evidence", "research_records", "records",
-                "limitations", "notes", "observations"):
-        val = case.get(key)
-        if isinstance(val, list):
-            for index, item in enumerate(val):
-                if isinstance(item, dict):
-                    text = (item.get("text") or item.get("content") or item.get("note")
-                            or item.get("quote") or "")
-                    material_id = (item.get("id") or item.get("material_id")
-                                   or item.get("name") or f"{key}-{index + 1:02d}")
-                    add(material_id, text, f"case.json:{key}[{index}]")
-                elif isinstance(item, str):
-                    add(f"{key}-{index + 1:02d}", item, f"case.json:{key}[{index}]")
-        elif isinstance(val, dict):
-            text = val.get("text") or val.get("content") or val.get("note") or val.get("quote")
-            add(val.get("id") or val.get("material_id") or key, text, f"case.json:{key}")
+    evidence_keys = ("materials", "evidence", "research_records", "records",
+                     "limitations", "notes", "observations")
+    for node in core._walk_dicts(case):
+        for key in evidence_keys:
+            val = node.get(key)
+            if isinstance(val, list):
+                for index, item in enumerate(val):
+                    if isinstance(item, dict):
+                        text = (item.get("text") or item.get("content") or item.get("note")
+                                or item.get("quote") or "")
+                        material_id = (item.get("id") or item.get("material_id")
+                                       or item.get("name") or f"{key}-{index + 1:02d}")
+                        add(material_id, text, f"case.json:{key}[{index}]")
+                    elif isinstance(item, str):
+                        add(f"{key}-{index + 1:02d}", item, f"case.json:{key}[{index}]")
+            elif isinstance(val, dict):
+                text = val.get("text") or val.get("content") or val.get("note") or val.get("quote")
+                add(val.get("id") or val.get("material_id") or key, text, f"case.json:{key}")
 
     for doc in docs:
         if doc.path == manuscript_name or doc.kind == "json":
             continue
-        if any(h in doc.name.lower() for h in
-               ("evidence", "record", "limitation", "method", "note", "source")):
+        in_materials = bool(doc.path and any(part.casefold() == "materials" for part in Path(doc.path).parts))
+        if (in_materials or any(h in doc.name.lower() for h in
+                ("evidence", "record", "limitation", "method", "note", "source"))):
             add(doc.doc_id, doc.text, doc.path or f"inline:{doc.doc_id}")
     return records
 
@@ -123,11 +126,11 @@ def attach_material_evidence(issues: list[dict], records: list[dict]) -> list[di
     """Annotate decisions with the best available material id and verbatim quote."""
     rows: list[dict] = []
     for issue in issues:
-        best: tuple[tuple[float, int], dict, dict] | None = None
+        best: tuple[tuple[float, float, int], dict, dict] | None = None
         sentence = issue.get("sentence_text") or issue.get("span") or ""
         for record in records:
             match = defensive.evidence_match(sentence, record["text"])
-            rank = (float(match.get("score", 0)), len(match.get("shared", [])))
+            rank = (int(bool(match.get("supported"))), float(match.get("score", 0)), len(match.get("shared", [])))
             if best is None or rank > best[0]:
                 best = (rank, record, match)
         if best is None:
@@ -142,6 +145,9 @@ def attach_material_evidence(issues: list[dict], records: list[dict]) -> list[di
             "material_id": record["material_id"],
             "source": record["source"],
             "quote": record["quote"],
+            "score": match["score"],
+            "supported": bool(match["supported"]),
+            "shared": match["shared"],
             "quote_score": match["score"],
             "quote_supported": match["supported"],
         })
@@ -245,17 +251,20 @@ def _section_spans(manuscript: str, selectors: Any) -> list[tuple[int, int]]:
             headings.append({"start": cursor, "level": len(match.group(1)), "title": title})
         cursor += len(line)
     spans = []
-    for index, heading in enumerate(headings):
-        title = heading["title"].casefold()
-        if not any(selector == title or selector in title for selector in wanted):
-            continue
-        end = len(manuscript)
-        for later in headings[index + 1:]:
-            if later["level"] <= heading["level"]:
-                end = later["start"]
-                break
-        spans.append((heading["start"], end))
-    return spans
+    for selector in wanted:
+        # Exact headings win over substring matches for that selector.  A request
+        # for "Discussion" must not silently authorize "Discussion and Conclusions".
+        exact = [heading for heading in headings if heading["title"].casefold() == selector]
+        selected = exact or [heading for heading in headings if selector in heading["title"].casefold()]
+        for heading in selected:
+            end = len(manuscript)
+            index = headings.index(heading)
+            for later in headings[index + 1:]:
+                if later["level"] <= heading["level"]:
+                    end = later["start"]
+                    break
+            spans.append((heading["start"], end))
+    return _merge_spans(spans)
 
 
 def _merge_spans(spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -269,66 +278,139 @@ def _merge_spans(spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
     return [(a, b) for a, b in merged]
 
 
-def _scope_text(text: str, manuscript: str) -> tuple[list[tuple[int, int]], str | None]:
-    """Parse common explicit paragraph/line/section/excerpt scope syntax."""
-    text = text.strip()
-    if not text:
-        return [], None
-    # Exact source excerpts in code/quotes take precedence over instruction words.
-    excerpts = re.findall(r"`([^`]+)`|\"([^\"\r\n]+)\"|“([^”]+)”", text)
-    for groups in excerpts:
-        excerpt = next((value for value in groups if value), "")
-        spans = _all_occurrences(manuscript, excerpt)
-        if spans:
-            return spans, None
-
-    paragraph_patterns = [
-        r"\b(?:paragraphs?|paras?\.?)\s*(?:nos?\.?\s*)?([0-9]+(?:\s*(?:-|–|—|to|,|and)\s*[0-9]+)*)",
-        r"第\s*([0-9]+(?:\s*(?:-|–|—|至|到|,|，|、|和)\s*[0-9]+)*)\s*段",
-        r"([0-9]+(?:\s*(?:-|–|—|至|到|,|，|、|和)\s*[0-9]+)*)\s*段",
-    ]
-    for pattern in paragraph_patterns:
-        match = re.search(pattern, text, re.IGNORECASE)
-        if match:
-            spans = _paragraph_selection(manuscript, match.group(1))
-            if spans:
-                return spans, None
-            return [], f"requested paragraph scope not found: {match.group(0)}"
-
-    line_match = re.search(r"\blines?\s+([0-9]+(?:\s*(?:-|–|—|to|,|and)\s*[0-9]+)*)",
-                           text, re.IGNORECASE)
-    if line_match:
-        spans = _line_spans(manuscript, line_match.group(1))
-        return (spans, None) if spans else ([], f"requested line scope not found: {line_match.group(0)}")
+def _section_selector(text: str) -> str:
+    """Extract a section title from natural English/Chinese scope or lock prose."""
+    quoted_en = re.search(
+        r"\b(?:the\s+)?[\"'“`]([^\"'”`]+)[\"'”`]\s+section\b",
+        text, re.IGNORECASE)
+    if quoted_en:
+        return quoted_en.group(1).strip()
+    quoted_zh = re.search(r"[\"'“`]([^\"'”`]+)[\"'”`]\s*(?:部分|章节|节)", text)
+    if quoted_zh:
+        return quoted_zh.group(1).strip()
 
     section_match = re.search(
-        r"\bsection\s+(?:named\s+)?[\"'`]?([A-Za-z][A-Za-z0-9 _-]{0,80}?)[\"'`]?(?:\s+only|\s*$|[,.;])",
+        r"(?:^|\b(?:edit|revise|lock|preserve)\s+)section\s+(?:named\s+)?[\"'`]?([A-Za-z][A-Za-z0-9 _-]{0,80}?)[\"'`]?(?:\s+only|\s+unchanged|\s*$|[,.;])",
         text, re.IGNORECASE)
     selector = ""
     if section_match:
         selector = section_match.group(1).strip()
     else:
-        # Also accept the natural wording "only edit the Discussion section".
         trailing_section = re.search(
             r"\b(?:the\s+)?([A-Za-z][A-Za-z0-9 _-]{0,60}?)\s+section\b",
             text, re.IGNORECASE)
         if trailing_section:
             selector = trailing_section.group(1).strip()
-            selector = re.sub(r"^(?:(?:only\s+)?(?:edit|revise)|(?:edit|revise)\s+only)\s+(?:the\s+)?", "",
-                              selector, flags=re.IGNORECASE).strip()
     if selector:
+        selector = re.sub(
+            r"^(?:(?:only\s+)?(?:edit|revise)|(?:edit|revise)\s+only|do\s+not\s+(?:edit|revise)|"
+            r"(?:keep|preserve|leave|lock)(?:\s+the)?)\s+(?:the\s+)?",
+            "", selector, flags=re.IGNORECASE).strip()
+        return re.sub(r"\s+(?:unchanged|verbatim|only)$", "", selector, flags=re.IGNORECASE).strip()
+
+    zh = re.search(r"([\w\u4e00-\u9fff-]{1,60}?)(?:部分|章节|节)(?:\s|$|[，。；,.;])", text)
+    if zh:
+        selector = zh.group(1)
+        selector = re.sub(
+            r"^(?:仅|只)?(?:编辑|修改|修订)|^(?:不得|禁止|不要)?(?:编辑|修改|修订)|"
+            r"^(?:保持|保留|锁定)(?:为原文|原文)?",
+            "", selector).strip(" \t的")
+        return selector
+    return ""
+
+
+def _scope_text(text: str, manuscript: str) -> tuple[list[tuple[int, int]], str | None]:
+    """Parse explicit multi-paragraph/line/section/excerpt scope syntax."""
+    text = text.strip()
+    if not text:
+        return [], None
+    structure_text = re.sub(r"`[^`]+`|\"[^\"\r\n]+\"|“[^”]+”", " ", text)
+    combined_spans: list[tuple[int, int]] = []
+    combined_errors: list[str] = []
+    recognized = False
+
+    # Structural syntax precedes quoted excerpts: in `section "Discussion"`,
+    # Discussion names a section rather than authorizing only the heading bytes.
+    paragraph_patterns = [
+        r"\b(?:paragraphs?|paras?\.?)\s*(?:nos?\.?\s*)?([0-9]+(?:\s*(?:-|–|—|to|,|and)\s*[0-9]+)*)",
+        r"第\s*([0-9]+(?:\s*(?:-|–|—|至|到|,|，|、|和)\s*[0-9]+)*)\s*段",
+        r"([0-9]+(?:\s*(?:-|–|—|至|到|,|，|、|和)\s*[0-9]+)*)\s*段",
+    ]
+    paragraph_spans: list[tuple[int, int]] = []
+    paragraph_errors: list[str] = []
+    paragraph_seen = False
+    for pattern in paragraph_patterns:
+        for match in re.finditer(pattern, structure_text, re.IGNORECASE):
+            paragraph_seen = True
+            selected = _paragraph_selection(manuscript, match.group(1))
+            if selected:
+                paragraph_spans.extend(selected)
+            else:
+                paragraph_errors.append(f"requested paragraph scope not found: {match.group(0)}")
+    if paragraph_seen:
+        recognized = True
+        combined_spans.extend(paragraph_spans)
+        combined_errors.extend(paragraph_errors)
+
+    line_spans: list[tuple[int, int]] = []
+    line_errors: list[str] = []
+    line_seen = False
+    for match in re.finditer(
+            r"\blines?\s+([0-9]+(?:\s*(?:-|–|—|to|,|and)\s*[0-9]+)*)",
+            structure_text, re.IGNORECASE):
+        line_seen = True
+        selected = _line_spans(manuscript, match.group(1))
+        if selected:
+            line_spans.extend(selected)
+        else:
+            line_errors.append(f"requested line scope not found: {match.group(0)}")
+    if line_seen:
+        recognized = True
+        combined_spans.extend(line_spans)
+        combined_errors.extend(line_errors)
+
+    selector = (_section_selector(text) if re.search(
+        r"\bsection\b|部分|章节", structure_text, re.IGNORECASE) else "")
+    if selector:
+        recognized = True
         spans = _section_spans(manuscript, selector)
-        return (spans, None) if spans else ([], f"requested section not found: {selector}")
+        if spans:
+            combined_spans.extend(spans)
+        else:
+            combined_errors.append(f"requested section not found: {selector}")
 
     offset_match = re.search(r"\b(?:character|char|offset)s?\s*(\d+)\s*(?:-|–|—|to)\s*(\d+)",
-                             text, re.IGNORECASE)
+                             structure_text, re.IGNORECASE)
     if offset_match:
+        recognized = True
         start, end = int(offset_match.group(1)), int(offset_match.group(2))
         if 0 <= start <= end <= len(manuscript):
-            return [(start, end)], None
-        return [], f"character scope is outside the manuscript: {start}-{end}"
+            combined_spans.append((start, end))
+        else:
+            combined_errors.append(f"character scope is outside the manuscript: {start}-{end}")
 
-    # A structured scope may simply contain the exact target text.
+    # Collect every exact excerpt on the line, not only the first.  This is
+    # important for one instruction that authorizes several disjoint passages.
+    excerpts = re.findall(r"`([^`]+)`|\"([^\"\r\n]+)\"|“([^”]+)”", text)
+    excerpt_spans: list[tuple[int, int]] = []
+    missing: list[str] = []
+    for groups in excerpts:
+        excerpt = next((value for value in groups if value), "")
+        spans = _all_occurrences(manuscript, excerpt)
+        if spans:
+            excerpt_spans.extend(spans)
+        elif excerpt:
+            missing.append(excerpt)
+    if excerpt_spans or missing:
+        recognized = True
+        combined_spans.extend(excerpt_spans)
+        if missing:
+            combined_errors.append(
+                "requested scope excerpt not found: "
+                + "; ".join(core.truncate(v, 100) for v in missing))
+
+    if recognized:
+        return _merge_spans(combined_spans), "; ".join(dict.fromkeys(combined_errors)) or None
     stripped = text.strip().strip("\"'“”")
     if stripped and stripped in manuscript:
         return _all_occurrences(manuscript, stripped), None
@@ -429,6 +511,11 @@ def _task_sections(task_text: str) -> list[tuple[str, str]]:
     return sections
 
 
+def _is_structural_lock_instruction(text: str) -> bool:
+    return bool(re.search(
+        r"\b(?:paragraphs?|paras?\.?|section)\b|段|部分|章节", text, re.IGNORECASE))
+
+
 def _task_lock_texts(task_text: str) -> list[str]:
     locks: list[str] = []
     lock_heading = re.compile(r"lock|do not edit|keep verbatim|preserve|锁定|不得修改|保持原文|禁止修改", re.IGNORECASE)
@@ -449,13 +536,18 @@ def _task_lock_texts(task_text: str) -> list[str]:
             # creates a false not-found conflict while the real lock is present.
             if re.search(r"`[^`]+`", bullet):
                 continue
+            # Structural instructions are resolved to source intervals by
+            # _task_structural_locks; their prose is not a literal manuscript lock.
+            if _is_structural_lock_instruction(bullet):
+                continue
             value = bullet.strip()
             if ((len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'")
                     or (value.startswith("“") and value.endswith("”"))):
                 value = value[1:-1]
             if value and value not in locks:
                 locks.append(value)
-        if not fenced and not inline and not bullets and body.strip():
+        if (not fenced and not inline and not bullets and body.strip()
+                and not _is_structural_lock_instruction(body)):
             locks.append(body.strip())
     inline_lock = re.compile(
         r"(?im)^\s*(?:locked(?:\s+text)?|do not edit|keep verbatim|锁定文本|不得修改|保持原文)"
@@ -471,6 +563,27 @@ def _task_lock_texts(task_text: str) -> list[str]:
         if value:
             locks.append(value)
     return list(dict.fromkeys(lock for lock in locks if lock.strip()))
+
+
+def _task_structural_locks(task_text: str, manuscript: str) -> tuple[list[tuple[int, int]], list[str]]:
+    """Resolve narrative paragraph/section locks to exact source intervals."""
+    lock_cue = re.compile(
+        r"do\s+not\s+(?:edit|revise)|keep\b[^.\r\n]*\b(?:unchanged|verbatim)|"
+        r"preserve|lock|锁定|不得修改|禁止修改|不要修改|保持原文|保持不变",
+        re.IGNORECASE)
+    spans: list[tuple[int, int]] = []
+    errors: list[str] = []
+    for raw_line in task_text.splitlines():
+        line = re.sub(r"^\s*(?:[-*+]|\d+[.)])\s*", "", raw_line).strip()
+        if not line or line.startswith("#") or not lock_cue.search(line):
+            continue
+        if not _is_structural_lock_instruction(line):
+            continue
+        found, error = _scope_text(line, manuscript)
+        spans.extend(found)
+        if error:
+            errors.append(f"task structural lock could not be resolved: {error}")
+    return _merge_spans(spans), list(dict.fromkeys(errors))
 
 
 def _case_locks(case: dict, manuscript: str) -> tuple[list[tuple[int, int]], list[str]]:
@@ -583,6 +696,9 @@ def build_edit_policy(case: dict, task_text: str, manuscript: str) -> dict:
             locks.extend(found)
         else:
             lock_errors.append(f"task locked text not found verbatim: {core.truncate(text, 120)}")
+    structural_locks, structural_errors = _task_structural_locks(task_text or "", manuscript)
+    locks.extend(structural_locks)
+    lock_errors.extend(structural_errors)
     locks = _merge_spans(locks)
 
     case_spans: list[tuple[int, int]] = []
@@ -618,7 +734,35 @@ def build_edit_policy(case: dict, task_text: str, manuscript: str) -> dict:
 
 def _changed_ranges(before: str, after: str, include_equal: bool = False):
     matcher = difflib.SequenceMatcher(None, before, after, autojunk=False)
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+    opcodes = [list(op) for op in matcher.get_opcodes()]
+    # SequenceMatcher may align a repeated full stop with a deleted sentence's
+    # full stop rather than the preceding sentence's.  The resulting deletion
+    # then appears to include an unrelated byte.  Canonicalize interior pure
+    # deletions towards the longest common prefix, keeping all adjacent equal
+    # opcodes consistent for both audits and final-sentence projection.
+    for index in range(1, len(opcodes) - 1):
+        op = opcodes[index]
+        if op[0] != "delete" or opcodes[index - 1][0] != "equal" or opcodes[index + 1][0] != "equal":
+            continue
+        following = opcodes[index + 1]
+        shift = 0
+        while (op[1] + shift < op[2] + shift
+               and op[2] + shift < len(before)
+               and shift < following[2] - following[1]
+               and before[op[1] + shift] == before[op[2] + shift]):
+            shift += 1
+        if not shift:
+            continue
+        previous = opcodes[index - 1]
+        previous[2] += shift
+        previous[4] += shift
+        op[1] += shift
+        op[2] += shift
+        op[3] += shift
+        op[4] += shift
+        following[1] += shift
+        following[3] += shift
+    for tag, i1, i2, j1, j2 in opcodes:
         if include_equal or tag != "equal":
             yield tag, i1, i2, j1, j2
 
@@ -770,7 +914,18 @@ def revision_target_violations(before: str, after: str, issues: list[dict]) -> l
             merged_targets[-1][1] = max(merged_targets[-1][1], end)
         else:
             merged_targets.append([start, end])
-    targets = [(start, end) for start, end in merged_targets]
+    expanded_targets: list[tuple[int, int]] = []
+    for start, end in merged_targets:
+        # A human/agent revision normally removes the paragraph separator along
+        # with a deleted boilerplate paragraph.  Permit only adjacent source
+        # whitespace here; scope/lock checks still apply independently, and no
+        # neighbouring proposition becomes an authorized target.
+        while start > 0 and before[start - 1].isspace():
+            start -= 1
+        while end < len(before) and before[end].isspace():
+            end += 1
+        expanded_targets.append((start, end))
+    targets = _merge_spans(expanded_targets)
     retained = [_source_range(issue, "span") for issue in issues
                 if _proposed_action(issue) not in ACTIONABLE_ACTIONS]
     retained = [target for target in retained if target is not None]
@@ -1144,7 +1299,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     policy = build_edit_policy(case, ctx.get("task_text") or "", manuscript)
-    issues = decide_issues(defensive.classify_text(manuscript, evidence_text))
+    issues = decide_issues(defensive.classify_text(
+        manuscript, evidence_text,
+        evidence_records=[record["text"] for record in evidence_records]))
     # A protected statement with no defensive phrase of its own is still a
     # decided span: keep it and show that it was checked.
     for unit in defensive.sentence_units(manuscript):
@@ -1241,6 +1398,7 @@ def main(argv: list[str] | None = None) -> int:
     result["diff_text"] = core.unified_diff(manuscript, revised, "original.md", "revised.md")
     result["fidelity"] = fidelity_report(manuscript, revised, issues)
     counts = Counter(row["action"] for row in result["rationale"])
+    blocked_rows = sum(1 for issue in issues if "[blocked:" in issue.get("final_reason", ""))
     result["counts"] = {
         "issues": len(issues),
         "keep": counts.get("keep", 0),
@@ -1248,7 +1406,9 @@ def main(argv: list[str] | None = None) -> int:
         "rewrite": counts.get("rewrite", 0),
         "flag": counts.get("flag", 0),
         "remove_unverified": counts.get("remove_unverified", 0),
-        "blocked": blocked_count + bound_blocked_count,
+        # Count blocked decision rows, not merely the number of sentences in
+        # which a safeguard fired; two spans blocked together are two decisions.
+        "blocked": blocked_rows,
     }
     retained = fidelity_necessary_retained(revised, necessary)
     result["fidelity"]["necessary_limitations"] = {

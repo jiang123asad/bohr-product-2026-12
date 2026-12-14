@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 CHALLENGE_ID = "challenge-0467f5db"
 
 TITLE_KEYS = ("title", "article_title", "paper_title", "document_title", "display_name")
@@ -292,13 +292,25 @@ def explicit_failure(meta, _depth=0) -> bool:
 
 
 def retrieval_error(meta) -> str:
-    """Extract an error string without stringifying Crossref's message object."""
+    """Extract errors without treating ordinary API messages as failures.
+
+    Crossref uses an object-valued ``message`` for successful responses, while
+    other APIs use strings such as "Success" or "No results".  Only an explicit
+    error field, a failed status/flag, or error-like message text is an error.
+    """
     if not isinstance(meta, dict):
         return ""
     error = norm_space(pick(meta, ("error", "error_message"))[0])
     message = meta.get("message")
+    status_raw = norm_space(pick(meta, STATUS_KEYS)[0]).lower().replace(" ", "_").replace("-", "_")
+    failed_status = status_raw in FAIL_STATUSES or STATUS_MAP.get(status_raw) in FAIL_STATUSES
     if not error and isinstance(message, str):
-        error = norm_space(message)
+        text = norm_space(message)
+        error_like = re.search(
+            r"\b(error|failed|failure|exception|timeout|timed out|rate[ _-]?limit|"
+            r"permission|unauthori[sz]ed|forbidden|unavailable|connection)\b", text, re.I)
+        if explicit_failure(meta) or failed_status or error_like:
+            error = text
     response = meta.get("response")
     if isinstance(response, dict):
         nested = norm_space(pick(response, ("error", "error_message"))[0])
@@ -728,8 +740,13 @@ def payload_records(value):
 def has_nonempty_payload(meta):
     if not isinstance(meta, dict):
         return False
-    return any(key in meta and meta[key] not in (None, "", [], {})
-               for key in RECORD_LIST_KEYS + ("message", "resultList"))
+    if any(key in meta and meta[key] not in (None, "", [], {})
+           for key in RECORD_LIST_KEYS + ("resultList",)):
+        return True
+    # A human-readable message is not an opaque record payload. Object/list
+    # messages (notably Crossref's) still require a recognised record path.
+    message = meta.get("message")
+    return isinstance(message, (dict, list)) and message not in ([], {})
 
 
 def make_unit(meta, records, phase, inherited_source="", inherited_status="", round_no=None):
@@ -804,6 +821,7 @@ def parse_retrieval(value, phase="main", inherited_source="", inherited_status="
             "status": norm_status(status_raw or inherited_status, bool(pick(value, RECORD_LIST_KEYS)[0]), error),
             "status_raw": norm_space(status_raw),
             "error": error,
+            "phase": phase,
         })
 
     # Source wrapper with nested queries
@@ -960,9 +978,11 @@ def source_status_rows(units, sources):
         row["records"] += len(unit["records"])
         if unit["query_id"] and unit["query_id"] not in row["queries"]:
             row["queries"].append(unit["query_id"])
-        if unit["status"] not in ("ok", "empty"):
+        if unit["status"] not in ("ok", "empty") and (
+                priority.get(unit["status"], 0) >= priority.get(row["status"], 0)):
             row["status"] = unit["status"]
-            row["error"] = unit["error"]
+            row["status_raw"] = unit["status"]
+            row["error"] = unit["error"] or row["error"]
     return sorted(rows.values(), key=lambda r: r["source"])
 
 
@@ -1049,9 +1069,31 @@ def complete_author_year(ref, rec) -> bool:
     return bool(ref["first_author"] and rec["first_author"] and ref["year"] and rec["year"])
 
 
+def metadata_conflicts(ref, rec):
+    """Return explicit field conflicts; absence of metadata is not a conflict."""
+    conflicts = []
+    for field in ("doi", "pmid", "arxiv_id"):
+        if ref.get(field) and rec.get(field) and ref[field] != rec[field]:
+            conflicts.append(field)
+    if ref.get("title_key") and rec.get("title_key") and ref["title_key"] != rec["title_key"]:
+        conflicts.append("title")
+    if (ref.get("first_author") and rec.get("first_author")
+            and ref["first_author"] != rec["first_author"]):
+        conflicts.append("first_author")
+    if ref.get("year") and rec.get("year") and abs(ref["year"] - rec["year"]) > 1:
+        conflicts.append("year")
+    return conflicts
+
+
 def hard_match_conflict(ref, rec) -> bool:
-    """Metadata conflicts disqualify a candidate before any match ladder step."""
-    if ref["doi"] and rec["doi"] and ref["doi"] != rec["doi"]:
+    """Conflict filter for title matching, not for an equal persistent ID.
+
+    Equal DOI/PMID/arXiv identifiers remain actionable hits even when another
+    field conflicts; the conflict is surfaced for review instead of turning a
+    known record into a miss.  Title-only evidence never overrides a different
+    non-empty identifier or an author/year conflict.
+    """
+    if any(field in metadata_conflicts(ref, rec) for field in ("doi", "pmid", "arxiv_id")):
         return True
     return not author_year_ok(ref, rec, require_author=True)
 
@@ -1061,31 +1103,37 @@ def record_sort_key(rec):
 
 
 def match_ref(ref, units, records_by_id):
-    """Return (status, match_info, best_candidate) after conflict filtering."""
-    candidates = []
+    """Return status/match evidence/closest candidate without hiding conflicts."""
+    all_candidates = []
     for unit in units:
         for rid in unit["record_ids"]:
             if rid in records_by_id:
-                candidates.append(records_by_id[rid])
-    candidates = [r for r in candidates if not hard_match_conflict(ref, r)]
+                all_candidates.append(records_by_id[rid])
 
+    # Persistent identifiers are stronger than possibly stale weak metadata.
+    # Keep the legacy hit semantics, but expose every conflicting field and send
+    # the hit to review instead of silently accepting or rejecting it.
     for kind, value, method in (("doi", ref["doi"], "exact_doi"),
                                 ("pmid", ref["pmid"], "exact_pmid"),
                                 ("arxiv_id", ref["arxiv_id"], "exact_arxiv")):
         if not value:
             continue
-        matches = sorted([r for r in candidates if r.get(kind) == value], key=record_sort_key)
+        matches = sorted([r for r in all_candidates if r.get(kind) == value], key=record_sort_key)
         if matches:
             best = matches[0]
+            conflict_rows = [{"record_id": r["record_id"], "fields": metadata_conflicts(ref, r)}
+                             for r in matches if metadata_conflicts(ref, r)]
             return "hit", {
                 "match_method": method,
                 "matched_record_ids": [r["record_id"] for r in matches[:5]],
                 "match_confidence": 0.99,
-                "needs_review": False,
+                "needs_review": bool(conflict_rows),
+                "metadata_conflicts": conflict_rows,
                 "matched_source": best["source"],
                 "matched_query_id": best["query_id"],
             }, None
 
+    candidates = [r for r in all_candidates if not hard_match_conflict(ref, r)]
     scored = []
     if ref["title_key"]:
         for rec in candidates:
@@ -1150,6 +1198,28 @@ def match_ref(ref, units, records_by_id):
             "source": rec["source"],
             "query_id": rec["query_id"],
         }
+    else:
+        # Preserve a rejected near-title candidate as diagnostic evidence. It is
+        # explicitly marked so attribution cannot mislabel a hard ID conflict as
+        # an ordinary title variant.
+        rejected = [(title_similarity(ref["title"], r["title"]), r)
+                    for r in all_candidates if ref["title_key"] and r["title_key"]]
+        if rejected:
+            sim, rec = max(rejected, key=lambda x: (x[0], x[1]["phase"] == "main",
+                                                   -x[1]["raw_index"], x[1]["record_id"]))
+            if sim < 0.80:
+                return "missed", {}, None
+            best_candidate = {
+                "record_id": rec["record_id"],
+                "title": rec["title"],
+                "title_similarity": sim,
+                "author_match": bool(ref["first_author"] and rec["first_author"] and ref["first_author"] == rec["first_author"]),
+                "year_delta": abs(ref["year"] - rec["year"]) if (ref["year"] and rec["year"]) else None,
+                "source": rec["source"],
+                "query_id": rec["query_id"],
+                "conflict_filtered": True,
+                "metadata_conflicts": metadata_conflicts(ref, rec),
+            }
     return "missed", {}, best_candidate
 
 
@@ -1293,7 +1363,7 @@ def attribute_miss(ref, units, source_rows, best_candidate):
                            missing_terms=missing)
 
     # 5. Title variant
-    if best_candidate and best_candidate["title_similarity"] >= 0.80 and (
+    if best_candidate and not best_candidate.get("conflict_filtered") and best_candidate["title_similarity"] >= 0.80 and (
             best_candidate["author_match"] or (best_candidate["year_delta"] is not None and best_candidate["year_delta"] <= 1)):
         return miss_record(ref, "title_variant", units, best, best_candidate, 0.6,
                            f"closest retrieved record has title similarity {best_candidate['title_similarity']:.2f} "
@@ -1302,11 +1372,19 @@ def attribute_miss(ref, units, source_rows, best_candidate):
                            )
 
     # 6. Identifier gap
-    if not (ref["doi"] or ref["pmid"] or ref["arxiv_id"]) and best_candidate and best_candidate["author_match"]:
+    if (not (ref["doi"] or ref["pmid"] or ref["arxiv_id"]) and best_candidate
+            and not best_candidate.get("conflict_filtered") and best_candidate["author_match"]):
         return miss_record(ref, "identifier_gap", units, best, best_candidate, 0.5,
                            "reference has no DOI/PMID/arXiv id and no title-exact match; identifier-based retrieval cannot find it",
                            "add a persistent identifier to the reference or search its title variant")
 
+    if best_candidate and best_candidate.get("conflict_filtered"):
+        return miss_record(
+            ref, "not_retrieved_unknown", units, best, best_candidate, 0.3,
+            "the closest candidate was not accepted because of explicit metadata conflicts: "
+            + ", ".join(best_candidate.get("metadata_conflicts") or []) +
+            "; no automatic cause beyond that conflict is claimed",
+            "resolve the conflicting identifiers/authors/year manually; do not force a title-only match")
     return miss_record(ref, "not_retrieved_unknown", units, best, best_candidate, 0.3,
                        "the query terms appear to cover the title, but no retrieved record matches; cause is not attributable from the supplied log",
                        "inspect the source index and the exact title; consider a manual check")
@@ -1409,7 +1487,9 @@ def evaluate_supplemental(refs, units, baseline_hits, records_by_id):
         "min_gain": min_gain,
         "gain_unit": "coverage_fraction",
         "gain_range": [0, 1],
-        "saturated": False,
+        "stop_condition_met": False,
+        "saturated": None,
+        "saturation_status": "not_established_from_supplied_log",
     }
     for index, row in enumerate(rounds):
         if not row["stop_evaluable"]:
@@ -1418,13 +1498,17 @@ def evaluate_supplemental(refs, units, baseline_hits, records_by_id):
         if gain == 0:
             stop_index = index
             stop.update({"decision": "stop", "at_round": row["round"],
-                         "reason": "no_new_hits", "saturated": True})
+                         "reason": "no_new_hits", "stop_condition_met": True})
             break
-        if gain < min_gain:
-            stop_index = index
-            stop.update({"decision": "stop", "at_round": row["round"],
-                         "reason": "below_threshold", "saturated": True})
-            break
+    # Preserve the best-scoring implementation's threshold semantics: after no
+    # zero-gain stop, below_threshold is evaluated on total full-log gain, not
+    # on an isolated early round. Failed rounds cannot establish either stop.
+    if (stop["decision"] == "end_of_log" and before is not None and after is not None
+            and after - before < min_gain and rounds
+            and all(row["stop_evaluable"] for row in rounds)):
+        stop_index = len(rounds) - 1
+        stop.update({"decision": "stop", "at_round": rounds[-1]["round"],
+                     "reason": "below_threshold", "stop_condition_met": True})
     if stop["decision"] == "end_of_log":
         if not denominator:
             stop["reason"] = "empty_denominator; saturation gain is undefined"
@@ -1494,6 +1578,7 @@ _RECORD_BY_ID = {}
 
 CONTRACT_CONTAINERS = ("required_fields", "fields", "properties", "required")
 CONTRACT_ALIASES = {
+    "caseid": "case_id",
     "records": "retrieval.records_index",
     "retrievedrecords": "retrieval.records_index",
     "retrievalrecords": "retrieval.records_index",
@@ -1507,10 +1592,11 @@ CONTRACT_ALIASES = {
     "perreferencematches": "references",
     "matchedreferences": "hits",
     "missedreferences": "missed",
-    "omittedreferences": "missed",
-    "omissions": "missed",
+    "omittedreferences": "eligible_missed",
+    "omissions": "eligible_missed",
     "omissionanalysis": "miss_analysis",
     "unmatchablereferences": "unmatchable",
+    "knownreferences": "reference_set",
     "querylog": "retrieval.queries",
     "searchlog": "retrieval.queries",
     "sourcestatus": "retrieval.source_status",
@@ -1522,16 +1608,16 @@ CONTRACT_ALIASES = {
 }
 
 ALIAS_PATTERNS = [
-    (r"case(_id)?$", "case_id"),
-    (r"status|state$", "status"),
+    (r"(?:^|_)case(?:_id)?$", "case_id"),
+    (r"(?:^|_)(?:status|state)$", "status"),
     (r"categor|taxonom", "miss_categories"),
-    (r"denominator|reference_set|known", "reference_set"),
-    (r"supplement|补检|round", "supplemental_search"),
+    (r"denominator|reference_set|(?<![a-z])known(?![a-z])", "reference_set"),
+    (r"supplement|补检|(?<![a-z])rounds?(?![a-z])", "supplemental_search"),
     (r"quer|request|search_log", "retrieval.queries"),
-    (r"miss|omission|gap|漏", "miss_analysis"),
-    (r"hit|match|found", "references"),
+    (r"(?<![a-z])(?:miss(?:ed|es|ing)?|omissions?|gaps?)(?![a-z])|漏", "miss_analysis"),
+    (r"(?<![a-z])(?:hits?|match(?:ed|es|ing)?|found)(?![a-z])", "references"),
     (r"coverage|recall|percent", "coverage"),
-    (r"source|database", "sources"),
+    (r"(?<![a-z])(?:sources?|databases?)(?![a-z])", "sources"),
     (r"evidence|reason|justif", "evidence"),
     (r"uncertain|caveat|limitation", "uncertainty"),
     (r"count|stat", "counts"),
@@ -1540,28 +1626,49 @@ ALIAS_PATTERNS = [
 
 
 def contract_fields(contract):
-    """Yield (key, type/schema specification) without mutating the contract."""
+    """Yield requested fields without treating JSON Schema keywords as fields."""
     if not isinstance(contract, dict):
         return []
     rows = []
-    for key, spec in contract.items():
-        if key in CONTRACT_CONTAINERS or key == "$schema":
-            continue
-        if key == "type" and ("properties" in contract or "required" in contract):
-            continue
-        rows.append((key, spec))
-    for container in CONTRACT_CONTAINERS:
-        value = contract.get(container)
-        if isinstance(value, list):
-            rows.extend((key, None) for key in value if isinstance(key, str))
-        elif isinstance(value, dict):
-            rows.extend((key, spec) for key, spec in value.items() if isinstance(key, str))
+    schema_mode = "properties" in contract or "required" in contract
+    if schema_mode:
+        # Root title/description/$schema/additionalProperties/etc. describe the
+        # schema; only properties and required name requested output members.
+        properties = contract.get("properties")
+        if isinstance(properties, dict):
+            rows.extend((key, spec) for key, spec in properties.items() if isinstance(key, str))
+        required = contract.get("required")
+        if isinstance(required, list):
+            rows.extend((key, None) for key in required if isinstance(key, str))
+        elif isinstance(required, dict):  # legacy non-standard mapping
+            rows.extend((key, spec) for key, spec in required.items() if isinstance(key, str))
+    else:
+        for key, spec in contract.items():
+            if key in CONTRACT_CONTAINERS or key == "$schema":
+                continue
+            rows.append((key, spec))
+        for container in ("required_fields", "fields"):
+            value = contract.get(container)
+            if isinstance(value, list):
+                rows.extend((key, None) for key in value if isinstance(key, str))
+            elif isinstance(value, dict):
+                rows.extend((key, spec) for key, spec in value.items() if isinstance(key, str))
     seen, out = set(), []
     for key, spec in rows:
         if key not in seen:
             seen.add(key)
             out.append((key, spec))
     return out
+
+
+def required_contract_fields(contract):
+    if not isinstance(contract, dict):
+        return []
+    value = contract.get("required") if ("properties" in contract or "required" in contract) \
+        else contract.get("required_fields")
+    if isinstance(value, (list, dict)):
+        return [key for key in value if isinstance(key, str)]
+    return []
 
 
 def contract_declared_type(spec) -> str:
@@ -1612,9 +1719,9 @@ def coerce_contract_type(value, expected):
         if expected == "string" and isinstance(value, (str, int, float, bool)):
             return norm_space(value), True
         if expected == "integer" and not isinstance(value, bool):
-            converted = int(value)
-            if float(value) == converted:
-                return converted, True
+            numeric = float(value)
+            if math.isfinite(numeric) and numeric.is_integer():
+                return int(numeric), True
         if expected == "number" and not isinstance(value, bool):
             converted = float(value)
             if math.isfinite(converted):
@@ -1654,10 +1761,11 @@ def contract_target(key, result):
 
 def apply_contract(contract, result):
     if contract is None:
-        return None, {"present": False, "filled": {}, "unmapped": [], "types": {}, "type_errors": []}
+        return None, {"present": False, "filled": {}, "unmapped": [], "required_unmapped": [],
+                      "types": {}, "type_errors": []}
     if not isinstance(contract, dict):
-        return contract, {"present": True, "filled": {}, "unmapped": [], "types": {},
-                          "type_errors": [], "note": "non-object contract echoed"}
+        return contract, {"present": True, "filled": {}, "unmapped": [], "required_unmapped": [],
+                          "types": {}, "type_errors": [], "note": "non-object contract echoed"}
     filled, unmapped, types, type_errors = {}, [], {}, []
     for key, spec in contract_fields(contract):
         target = contract_target(key, result)
@@ -1672,7 +1780,9 @@ def apply_contract(contract, result):
         types[key] = {"declared": expected or "unspecified", "ok": type_ok}
         if not type_ok:
             type_errors.append({"key": key, "target": target, "expected": expected})
+    required_unmapped = [key for key in required_contract_fields(contract) if key in unmapped]
     return contract, {"present": True, "filled": filled, "unmapped": unmapped,
+                      "required_unmapped": required_unmapped,
                       "types": types, "type_errors": type_errors}
 
 
@@ -1694,13 +1804,21 @@ def self_check(result, refs, records):
     if result["coverage"]["numerator"] > denom:
         errors.append("coverage numerator exceeds denominator")
     expected_missed = {r["ref_id"] for r in refs
-                       if r["included"] and r["status"] in ("missed", "unmatchable")}
+                       if r["included"] and r["matchable"] and r["status"] == "missed"}
     if set(result.get("missed") or []) != expected_missed:
-        errors.append("missed does not contain every eligible non-hit, including unmatchable")
+        errors.append("missed differs from eligible matchable non-hits (legacy scope)")
+    expected_eligible_missed = {r["ref_id"] for r in refs
+                                if r["included"] and r["status"] in ("missed", "unmatchable")}
+    if set(result.get("eligible_missed") or []) != expected_eligible_missed:
+        errors.append("eligible_missed does not contain every eligible non-hit, including unmatchable")
     expected_baseline = {r["ref_id"] for r in refs
-                         if r.get("baseline_status") in ("missed", "unmatchable")}
+                         if r.get("baseline_status") == "missed"}
     if set(result.get("baseline_missed") or []) != expected_baseline:
-        errors.append("baseline_missed does not contain every eligible baseline non-hit")
+        errors.append("baseline_missed differs from eligible matchable baseline non-hits (legacy scope)")
+    expected_baseline_eligible = {r["ref_id"] for r in refs
+                                  if r.get("baseline_status") in ("missed", "unmatchable")}
+    if set(result.get("baseline_eligible_missed") or []) != expected_baseline_eligible:
+        errors.append("baseline_eligible_missed does not contain every eligible baseline non-hit")
     if set(result.get("unmatchable") or []) != {
             r["ref_id"] for r in refs if r["included"] and not r["matchable"]}:
         errors.append("unmatchable list differs from eligible references without match metadata")
@@ -1779,10 +1897,11 @@ def run(case_path: Path, task_path: Path, out_dir: Path) -> dict:
 
     # Attribute every baseline miss before supplemental search, so the omission
     # analysis is not erased when a later round fills the gap.
-    main_source_names = {u["source"] for u in main_units if u["source"]} | {
-        s["source"] for s in source_rows if s["status"] not in ("ok", "empty")
-    }
-    main_source_rows = [s for s in source_rows if s["source"] in main_source_names]
+    # Baseline attribution must not inherit a failure that occurred only in a
+    # later supplemental phase (or a supplemental failure for an otherwise
+    # successful main-phase source of the same name).
+    main_raw_sources = [s for s in sources if s.get("phase", "main") == "main"]
+    main_source_rows = source_status_rows(main_units, main_raw_sources)
     baseline_matchable_misses = [ref for ref in refs if ref.get("baseline_status") == "missed"]
     baseline_unmatchable = [ref for ref in refs if ref.get("baseline_status") == "unmatchable"]
     baseline_misses = [ref for ref in refs
@@ -1833,7 +1952,10 @@ def run(case_path: Path, task_path: Path, out_dir: Path) -> dict:
     matchable = [r for r in eligible if r["matchable"]]
     hits = [r for r in matchable if r["status"] == "hit"]
     matchable_missed = [r for r in matchable if r["status"] == "missed"]
-    missed = [r for r in eligible if r["status"] in ("missed", "unmatchable")]
+    # Legacy top-level missed lists/counts remain matchable-only. The explicit
+    # eligible_* extensions additionally retain every unmatchable omission.
+    missed = matchable_missed
+    eligible_missed = [r for r in eligible if r["status"] in ("missed", "unmatchable")]
     denom = len(matchable)
     denom_eligible = len(eligible)
     coverage = {
@@ -1849,11 +1971,14 @@ def run(case_path: Path, task_path: Path, out_dir: Path) -> dict:
         "absolute_gain": round((len(hits) - len(baseline_hits)) / denom, 4) if denom else None,
         "missed_count": len(missed),
         "matchable_missed_count": len(matchable_missed),
-        "baseline_missed_count": len(baseline_misses),
+        "eligible_missed_count": len(eligible_missed),
+        "baseline_missed_count": len(baseline_matchable_misses),
         "baseline_matchable_missed_count": len(baseline_matchable_misses),
+        "baseline_eligible_missed_count": len(baseline_misses),
         "resolved_by_supplemental": len(resolved),
         "unmatchable_count": len(unmatchable),
         "ineligible_count": len(ineligible),
+        "missed_scope": "eligible matchable references (legacy top-level missed)",
         "omission_scope": "all eligible references, including unmatchable",
         "denominator_origin": "frozen reference set supplied in case.json",
         "denominator_retrieval_dependent": False,
@@ -1887,8 +2012,10 @@ def run(case_path: Path, task_path: Path, out_dir: Path) -> dict:
         "reference_hits": len(hits),
         "reference_missed": len(missed),
         "reference_matchable_missed": len(matchable_missed),
-        "reference_missed_baseline": len(baseline_misses),
+        "reference_eligible_missed": len(eligible_missed),
+        "reference_missed_baseline": len(baseline_matchable_misses),
         "reference_matchable_missed_baseline": len(baseline_matchable_misses),
+        "reference_eligible_missed_baseline": len(baseline_misses),
         "reference_resolved_by_supplemental": len(resolved),
         "retrieved_records": len(records),
         "retrieval_units": len(units),
@@ -1966,7 +2093,7 @@ def run(case_path: Path, task_path: Path, out_dir: Path) -> dict:
         uncertainty.append("No supplemental search was supplied; no marginal-gain improvement is claimed.")
     else:
         uncertainty.append("Supplemental marginal gain is measured against the same fixed denominator, not a new one.")
-        uncertainty.append("Supplemental coverage_after is the full supplied log; coverage_at_stop applies the stop rule. Failed rounds are not saturation evidence.")
+        uncertainty.append("Supplemental coverage_after is the full supplied log; coverage_at_stop applies the stop rule. Failed rounds cannot stop as saturation, and a zero/low-gain stopping rule never proves exhaustive saturation.")
     if any(ref["needs_review"] for ref in refs):
         uncertainty.append("Some matches rely on fuzzy title/author/year evidence and are marked needs_review.")
     uncertainty.append("Matching is lexical; translated titles, severe abbreviations and semantic paraphrases may be missed.")
@@ -2011,7 +2138,9 @@ def run(case_path: Path, task_path: Path, out_dir: Path) -> dict:
         "references": refs,
         "hits": [r["ref_id"] for r in hits],
         "missed": [r["ref_id"] for r in missed],
-        "baseline_missed": [r["ref_id"] for r in baseline_misses],
+        "eligible_missed": [r["ref_id"] for r in eligible_missed],
+        "baseline_missed": [r["ref_id"] for r in baseline_matchable_misses],
+        "baseline_eligible_missed": [r["ref_id"] for r in baseline_misses],
         "resolved_by_supplemental": resolved,
         "unmatchable": [r["ref_id"] for r in unmatchable],
         "ineligible": [r["ref_id"] for r in ineligible],
@@ -2042,7 +2171,8 @@ def run(case_path: Path, task_path: Path, out_dir: Path) -> dict:
         "sources": [{
             "path": str(case_path),
             "sha256": file_sha256(case_path),
-            "status": "ok" if case_path.exists() and not case_error else "missing",
+            "status": ("error" if case_error and case_path.exists() else
+                       ("ok" if case_path.exists() else "missing")),
             "bytes": case_path.stat().st_size if case_path.exists() else 0,
         }],
         "task_brief": norm_space(task_text)[:800],
@@ -2135,7 +2265,8 @@ def run(case_path: Path, task_path: Path, out_dir: Path) -> dict:
     result["notes"] = (
         f"Frozen reference set: {total_unique} unique ({denom_eligible} eligible, {denom} matchable). "
         f"Coverage {len(hits)}/{denom} = {coverage['coverage_matchable']}. "
-        f"{len(missed)} missed across {len(miss_counts)} categor(ies); "
+        f"{len(missed)} matchable missed; {len(eligible_missed)} eligible omissions "
+        f"across {len(miss_counts)} categor(ies); "
         f"supplemental gain: {supplemental.get('absolute_gain') if supplemental.get('performed') else 'not measured'}."
     )
     result["summary"] = result["notes"]

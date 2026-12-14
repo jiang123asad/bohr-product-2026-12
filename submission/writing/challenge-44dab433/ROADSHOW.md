@@ -79,5 +79,6 @@ python scripts/demo.py
 
 - 合成样例：`examples/mini_case.json`，明确标注 `SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER`。
 - 本地自测：`python scripts/selftest.py` → `SELF-TEST PASS`。
-- 公开评分：本轮起始最佳 81.8，attempt 159170（2026-12-13）；本地改动未提交、未重新评分。
+- 对抗回归：`python scripts/regression.py` → 正向 94/94、负向 184/184，共 278 项通过。
+- 公开评分：历史最佳 81.8，attempt 159170（2026-12-14 快照）；当前 1.2.0 改动在配额用尽后完成，未重新评分。
 - 不声称“提升论文质量”或“通过期刊评审”；只报告可复现的编辑结果。

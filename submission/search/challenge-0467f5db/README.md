@@ -46,16 +46,16 @@ python scripts/validate.py --input examples/mini_case.json --result /tmp/coverag
   frozen set and `denominator_retrieval_dependent` is `false`.
 - **Three denominators visible.** `matchable` (primary), `eligible`
   (unmatchable counted as missed), `total` (ineligible included). None is hidden.
-- **Eligible omissions stay visible.** Unmatchable eligible references occur in
-  `missed`, `baseline_missed` and `miss_analysis`; matchable-only miss counts are
-  reported separately.
+- **Eligible omissions stay visible.** Legacy `missed`/`baseline_missed` remain
+  matchable-only; `eligible_missed`/`baseline_eligible_missed` additionally include
+  every unmatchable eligible reference. `miss_analysis` covers all eligible omissions.
 - **Non-destructive duplicate merge.** Complementary fields and authors are merged,
   with `merged_from`, `metadata_variants` and source provenance; non-empty
   representative values are not overwritten.
-- **Conflict-safe match ladder.** First exclude DOI/author/year hard conflicts,
-  then DOI/PMID/arXiv exact → title+author+year exact → fuzzy ≥0.92 → title-only
-  review. Missing author/year cannot yield high-confidence title matches. Every
-  hit has a method and non-empty record ids.
+- **Conflict-safe match ladder.** Persistent-ID equality remains a hit even when
+  weak metadata conflicts; the conflict is exposed as `metadata_conflicts` and
+  `needs_review`. Title-only matching still excludes DOI/PMID/arXiv/author/year
+  conflicts, then uses title+author+year exact → fuzzy ≥0.92 → title-only review.
 - **Miss attribution.** `time_window_gap`, `source_unavailable`, `source_gap`,
   `field_restriction`, `query_term_gap`, `title_variant`, `identifier_gap`,
   `not_retrieved_unknown`; each with a query/field/source/window locator where
@@ -66,8 +66,9 @@ python scripts/validate.py --input examples/mini_case.json --result /tmp/coverag
 - **Honest marginal gain.** Same denominator before/after; a query with zero new
   references is not an improvement; no supplemental log means
   `marginal_gain=null`. `coverage_at_stop` is separate from the full-log
-  `coverage_after`; failed rounds are not saturation and empty denominators are
-  null rather than errors.
+  `coverage_after`; failed rounds cannot stop as saturation, and zero/low gain
+  only meets a stopping rule rather than proving exhaustive saturation. Empty
+  denominators are null rather than errors.
 
 ## Dependencies
 
@@ -110,7 +111,9 @@ real-record matches, wrong contract types and dropped unmatchable omissions. It
 also verifies that the validator rejects a wrong coverage ratio and empty
 `matched_record_ids`, plus no-retrieval/no-supplemental behavior, determinism,
 empty and missing input.
-Current status: `SELF-TEST PASS`.
+Current status: `SELF-TEST PASS`. Version 1.2.1 adds legacy/eligible omission
+compatibility, exact-ID metadata-conflict review, phase-isolated baseline source
+status, JSON-Schema required-field handling, and explicit non-saturation semantics.
 
 ## Maintenance
 

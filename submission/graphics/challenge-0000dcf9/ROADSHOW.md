@@ -58,9 +58,12 @@ ROADSHOW PASS: status=ok, elapsed=...s
 
 ```bash
 python -B scripts/selftest.py
+python -B scripts/adversarial_test.py
 python -B scripts/demo.py
 python -B scripts/run.py --input examples/case.json --out roadshow_check
 python -B scripts/validate.py --input examples/case.json --result roadshow_check/result.json --report roadshow_check/validation.json
 ```
 
 这些均是合成回归，不是官方评分或生图质量证明。
+
+对抗回归额外展示两类不易从普通演示发现的边界：① 同一元素同时改属性/文字、prefix namespace、空文本、既有复杂 inline CSS、CRLF 字节保真；② 非法 path/transform、保护 `#id` 与编辑后区域、顶层父版本、sanitize 后版本文件名碰撞、结构化契约，以及 1×1 到非正方形的 PNG/JPEG 真实格式。测试在临时目录生成并清理全部位图，不把测试产物塞进提交包。

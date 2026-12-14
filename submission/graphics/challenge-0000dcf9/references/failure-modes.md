@@ -10,6 +10,10 @@
 | 事件属性、外部/活动 URI、CSS 拼接或 malformed 几何 | 编辑白名单与值词法校验 | 该 edit 失败；无其他成功 edit 时不提交版本 |
 | 对照尺寸不同 | 实际 before/after 尺寸 | 保留真实三联图，`comparable=false`，不缩放伪造像素 diff |
 | 对照计数/掩膜被篡改 | 独立 RGBA 重算与品红像素计数 | `validate.py` 退出 1 |
+| path 无初始 moveto、负 arc 半径或 malformed comma-wsp | 完整 token/分隔符与参数检查 | 该 edit 失败，不提交 renderer 可能忽略的假成功 |
+| 既有 inline CSS 含 URL/字符串分号 | declaration 级 lexer 与字符保留回归 | 只替换目标 declaration，不重建/截断无关 CSS |
+| 版本 id sanitize 后路径碰撞或大小写碰撞 | 提交前检查本链已用规范化路径 | 整轮 `version_conflict`，保留首个快照与其哈希 |
+| CRLF/CR 被文本 IO 归一化 | 直接解码原始 UTF-8 字节并比较 base 快照 | 未编辑换行不做 universal-newline 转换 |
 | 栅格图无法拼接 | 输入类型检测 | 有界重着色 + RGBA 全通道像素证明 |
 | 渲染/对照失败或契约必需字段 unmapped | 真实文件读取/contract compliance | 整体 status=partial/error，不得为 ok |
 

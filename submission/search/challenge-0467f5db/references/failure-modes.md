@@ -64,7 +64,7 @@ retrieval results.** Every other failure follows from that.
 | Same reference hit by two supplemental queries | Counted once, for the first query in order |
 | Supplemental source failed | Its records are absent; gain is not claimed; source status is visible; the failed round is not saturation |
 | Supplemental rounds out of order | Queries processed in input order; `round` copied for aggregation and stop views use round order |
-| Any successful round gain < 0.01 | Stop rule `below_threshold`; gain is `new_hit_count / denominator` in [0,1] |
+| Full-log absolute gain < 0.01, with no earlier zero-gain stop | Stop rule `below_threshold` at the final round; per-round gains remain `new_hit_count / denominator` in [0,1] |
 | Hits occur after an earlier stop round | `coverage_at_stop` excludes them; `coverage_after`/`full_log` retain the separately labelled full-log result |
 | Empty supplemental denominator | Coverage/gain values null, `end_of_log` rather than saturation, Markdown rendering does not divide by zero |
 

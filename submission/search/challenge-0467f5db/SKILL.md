@@ -73,7 +73,8 @@ Schema variability handled by the script:
 `result.json` always contains `case_id`, `challenge_id`, `status`,
 `output_contract`, `summary`, `reference_set`, `counts`, `coverage`,
 `miss_categories`, `miss_analysis`, `references`, `hits`, `missed`,
-`baseline_missed`, `resolved_by_supplemental`, `retrieval`,
+`baseline_missed`, `eligible_missed`, `baseline_eligible_missed`,
+`resolved_by_supplemental`, `retrieval`,
 `supplemental_search`, `evidence`, `uncertainty`, `missing`, `sources`,
 `artifacts`, `change_records`, `validation`.
 
@@ -149,8 +150,10 @@ When performed:
 - `absolute_gain` is `after - before`; `relative_gain` is the fraction of
   remaining misses closed;
 - `stop_rule` says `no_new_hits`, `below_threshold` or `end_of_log`; failed,
-  partial and unparsed rounds are not saturation evidence. Empty denominators
-  produce null ratios, not a crash or a saturation claim.
+  partial and unparsed rounds cannot trigger a stop. `stop_condition_met` records
+  the deterministic budget/heuristic decision, while `saturated=null` and
+  `saturation_status=not_established_from_supplied_log` avoid claiming exhaustive
+  saturation from a zero/low-gain prefix. Empty denominators produce null ratios.
 
 A supplemental query that returns records but no new references has a gain of
 zero. It is not reported as an improvement.
@@ -164,11 +167,18 @@ python "/skills/weekly-skill/scripts/validate.py" \
   --report /app/output/validation.json
 ```
 
-Exit code 0 means no structural errors. It recomputes the reference set, raw
-record projection, duplicate metadata merges, baseline/final match decisions and
-reference ID lists. It rejects injected records and unrelated real-record matches,
-checks every baseline eligible omission, supplemental arithmetic, declared contract
-types and explicit `records`/`match` aliases, and verifies hashes/contracts.
+Exit code 0 means no structural errors. A separate process recomputes the frozen
+reference set, raw record projection, duplicate metadata merges, baseline/final
+match decisions, reference ID lists, source/query status, complete supplemental
+sequence and stop prefix. It rejects injected records, unrelated real-record
+matches, edited miss evidence and inconsistent contract aliases; hashes are
+computed locally in the validator. Historical 1.0/1.1/1.2.0 outputs use explicit
+version gates for fields/scopes introduced later.
+
+This is raw-input validation, not an independent scientific oracle: normalisation
+and matching rules are shared with `run.py` to avoid contradictory decisions.
+`selftest.py` therefore adds fixed, manually specified adversarial expectations
+for shared-rule failure modes instead of relying only on self-agreement.
 
 ### 6. Self-test
 
@@ -205,29 +215,38 @@ Eligibility:
 
 `unmatchable` = eligible but no title and no DOI/PMID/arXiv id. It stays in the
 conservative denominator (`eligible`) and is excluded only from the primary
-`matchable` denominator. It also stays in `missed`, `baseline_missed` and
-`miss_analysis` as `unmatchable_reference`; separate matchable-only miss counts
-avoid mixing the two scopes. No reference silently disappears.
+`matchable` denominator. Legacy `missed`, `baseline_missed`, `missed_count` and
+`baseline_missed_count` remain matchable-only. New `eligible_missed`,
+`baseline_eligible_missed` and corresponding `*_eligible_missed_count` fields,
+together with `miss_analysis.category=unmatchable_reference`, retain every
+eligible omission without silently changing the old field scope.
 
 ### 2. Matching ladder
 
-First exclude candidates with different non-empty DOIs, conflicting known first
-authors, or known years more than one apart. Then select from all remaining
-candidates, in order:
+Equal persistent identifiers are evaluated first. An exact DOI/PMID/arXiv match
+is not discarded because a title, author or year is stale; conflicting fields
+are listed in `references[*].metadata_conflicts` and `needs_review=true`. A
+different non-empty identifier still blocks a purely title-based match.
+
+After exact-ID matching, exclude title candidates with different non-empty
+identifiers, conflicting known first authors, or known years more than one
+apart. Then select from all remaining candidates:
 
 | Method | Condition | Confidence |
 |---|---|---:|
-| `exact_doi` | normalised DOI equal | 0.99 |
-| `exact_pmid` | PMID equal | 0.99 |
-| `exact_arxiv` | arXiv id (version stripped) equal | 0.99 |
+| `exact_doi` | normalised DOI equal | 0.99; conflicts require review |
+| `exact_pmid` | PMID equal | 0.99; conflicts require review |
+| `exact_arxiv` | arXiv id (version stripped) equal | 0.99; conflicts require review |
 | `title_author_year_exact` | normalised title equal, compatible first-author/year, with author and year present on both sides | 0.95 |
 | `title_author_year_fuzzy` | title similarity ≥0.92 (SequenceMatcher or token Jaccard), author/year present and compatible | 0.80–0.96 |
 | `title_only_needs_review` | title similarity ≥0.96 but author or year missing on one side | 0.70, `needs_review` |
 
 A hit records every matching record id, the method, the source and query, and
 whether review is needed. Missing author/year cannot yield a high-confidence
-title-author-year match. Title-only review uses the same DOI/author/year hard
-conflict filter as every other method.
+title-author-year match. Title-only review never overrides a hard identifier/
+author/year conflict. A rejected near-title candidate (similarity ≥0.80) keeps
+its `conflict_filtered` and `metadata_conflicts` diagnostics; unrelated records
+are not promoted to `best_candidate`.
 
 No match → `missed`; the closest record is kept as `best_candidate` with its
 similarity, author match, year delta, source and query.
@@ -282,9 +301,9 @@ baseline and matches a supplemental unit becomes a `new_hit` for that query.
 - `per_round`: aggregated new hits and queries.
 - `absolute_gain = (hits_after - hits_before) / denominator`.
 - `relative_gain = absolute_gain / (1 - coverage_before)` when baseline < 1.
-- `stop_rule`: `no_new_hits` at the first successful zero-gain round,
-  `below_threshold` at the first successful round gain <0.01, otherwise
-  `end_of_log`. Failed/partial/unparsed rounds never trigger saturation.
+- `stop_rule`: `no_new_hits` at the first successful zero-gain round;
+  otherwise `below_threshold` when full-log absolute gain <0.01 after all rounds,
+  otherwise `end_of_log`. Failed/partial/unparsed rounds never trigger saturation.
 - `coverage_at_stop` reports the stop prefix; `coverage_after` and `full_log`
   report all supplied rounds. Empty denominators produce null ratios.
 
@@ -310,11 +329,13 @@ number is a finding, not a processing failure.
 | `case.json` missing | `status=error`; no reference set invented; `missing` says why. |
 | No reference set | `coverage=null`; `status=partial` if retrieval exists, `empty` otherwise. The retrieval count is **never** used as a denominator. |
 | Empty reference list | `status=empty`; no coverage. |
-| Reference has no title/identifier | `unmatchable`; kept in `eligible`, `missed`, `baseline_missed` and `miss_analysis`; excluded from `matchable`; listed in `missing`. |
+| Reference has no title/identifier | `unmatchable`; kept in `eligible`, `eligible_missed`, `baseline_eligible_missed` and `miss_analysis`; excluded from legacy matchable-only `missed` and `matchable`; listed in `missing`. |
 | Duplicate reference (DOI or title) | Merged; complementary metadata and merge provenance retained; raw count and duplicate group preserved. |
 | Retracted/ineligible reference | `ineligible`, excluded from `matchable` and `eligible`; reason recorded. |
-| No retrieval log | Coverage 0 with `status=partial`; every eligible reference becomes a miss with `not_retrieved_unknown` and “no query log” evidence. |
-| Source timeout/403 | Source status row; `source_unavailable` for references indexed there; `status=partial`. |
+| No retrieval log | Coverage 0 with `status=partial`; every matchable eligible reference gets `not_retrieved_unknown` and “no query log” evidence; unmatchable rows retain their explicit metadata-gap category. |
+| Source timeout/403 | Source status row; `source_unavailable` for references indexed there in the same baseline phase; `status=partial`. |
+| Supplemental-only source failure | Kept in overall source status; never relabels a baseline `source_gap` as a baseline failure. |
+| Ordinary `message: Success` / `No results` | Not an error; explicit empty records remain `empty`, while genuinely opaque nonempty payloads remain `unparsed`. |
 | Query with zero results | Kept as a query unit so it can be the named cause of a miss. |
 | Reference year missing | No time-window attribution; other categories apply. |
 | No supplemental queries | `performed=false`, `marginal_gain=null`; no improvement claim. |
@@ -373,4 +394,4 @@ examples/mini_case.json   synthetic input
 examples/expected.md      synthetic expected output
 ```
 
-Version 1.2.0. Python 3.10+; standard library only.
+Version 1.2.1. Python 3.10+; standard library only.

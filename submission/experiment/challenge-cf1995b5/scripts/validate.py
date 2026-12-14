@@ -7,6 +7,7 @@ import json
 import math
 import sys
 from pathlib import Path
+from statistics import NormalDist
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common as C  # noqa: E402
@@ -14,6 +15,35 @@ import design as D  # noqa: E402
 import run as R  # noqa: E402
 
 CHALLENGE_ID = "challenge-cf1995b5"
+ND = NormalDist()
+
+
+def independent_n_mean(delta, sd, alpha, power, tails, population=None):
+    if any(v is None for v in (delta, sd, alpha, power, tails)) or not (0 < alpha < 1 and 0 < power < 1):
+        return None
+    if tails not in (1, 2) or delta <= 0 or sd <= 0:
+        return None
+    za = ND.inv_cdf(1 - alpha / tails)
+    zb = ND.inv_cdf(power)
+    raw = 2 * (za + zb) ** 2 * sd ** 2 / delta ** 2
+    n = math.ceil(raw)
+    if population is not None:
+        n = math.ceil(n / (1 + (n - 1) / population))
+    return max(2, n)
+
+
+def independent_n_proportion(p1, p2, alpha, power, tails):
+    if any(v is None for v in (p1, p2, alpha, power, tails)) or not (0 < alpha < 1 and 0 < power < 1):
+        return None
+    if tails not in (1, 2) or not 0 <= p1 <= 1 or not 0 <= p2 <= 1 or p1 == p2:
+        return None
+    pbar = (p1 + p2) / 2
+    null_var = 2 * pbar * (1 - pbar)
+    alt_var = p1 * (1 - p1) + p2 * (1 - p2)
+    if null_var <= 0 or alt_var <= 0:
+        return None
+    za, zb = ND.inv_cdf(1 - alpha / tails), ND.inv_cdf(power)
+    return max(2, math.ceil((za * math.sqrt(null_var) + zb * math.sqrt(alt_var)) ** 2 / (p1 - p2) ** 2))
 
 
 def main(argv=None) -> int:
@@ -41,6 +71,8 @@ def main(argv=None) -> int:
         return 1
     res = C.read_json(rp)
     out = Path(args.out)
+    effective_path = out / "effective_case.json"
+    effective_case = C.read_json(effective_path) if effective_path.exists() else case
     check("case-id", str(res.get("case_id")) == str(case.get("case_id") or case.get("id") or "unknown"),
           f"{res.get('case_id')} vs {case.get('case_id')}")
     check("challenge-id", res.get("challenge_id") == CHALLENGE_ID, str(res.get("challenge_id")))
@@ -49,6 +81,14 @@ def main(argv=None) -> int:
         check("contract", res.get("output_contract") == case.get("output_contract"), "contract changed")
     else:
         check("contract", res.get("output_contract") is None)
+    if case.get("output_contract") is not None:
+        compliance = res.get("contract_compliance") or {}
+        check("contract-delivery", compliance.get("ok") is True,
+              f"unmapped={compliance.get('unmapped')}; type_errors={compliance.get('type_errors')}")
+        contract = case.get("output_contract")
+        keys = list(contract) if isinstance(contract, dict) else contract if isinstance(contract, list) else [contract]
+        for key in keys:
+            check(f"contract-field:{key}", key in res, "declared output field missing")
 
     for art in res.get("artifacts") or []:
         p = out / art["path"]
@@ -57,27 +97,68 @@ def main(argv=None) -> int:
             check(f"artifact-hash:{art['path']}", C.sha256_file(p) == art["sha256"], "hash mismatch")
 
     if res.get("status") in {"ok", "partial"}:
-        for f in ("protocol.md", "protocol.json", "effective_case.json", "sample_size.json", "timeline.json", "variables.csv",
-                  "controls.csv", "steps.csv", "materials.csv", "risks.csv", "assumptions.csv", "candidates.csv",
-                  "design_ledger.json", "feedback_loop.json", "revision_log.json", "revision.md",
-                  "preflight.json", "preflight.md"):
+        required_files = ("protocol.md", "protocol.json", "effective_case.json", "sample_size.json", "timeline.json", "variables.csv",
+                          "controls.csv", "steps.csv", "materials.csv", "equipment.csv", "risks.csv", "stopping_rules.json",
+                          "safety.json", "data_management.md", "assumptions.csv", "candidates.csv",
+                          "design_ledger.json", "feedback_loop.json", "revision_log.json", "revision.md",
+                          "preflight.json", "preflight.md")
+        for f in required_files:
             check(f"file:{f}", (out / f).exists(), f"{f} missing")
+        artifact_paths = {str(a.get("path")).replace("\\", "/") for a in res.get("artifacts") or []}
+        for f in required_files:
+            check(f"artifact-listed:{f}", f in artifact_paths, f"{f} exists but is not bound by a result artifact hash")
+        candidate_artifacts = [p for p in artifact_paths if p.startswith("candidate_plans/V") and p.endswith(".md")]
+        check("candidate-artifacts", len(candidate_artifacts) == 3, str(candidate_artifacts))
         proto = res.get("protocol") or {}
         ss = res.get("sample_size") or {}
+        disk_protocol = C.read_json(out / "protocol.json") if (out / "protocol.json").exists() else {}
+        check("protocol-artifact-consistency", proto == disk_protocol, "result.protocol differs from protocol.json")
+        disk_ss = C.read_json(out / "sample_size.json") if (out / "sample_size.json").exists() else {}
+        check("sample-size-artifact-consistency", ss == disk_ss == proto.get("sample_size"),
+              "result/protocol/sample_size.json disagree")
+        for key, filename in (("design_ledger", "design_ledger.json"), ("feedback_loop", "feedback_loop.json"),
+                              ("revision", "revision_log.json"), ("preflight", "preflight.json")):
+            disk_value = C.read_json(out / filename) if (out / filename).exists() else None
+            check(f"artifact-consistency:{filename}", res.get(key) == disk_value == proto.get(key),
+                  f"result/protocol/{filename} disagree")
         check("objective", bool(proto.get("objective")), "empty objective")
         check("execution-not-claimed", proto.get("execution_ready") is False, "execution_ready must be false")
         check("three-versions", len(res.get("candidates") or []) == 3, str(len(res.get("candidates") or [])))
         check("one-recommended", sum(1 for x in res.get("candidates") or [] if x.get("recommended")) == 1,
               "recommended count != 1")
-        # independent sample-size arithmetic
+        # Independent sample-size arithmetic (formulas are reimplemented here,
+        # rather than calling the generator's n helpers).
+        check("sample-alpha-domain", isinstance(ss.get("alpha"), (int, float)) and 0 < ss["alpha"] < 1,
+              str(ss.get("alpha")))
+        check("sample-power-domain", isinstance(ss.get("power"), (int, float)) and 0 < ss["power"] < 1,
+              str(ss.get("power")))
+        check("sample-tails-domain", ss.get("tails") in {1, 2}, str(ss.get("tails")))
+        n_value = ss.get("n_per_group")
+        check("sample-n-domain", n_value is None or (isinstance(n_value, int) and n_value >= 1), str(n_value))
+        check("sample-input-error-semantics", ss.get("status") != "input_error" or
+              (n_value is None and bool(ss.get("errors"))), "invalid sample inputs were hidden")
+        inp = ss.get("inputs") or {}
         if ss.get("method") == "two_group_mean":
-            inp = ss.get("inputs") or {}
-            n = R.n_two_group(inp.get("delta"), inp.get("sd"), ss.get("alpha", 0.05), ss.get("power", 0.8),
-                              ss.get("tails", 2), inp.get("population_size"))
-            check("sample-size-arithmetic", n == ss.get("n_per_group"), f"{n} vs {ss.get('n_per_group')}")
+            n = independent_n_mean(inp.get("delta"), inp.get("sd"), ss.get("alpha"), ss.get("power"),
+                                   ss.get("tails"), inp.get("population_size"))
+            check("sample-size-arithmetic", n == n_value, f"{n} vs {n_value}")
+        elif ss.get("method") == "two_proportion":
+            n = independent_n_proportion(inp.get("p1"), inp.get("p2"), ss.get("alpha"), ss.get("power"), ss.get("tails"))
+            check("sample-size-arithmetic", n == n_value, f"{n} vs {n_value}")
+        elif ss.get("method") == "two_group_standardised":
+            n = independent_n_mean(inp.get("standardised_delta"), 1.0, ss.get("alpha"), ss.get("power"),
+                                   ss.get("tails"), inp.get("population_size"))
+            check("sample-size-arithmetic", n == n_value, f"{n} vs {n_value}")
+        expected_arms = max(1, len(D.as_list(effective_case.get("arms") or effective_case.get("groups"))) or 2)
+        check("sample-total-arithmetic", (ss.get("total_n") is None and n_value is None) or
+              (n_value is not None and ss.get("total_n") == n_value * expected_arms),
+              f"total={ss.get('total_n')}; n={n_value}; arms={expected_arms}")
         if ss.get("sensitivity"):
             for row in ss["sensitivity"]:
-                n = R.n_two_group(row["relative_effect"] / row["cv"], 1.0, ss.get("alpha", 0.05), ss.get("power", 0.8), ss.get("tails", 2))
+                relative = row.get("relative_effect")
+                if row.get("relative_effect_unit") in {"percent", "%", "percentage"}:
+                    relative = relative / 100
+                n = independent_n_mean(relative / row["cv"], 1.0, ss.get("alpha"), ss.get("power"), ss.get("tails"))
                 check(f"grid:{row['cv']}:{row['relative_effect']}", n == row["n_per_group"], f"{n} vs {row['n_per_group']}")
         # timeline DAG and critical path
         steps = proto.get("steps") or []

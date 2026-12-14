@@ -13,10 +13,11 @@
 ### 版本解析
 - 按输入 rounds 顺序建立 base → 每轮编辑的链，每轮显式父版本必须存在且等于 current。
 - 每轮记录输入版本、输出版本、请求的 edit id、目标元素 selector、属性/文本、保护区域。
-- 若请求引用的 base 版本不存在或不是当前父版本，整轮标记 `base_mismatch`，不把修改应用到错误版本；SVG/PNG/JPEG 共用检查，缺失文件也不能触发自动发现回退。
+- 若请求引用的 base 版本不存在或不是当前父版本，整轮标记 `base_mismatch`，不把修改应用到错误版本；SVG/PNG/JPEG 共用检查，缺失文件也不能触发自动发现回退。首轮未重复声明 parent 时服从顶层 `base_version`，不拿目录最后一项冒充指定底图。
+- 除原始版本 id 外，还检查 sanitize/case-normalize 后的快照路径；两个 id 落到同一路径时整轮拒绝，不能覆盖先前版本。
 
 ### 局部拼接
-- 用 `attr_span`/`inner_span` 定位目标属性或文本在原始字节中的区间，只替换该区间；其余字节原样保留。
+- 用 `attr_span`/`inner_span` 定位目标属性或文本在原始字节中的区间，只替换该区间；其余字节原样保留。直接解码原始 UTF-8 字节，避免文本 IO 把 CRLF/CR 静默归一化；未编辑 base 快照也保持源字节。
 - presentation 属性写入真实 SVG 属性；仅当 inline `style` 已含该属性时同步对应 declaration，避免轻量渲染器忽略新增 style 而导致视觉未改。未涉及属性不主动优化或重排。
 - 属性写入前按目标元素校验白名单和值：presentation、常见几何、`d`/`points`/`transform` 使用受限语法；`url(...)`/`href` 只允许本地 `#id`，事件、外部/活动 URI、CSS 分隔符拼接与非有限/畸形数值拒绝。这里不是全文档 sanitizer。
 - 目标是 `protected` 元素本身、其后代/祖先，或位于 protected 区域时拒绝修改，记录冲突。

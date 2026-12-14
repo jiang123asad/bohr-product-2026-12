@@ -160,6 +160,10 @@ def main(argv: list[str] | None = None) -> int:
             errors.append(f"counts.{key} does not match rationale")
     if counts.get("issues") != len(rows):
         errors.append("counts.issues does not match rationale")
+    blocked_rows = sum(1 for row in rows if isinstance(row, dict)
+                       and "[blocked:" in str(row.get("reason", "")))
+    if counts.get("blocked") != blocked_rows:
+        errors.append("counts.blocked does not match blocked rationale rows")
 
     # Counter subtraction preserves duplicate occurrences: {2, 2} -> {2} is a
     # loss even though the unique value 2 remains present.

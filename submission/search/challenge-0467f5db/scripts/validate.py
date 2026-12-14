@@ -13,6 +13,7 @@ Exit 0 = no errors (warnings allowed); 1 = at least one structural error.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import re
@@ -25,6 +26,16 @@ import run  # noqa: E402
 
 def load(path: Path):
     return json.loads(run.read_text(path))
+
+
+def file_sha256(path: Path) -> str:
+    """Local hash implementation, independent of the engine's provenance helpers."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def reference_sha256(raw_refs) -> str:
+    text = json.dumps(raw_refs, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def main(argv=None):
@@ -44,6 +55,9 @@ def main(argv=None):
         print(json.dumps({"ok": False, "errors": ["result.json must contain an object"], "warnings": []}))
         return 1
     case = load(case_path) if case_path.exists() else {}
+    # 1.2.0 temporarily put unmatchable rows in the legacy missed fields.
+    # Accept that explicitly versioned output without weakening current checks.
+    transition_eligible_scope = result.get("skill_version") == "1.2.0"
 
     if result.get("status") not in ("ok", "partial", "empty", "error"):
         errors.append(f"invalid status: {result.get('status')}")
@@ -91,10 +105,14 @@ def main(argv=None):
     expected_baseline_hits = {rid for rid, row in expected.items()
                               if row["baseline_status"] == "hit"}
     expected_baseline_missed = {rid for rid, row in expected.items()
-                                if row["baseline_status"] in ("missed", "unmatchable")}
+                                if row["baseline_status"] == "missed"}
+    expected_baseline_eligible_missed = {rid for rid, row in expected.items()
+                                         if row["baseline_status"] in ("missed", "unmatchable")}
     expected_hits = {rid for rid, row in expected.items() if row["status"] == "hit"}
-    expected_missed = {ref["ref_id"] for ref in refs if ref["included"]
-                       and expected[ref["ref_id"]]["status"] in ("missed", "unmatchable")}
+    expected_missed = {ref["ref_id"] for ref in refs if ref["included"] and ref["matchable"]
+                       and expected[ref["ref_id"]]["status"] == "missed"}
+    expected_eligible_missed = {ref["ref_id"] for ref in refs if ref["included"]
+                                and expected[ref["ref_id"]]["status"] in ("missed", "unmatchable")}
     expected_resolved = {rid for rid, row in expected.items()
                          if row["baseline_status"] == "missed" and row["status"] == "hit"}
 
@@ -114,7 +132,7 @@ def main(argv=None):
         errors.append("coverage denominator is marked retrieval-dependent")
     if "reference set" not in (coverage.get("denominator_origin") or "").lower():
         errors.append("coverage denominator origin does not name the frozen reference set")
-    if coverage.get("reference_set_sha256") != run.sha256_text(run.canonical_json(raw_refs)):
+    if coverage.get("reference_set_sha256") != reference_sha256(raw_refs):
         errors.append("reference_set sha256 does not match the input reference set")
 
     out_refs = result.get("references")
@@ -138,15 +156,18 @@ def main(argv=None):
         "ineligible_reason",
     )
     info_fields = ("matched_record_ids", "match_method", "match_confidence",
-                   "needs_review", "matched_source", "matched_query_id")
+                   "needs_review", "matched_source", "matched_query_id", "metadata_conflicts")
     info_defaults = {"matched_record_ids": [], "match_method": "", "match_confidence": 0.0,
-                     "needs_review": False, "matched_source": "", "matched_query_id": ""}
+                     "needs_review": False, "matched_source": "", "matched_query_id": "",
+                     "metadata_conflicts": []}
     for ref in refs:
         rid = ref["ref_id"]
         actual = out_by_id.get(rid)
         if not isinstance(actual, dict):
             continue
         for field in metadata_fields:
+            if field not in actual and result.get("skill_version") != "1.2.1":
+                continue  # later diagnostic fields are optional in historical outputs
             if actual.get(field) != ref.get(field):
                 errors.append(f"{rid}: {field} differs from raw-input normalisation/dedup")
         expected_row = expected[rid]
@@ -167,13 +188,34 @@ def main(argv=None):
     if not isinstance(reference_set_out, dict):
         errors.append("reference_set must be an object")
         reference_set_out = {}
-    if reference_set_out.get("duplicate_groups") != duplicate_groups:
+    if result.get("skill_version") in ("1.2.0", "1.2.1"):
+        duplicate_groups_match = reference_set_out.get("duplicate_groups") == duplicate_groups
+    else:
+        group_fields = ["ref_id", "member_ids", "reason"]
+        if result.get("skill_version") != "1.0.0":
+            group_fields += ["retracted", "retracted_member_ids", "member_flags"]
+        actual_groups = reference_set_out.get("duplicate_groups")
+        actual_groups = actual_groups if isinstance(actual_groups, list) else []
+        duplicate_groups_match = (
+            [{key: group.get(key) for key in group_fields} for group in actual_groups
+             if isinstance(group, dict)] ==
+            [{key: group.get(key) for key in group_fields} for group in duplicate_groups]
+            and len(actual_groups) == len(duplicate_groups))
+    if not duplicate_groups_match:
         errors.append("reference_set.duplicate_groups differs from raw-input dedup/metadata merge")
     for field, expected_value in (("total_raw", len(raw_refs)), ("unique", len(refs)),
                                   ("duplicates", len(raw_refs) - len(refs)),
                                   ("eligible", len(eligible)), ("matchable", len(matchable))):
         if reference_set_out.get(field) != expected_value:
             errors.append(f"reference_set.{field} differs from raw input")
+    if reference_set_out.get("sha256") != reference_sha256(raw_refs):
+        errors.append("reference_set.sha256 differs from the independently hashed raw reference list")
+    expected_denominator = {
+        "matchable": len(matchable), "eligible": len(eligible), "total": len(refs),
+        "origin": "frozen reference set supplied in case.json", "retrieval_dependent": False,
+    }
+    if reference_set_out.get("denominator") != expected_denominator:
+        errors.append("reference_set.denominator differs from the frozen raw-input accounting")
     expected_ineligible_rows = [{"ref_id": r["ref_id"], "reason": r["ineligible_reason"]}
                                 for r in refs if not r["included"]]
     if reference_set_out.get("ineligible") != expected_ineligible_rows:
@@ -189,8 +231,15 @@ def main(argv=None):
             errors.append(f"{name} mismatch: missing={sorted(set(expected_ids) - set(value))[:8]} extra={sorted(set(value) - set(expected_ids))[:8]}")
 
     check_id_list("hits", result.get("hits"), expected_hits)
-    check_id_list("missed", result.get("missed"), expected_missed)
-    check_id_list("baseline_missed", result.get("baseline_missed"), expected_baseline_missed)
+    check_id_list("missed", result.get("missed"),
+                  expected_eligible_missed if transition_eligible_scope else expected_missed)
+    if "eligible_missed" in result:
+        check_id_list("eligible_missed", result.get("eligible_missed"), expected_eligible_missed)
+    check_id_list("baseline_missed", result.get("baseline_missed"),
+                  expected_baseline_eligible_missed if transition_eligible_scope else expected_baseline_missed)
+    if "baseline_eligible_missed" in result:
+        check_id_list("baseline_eligible_missed", result.get("baseline_eligible_missed"),
+                      expected_baseline_eligible_missed)
     check_id_list("resolved_by_supplemental", result.get("resolved_by_supplemental"), expected_resolved)
     check_id_list("unmatchable", result.get("unmatchable"),
                   {r["ref_id"] for r in eligible if not r["matchable"]})
@@ -293,7 +342,7 @@ def main(argv=None):
     if not isinstance(miss_analysis, list) or any(not isinstance(m, dict) for m in miss_analysis):
         errors.append("miss_analysis must be an array of objects")
         miss_analysis = [m for m in miss_analysis if isinstance(m, dict)] if isinstance(miss_analysis, list) else []
-    baseline_missed = set(expected_baseline_missed)
+    baseline_missed = set(expected_baseline_eligible_missed)
     analysed_ids = [m.get("ref_id") for m in miss_analysis]
     if any(not isinstance(rid, str) for rid in analysed_ids):
         errors.append("miss_analysis ref_id values must be strings")
@@ -304,10 +353,19 @@ def main(argv=None):
         errors.append(f"miss_analysis coverage mismatch: missing={sorted(baseline_missed - analysed)[:8]} extra={sorted(analysed - baseline_missed)[:8]}")
 
     raw_source_rows = run.source_status_rows(units, raw_sources)
-    main_source_names = {u["source"] for u in main_units if u["source"]} | {
-        s["source"] for s in raw_source_rows if s["status"] not in ("ok", "empty")
-    }
-    main_source_rows = [s for s in raw_source_rows if s["source"] in main_source_names]
+    main_raw_sources = [s for s in raw_sources if s.get("phase", "main") == "main"]
+    main_source_rows = run.source_status_rows(main_units, main_raw_sources)
+    expected_units = [{
+        "query_id": u["query_id"], "query": u["query"], "source": u["source"],
+        "field": u["field"], "date_range": u["date_range"], "phase": u["phase"],
+        "round": u["round"], "status": u["status"], "records": len(u["records"]),
+        "error": u["error"],
+    } for u in units]
+    if result.get("skill_version") in ("1.2.0", "1.2.1"):
+        if retrieval_out.get("units") != expected_units:
+            errors.append("retrieval.units differs from raw-input query/failure status")
+        if retrieval_out.get("source_status") != raw_source_rows:
+            errors.append("retrieval.source_status differs from raw-input source failures")
     raw_ref_by_id = {r["ref_id"]: r for r in refs}
     for miss in miss_analysis:
         rid = miss.get("ref_id")
@@ -320,30 +378,54 @@ def main(argv=None):
         if rid not in expected or expected[rid]["baseline_status"] not in ("missed", "unmatchable"):
             continue
         if expected[rid]["baseline_status"] == "unmatchable":
+            expected_miss = run.unmatchable_miss(raw_ref_by_id[rid])
             if miss.get("category") != "unmatchable_reference" or miss.get("omission_scope") != "eligible_unmatchable":
                 errors.append(f"{rid}: unmatchable eligible omission is not explicit")
         else:
             expected_miss = run.attribute_miss(raw_ref_by_id[rid], main_units, main_source_rows,
                                                expected[rid]["baseline_best"])
-            if miss.get("category") != expected_miss.get("category"):
-                errors.append(f"{rid}: miss category differs from raw-input attribution")
-            if miss.get("query_id") != expected_miss.get("query_id"):
-                errors.append(f"{rid}: miss query_id differs from raw-input attribution")
+        if miss.get("category") != expected_miss.get("category"):
+            errors.append(f"{rid}: miss category differs from raw-input attribution")
+        if miss.get("query_id") != expected_miss.get("query_id"):
+            errors.append(f"{rid}: miss query_id differs from raw-input attribution")
+        if result.get("skill_version") == "1.2.1":
+            for field in ("title", "year", "doi", "confidence", "query", "field", "source",
+                          "time_window", "missing_terms", "title_coverage", "abstract_coverage",
+                          "evidence", "suggested_fix", "best_candidate"):
+                if miss.get(field) != expected_miss.get(field):
+                    errors.append(f"{rid}: miss {field} differs from raw-input attribution")
         should_be_resolved = rid in expected_resolved
         if miss.get("resolved_by_supplemental") is not should_be_resolved:
             errors.append(f"{rid}: resolved_by_supplemental flag differs from raw-input matching")
         expected_query = expected[rid]["info"].get("matched_query_id", "") if should_be_resolved else ""
         if miss.get("resolved_by_query_id") != expected_query:
             errors.append(f"{rid}: resolved_by_query_id differs from raw-input matching")
-    if len(baseline_missed) != coverage.get("baseline_missed_count", len(baseline_missed)):
+    expected_baseline_count = (len(expected_baseline_eligible_missed) if transition_eligible_scope
+                               else len(expected_baseline_missed))
+    if coverage.get("baseline_missed_count") != expected_baseline_count:
         errors.append("baseline_missed_count mismatch")
-    if coverage.get("missed_count") != len(expected_missed):
-        errors.append("coverage.missed_count differs from all eligible final non-hits")
-    if coverage.get("matchable_missed_count") != sum(
-            1 for rid in expected_missed if expected[rid]["status"] == "missed"):
+    expected_final_count = len(expected_eligible_missed) if transition_eligible_scope else len(expected_missed)
+    if coverage.get("missed_count") != expected_final_count:
+        errors.append("coverage.missed_count differs from its versioned missed scope")
+    if "eligible_missed_count" in coverage and coverage.get("eligible_missed_count") != len(expected_eligible_missed):
+        errors.append("coverage.eligible_missed_count mismatch")
+    if ("baseline_eligible_missed_count" in coverage
+            and coverage.get("baseline_eligible_missed_count") != len(expected_baseline_eligible_missed)):
+        errors.append("coverage.baseline_eligible_missed_count mismatch")
+    if "matchable_missed_count" in coverage and coverage.get("matchable_missed_count") != len(expected_missed):
         errors.append("coverage.matchable_missed_count mismatch")
+    if ("baseline_matchable_missed_count" in coverage
+            and coverage.get("baseline_matchable_missed_count") != len(expected_baseline_missed)):
+        errors.append("coverage.baseline_matchable_missed_count mismatch")
     if coverage.get("resolved_by_supplemental") != len(expected_resolved):
         errors.append("coverage.resolved_by_supplemental mismatch")
+    expected_miss_categories = {category: 0 for category in run.MISS_CATEGORIES}
+    for miss in miss_analysis:
+        if miss.get("category") in expected_miss_categories:
+            expected_miss_categories[miss["category"]] += 1
+    expected_miss_categories = {k: v for k, v in expected_miss_categories.items() if v}
+    if result.get("miss_categories") != expected_miss_categories:
+        errors.append("miss_categories do not equal raw-input baseline omission counts")
 
     # Supplemental arithmetic must use the same denominator.
     sup = result.get("supplemental_search")
@@ -352,6 +434,14 @@ def main(argv=None):
         sup = {}
     if bool(sup.get("performed")) != has_supplemental:
         errors.append("supplemental_search.performed differs from raw-input supplemental units")
+    expected_sup = run.evaluate_supplemental(
+        refs, units, [r["ref_id"] for r in refs if r["ref_id"] in expected_baseline_hits], raw_by_id)
+    if result.get("skill_version") == "1.2.1":
+        for field, expected_value in expected_sup.items():
+            if sup.get(field) != expected_value:
+                errors.append(f"supplemental_search.{field} differs from raw-input sequential evaluation")
+        if (sup.get("stop_rule") or {}).get("saturated") is True:
+            errors.append("supplemental stopping rule overclaims exhaustive saturation")
     if sup.get("performed"):
         check_id_list("supplemental_search.new_hits", sup.get("new_hits"), expected_resolved)
         new_count = sup.get("new_hit_count", 0)
@@ -434,8 +524,12 @@ def main(argv=None):
         "reference_ineligible": len(refs) - len(eligible),
         "reference_eligible": len(eligible),
         "reference_unmatchable": sum(1 for r in eligible if not r["matchable"]),
-        "reference_missed": len(expected_missed),
-        "reference_missed_baseline": len(expected_baseline_missed),
+        "reference_missed": expected_final_count,
+        "reference_matchable_missed": len(expected_missed),
+        "reference_eligible_missed": len(expected_eligible_missed),
+        "reference_missed_baseline": expected_baseline_count,
+        "reference_matchable_missed_baseline": len(expected_baseline_missed),
+        "reference_eligible_missed_baseline": len(expected_baseline_eligible_missed),
         "reference_resolved_by_supplemental": len(expected_resolved),
         "retrieved_records": len(raw_records),
         "retrieval_units": len(units),
@@ -463,6 +557,10 @@ def main(argv=None):
     if not isinstance(filled, dict):
         errors.append("contract_compliance.filled must be an object")
         filled = {}
+    expected_required_unmapped = [key for key in run.required_contract_fields(contract) if key in unmapped]
+    if ("required_unmapped" in compliance
+            and compliance.get("required_unmapped") != expected_required_unmapped):
+        errors.append("contract_compliance.required_unmapped differs from the preserved contract")
     for key, spec in fields:
         if key not in result:
             errors.append(f"contract field missing: {key}")
@@ -496,7 +594,7 @@ def main(argv=None):
     for src in result.get("sources") or []:
         path = Path(src.get("path", ""))
         if path.exists():
-            if src.get("sha256") and run.file_sha256(path) != src["sha256"]:
+            if src.get("sha256") and file_sha256(path) != src["sha256"]:
                 errors.append(f"source hash mismatch: {path}")
         elif src.get("status") != "missing":
             warnings.append(f"source file unavailable at validation time: {path}")
@@ -504,7 +602,7 @@ def main(argv=None):
         path = Path(art.get("path", ""))
         if not path.exists():
             errors.append(f"artifact missing: {path}")
-        elif run.file_sha256(path) != art.get("sha256"):
+        elif file_sha256(path) != art.get("sha256"):
             errors.append(f"artifact hash mismatch: {path}")
 
     if not refs and result.get("status") == "ok":

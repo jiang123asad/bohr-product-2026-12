@@ -47,24 +47,31 @@
   混杂，只有阴性对照不算完整。
 - **事实/假设/待确认三分**：`assumptions.csv` 每行 `fact|assumption|to_confirm`，
   带来源和影响；`execution_ready` 始终为 false，直到确认项关闭。
-- **不编 catalogue/price**：缺失 catalogue 写 `null`；缺失价格写 `null`，成本标
-  `partial_unknown_prices`；不写“约 ¥X”。
-- **依赖 DAG + 关键路径**：步骤 start/finish 由前驱最大完成时间计算；关键路径和
-  总时长可复核；没有 duration 不假装可排期。
-- **三版本**：V1 screening（更少 level/batch）、V2 confirmatory（full levels、
-  2 batches）、V3 high-information（更高重复/batch）；比较 n、power、时长、已知成本
-  和 run budget，推荐满足约束的最高信息版本（默认 V2）。
+- **不编 catalogue/price**：缺失 catalogue 写 `null`；缺失价格、数量或混合币种使总成本标
+  `partial_unknown_resource_inputs`，已知 subtotal 单独展示；不写“约 ¥X”。
+- **严格数值与单位**：alpha/power/tails、效应量、比例和资源数量只接受有限数值标量；
+  嵌入单位、NaN/Inf、残缺方法输入返回 `input_error`。`mM/mmol/L` 与 `mm`、
+  `µM` 与 `µm` 不混用。
+- **依赖 DAG + 每样本工作量**：步骤 start/finish 由前驱最大完成时间计算；`per_sample`
+  步骤按候选 `total_n` 放大工作量，关键路径按执行顺序输出。未知样本量、环、负时长或
+  单位不兼容时不生成虚假排期；多批次和共享资源日历仍是待确认约束。
+- **三版本**：V1 screening（单批次）、V2 confirmatory（两个独立批次）、
+  V3 high-information（1.5× n/group/batch、三个独立批次）；均保留输入声明的主要 arms，
+  比较 n、power、依赖排期、成本/币种和资源可得性。只有算术约束全部支持时才按信息量推荐，
+  否则明确标为 V2 fallback，不把未知可行性写成通过。
 - **风险/止损**：污染、样本不足、仪器故障、无信号、揭盲/分配错误等，均有检测、
-  缓解、stop rule 和转人工节点。
+  缓解、stop rule 和 alternative path；未评估的 likelihood/impact 保持待确认。
 - **安全/伦理**：hazard/SDS/PPE/waste、人体/动物材料、审批状态/ID/知情同意；
   缺失审批是 blocking confirmation，不假设已批准。
 - **假设—证据链与判定**：`design_ledger.json` 明确连接假设→变量→对照→样本→步骤→
   判定→风险；主比较、统计/效应/QC 门和无效run语义分开，非显著不等于等效，对照失败
   不等于阴性生物学结论。
 - **参数/目标/约束反馈闭环**：借鉴 BayBE 的边界，逐行验证真实测量后才允许作为修订
-  证据；不完整、单位不兼容、越域、QC失败记录被隔离，不隐式拟合模型或编造下一轮推荐。
+  证据；只有显式 `qc_pass=true` 且完整的执行记录可被接收。非有限值、单位不兼容、越域、
+  pending/planned、QC失败或未确认记录被隔离，不隐式拟合模型或编造下一轮推荐。
 - **修订证据**：原输入/有效输入/override 哈希、JSON Pointer before/after、理由、证据、
-  计划指标和结论范围完整留痕；无理由/证据的变更会被独立校验拒绝。
+  计划指标和结论范围完整留痕；测量变更必须逐行连接证据，显式 review request 必须有
+  changed-path 响应或合理的不变更处置。缺项会被独立校验拒绝。
 - **结构化预检与模拟**：结构错误和执行待确认项分开；重复ID、未知依赖、环、缺失参数/
   时长、测量错误和自动化证据逐项可见。可选 Opentrons 适配器保存 runlog 与哈希，离线
   模拟不代表校准、安全审批或实际执行。方法来源链接见 `references/method.md` 第 12–15 节。
@@ -77,19 +84,21 @@ vendor quote/lab approval。
 
 ## 好效果
 
-**没有运行平台正式三案例，因此不报告任何官方分数或相对基础 Agent 的分数增益。**
-平台会用自己的固定案例和白板生成对照；本提交不冒充该对照。
+平台当前最佳公开显示分为 **81.6667**（attempt `159848`，2026-12-14 快照；作者排名 4/47）。
+此前一次提交失败，随后两次为 80.6667、81.6667；1.2.0 是本轮后续本地增强，尚未平台复评。
+自动评分不等同于逐例人工评审或相对基础 Agent 的白板增益。
 
 已实际完成的本地验证（合成 case，仅用于工程验证，不是正式案例答案）：
 
 | 检查 | 实际结果 |
 |---|---|
-| 端到端自测 `scripts/selftest.py` | `SELF-TEST PASS` |
+| 端到端自测 `scripts/selftest.py` | 65 项通过，`SELF-TEST PASS` |
+| 决赛边界回归 `scripts/finalist_regression.py` | 49 项通过，覆盖严格数值、单位、每样本排期、QC/反馈和 contract |
 | 样本量 | effect 0.5、SD 1.0、α 0.05、power 0.8 → **63/组，126 总** |
 | 三版本 | V1/V2/V3 生成，恰好 1 个 recommended |
-| 缺失价格 | vehicle 价格缺失 → `cost_known=null`、`partial_unknown_prices`，未编价格 |
+| 缺失价格 | vehicle 价格缺失 → `cost_known=null`、`partial_unknown_resource_inputs`，未编价格 |
 | 缺失 catalogue | 保留 `null`，未编 SKU |
-| 时间线 | 6 步 DAG，关键路径可计算，总时长 1.49 working days |
+| 时间线 | 6 步 DAG，126 个样本的每样本工作量纳入排期，总时长 **17.12 working days**；关键路径为 S01→S06，非共享资源/日历承诺 |
 | 安全/伦理 | hazard/SDS 与 approval 字段写入；`execution_ready=false` |
 | 欠定义 case | `partial`，敏感性网格 + generic step template + 3 版本 |
 | 假设—证据链与预检 | 链接完整；判定/QC门明确；结构预检通过且待确认项保留 |

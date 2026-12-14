@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Iterable
 from xml.etree import ElementTree as ET
 
-SKILL_VERSION = "1.1.1"
+SKILL_VERSION = "1.2.0"
 MAX_TEXT_BYTES = 4 * 1024 * 1024
 TEXT_SUFFIXES = {
     ".md", ".markdown", ".txt", ".text", ".rst", ".tex", ".bib",
@@ -761,7 +761,9 @@ DEFENSIVE_PATTERNS = [
     (r"\b(?:to\s+(?:some|a\s+certain)\s+extent|more\s+or\s+less|by\s+and\s+large)\b", "vague_qualifier"),
     (r"(?:可能|或许|也许)(?:会)?(?:存在|有)(?:一些|某些|一定的)?(?:其他|别的)?(?:因素|影响|局限性)", "unsourced_alternative_zh"),
     (r"(?:尚|仍)(?:不能|无法)(?:完全)?(?:排除|确定)", "unsourced_alternative_zh"),
+    (r"(?:可能会|或许可能|也许可能|可能或许|可能也许)", "double_hedge"),
     (r"(?:需要|有待)(?:进一步|后续)(?:的)?(?:研究|验证|探索)", "generic_future_work_zh"),
+    (r"(?:应当|应该|需要|需|应)(?:谨慎|慎重)(?:解读|解释|看待|对待)", "generic_caution_zh"),
     (r"(?:在|从)(?:一定|某种)(?:程度|意义)上", "vague_qualifier_zh"),
     (r"(?:值得|应当|必须)(?:指出|注意|强调)(?:的是)?", "empty_framing_zh"),
 ]

@@ -64,6 +64,7 @@ python "$SKILL_DIR/scripts/validate.py" \
   --report /app/output/validation.json
 
 python "$SKILL_DIR/scripts/selftest.py"
+python "$SKILL_DIR/scripts/regression.py"
 ```
 
 `run.py` writes a complete baseline before any optional agent pass. If time is
@@ -84,7 +85,7 @@ audit error and prints a JSON report. `selftest.py` uses only synthetic fixtures
 2. Detect defensive spans: empty framing, double hedges, unsourced alternative explanations, generic caution, generic future work, vague qualifiers, resource disclaimers, overgeneralized claims and repeated limitations.
 3. Classify each span against the evidence. A specific design limitation or negative result is `necessary`; an unsourced alternative explanation is `redundant`; an item the materials mark unverified is `unverified`; an ambiguous span is `needs_review`.
 4. Keep every necessary limitation, including one that has no defensive phrase of its own. Add it to the rationale as `retained_limitation` so the author can see it was checked.
-5. Patch only authorized source ranges and never alter locked text. If case/task scopes conflict, use the task scope and return `partial`. Remove redundant spans and repeated limitations sentence by sentence; sentence-level boilerplate is removed whole so no `To validate ...` fragment survives. Collapse double hedges to one modal. Never apply a generic `none`/`all` → `the tested` replacement: retain and flag a universal claim unless an explicit safe scope is available.
+5. Patch only authorized source ranges and never alter locked text. If case/task scopes conflict, use the task scope and return `partial`. Standalone boilerplate is removed whole; mixed finding/boilerplate sentences require an explicit safe clause boundary so the finding survives. If no safe boundary exists, retain rather than leave a purpose fragment. Collapse double hedges to one modal. Never apply a generic `none`/`all` → `the tested` replacement: retain and flag a universal claim unless an explicit safe scope is available.
 6. Run a per-sentence multiset fidelity guard: if an edit would remove any occurrence of a repeated or unique number/citation, block the edit and record why. Never trade a datum for smoother prose.
 7. Check that every necessary limitation survives, numbers/citations retain their multiplicities, and all changed bytes lie inside the authorized range and outside locks. Audit the final response against absolute source offsets: a reported removal/rewrite must touch its target, and unrelated or retained/flagged sentences must not be silently changed. `text`, `manuscript`, `revised_manuscript` and `main_result` must all contain the same complete final response. `status: ok` requires fidelity, retention, scope/lock and final-response audits to pass.
 

@@ -38,8 +38,9 @@ python /skills/weekly-skill/scripts/validate.py --input /input --result /app/out
   `train_rmse`/`test_rmse` 间按顺序猜测；解析不到 → `ran_no_metrics` /
   `not_reported`，不填 0。失败进程打印的目标值仅用于诊断，不能算 pass。
 - **事前容差**：参考值来自 case/CSV/正文模式，每条保留自己的 `tolerance` 与
-  `tolerance_type`（relative 默认，absolute 可选）；candidate 级参考值使用同一规则，
-  输出明确的误差和绝对阈值 `limit`；运行后不改容差。
+  `tolerance_type`（relative 默认，absolute 与 percent 可选）；candidate 级参考值只覆盖同名
+  全局指标，其余指标继续比较，输出明确的误差和绝对阈值 `limit`；运行后不改容差。
+  参考值为 0 时相对误差记 `null`，不以任意 epsilon 构造巨大比值。
 - **环境快照**：Python 版本/路径、平台、CPU、cwd、相关环境变量、包版本
   （`importlib.metadata`，不 import 重型包）。明确“快照不是容器”。
 - **差异归因**：`missing_dependency`、`timeout`、`missing_file_or_command`、
@@ -58,8 +59,8 @@ python /skills/weekly-skill/scripts/validate.py --input /input --result /app/out
 
 ## 好效果
 
-**没有运行平台正式三案例，因此不报告任何官方分数或相对基础 Agent 的分数增益。**
-平台会用自己的固定案例与白板对照；本提交不冒充该对照。
+平台公开最佳为 **74.0**（attempt `159842`，2026-12-14 快照；作者排名 1/56，
+单次排名 1/348，与他人并列）。本轮 1.2.0 新增修复尚未平台复评，不能预先声称增益。
 
 已实际完成的本地验证（合成数据，仅用于工程验证，不是正式案例答案）：
 
@@ -77,6 +78,7 @@ python /skills/weekly-skill/scripts/validate.py --input /input --result /app/out
 | 无代码分支 | `not_attempted`，`status: partial`，`missing` 记录实现缺失 |
 | 独立校验 `validate.py` | `ok: true`，0 errors，并回写 `result.validation` |
 | 扩展合成回归 | CSV 参考/指标、absolute tolerance、候选级参考、timeout/env、重复 work、失败进程、重复/歧义指标均通过 |
+| 决赛强化回归 | 单参考对象、候选覆盖且保留其他全局指标、百分比容差、零参考值相对误差 `null` 均通过 |
 | 负例校验 | 篡改 `abs_error=99` 后 validate exit 1，不能伪造通过 |
 | `output_contract` | 原样保留，`candidates/comparison/reproduction/environment` 可识别键填充 |
 | 示例 mini case | 2 candidates，A pass / B fail，partial，0 errors |
@@ -106,7 +108,7 @@ python /skills/weekly-skill/scripts/validate.py --input /input --result /app/out
 - 规则：`references/method.md`、`references/output-contract.md`、`references/failure-modes.md`
 - 示例：`examples/mini_case.json`、`mini_candidate_a.py`、`mini_candidate_b.py`、
   `mini_paper.txt`、`examples/expected.md`
-- 版本：1.1.0
+- 版本：1.2.0
 
 不含账号、令牌、API Key；不依赖作者个人文件或手工步骤。
 

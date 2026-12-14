@@ -66,6 +66,25 @@ def get(case, *keys, default=None):
     return default
 
 
+def strict_num(x, default=None):
+    """Parse one finite numeric scalar without extracting a number from prose/units."""
+    if isinstance(x, bool) or x is None or isinstance(x, (dict, list, tuple)):
+        return default
+    if isinstance(x, (int, float)):
+        return float(x) if math.isfinite(x) else default
+    if isinstance(x, str) and re.fullmatch(r"\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\s*", x):
+        try:
+            value = float(x)
+            return value if math.isfinite(value) else default
+        except ValueError:
+            return default
+    return default
+
+
+def _valid_design_numbers(alpha, power, tails) -> bool:
+    return (alpha is not None and power is not None and 0 < alpha < 1 and 0 < power < 1 and tails in {1, 2})
+
+
 def z_alpha(alpha, tails=2):
     return ND.inv_cdf(1 - alpha / tails)
 
@@ -75,17 +94,23 @@ def z_beta(power):
 
 
 def n_two_group(delta, sd, alpha=0.05, power=0.8, tails=2, n_pop=None):
-    if not delta or not sd or delta <= 0 or sd <= 0:
+    if (delta is None or sd is None or delta <= 0 or sd <= 0 or
+            not _valid_design_numbers(alpha, power, tails)):
+        return None
+    if n_pop is not None and (n_pop < 2 or int(n_pop) != n_pop):
         return None
     n = 2 * ((z_alpha(alpha, tails) + z_beta(power)) ** 2) * (sd ** 2) / (delta ** 2)
+    if not math.isfinite(n):
+        return None
     n = math.ceil(n)
-    if n_pop:
+    if n_pop is not None:
         n = math.ceil(n / (1 + (n - 1) / n_pop))
     return max(2, n)
 
 
 def power_two_group(n, delta, sd, alpha=0.05, tails=2):
-    if not n or not delta or not sd:
+    if (n is None or n < 1 or delta is None or sd is None or delta <= 0 or sd <= 0 or
+            not _valid_design_numbers(alpha, 0.8, tails)):
         return None
     z = math.sqrt(n / 2) * delta / sd
     za = z_alpha(alpha, tails)
@@ -93,12 +118,30 @@ def power_two_group(n, delta, sd, alpha=0.05, tails=2):
 
 
 def n_proportion(p1, p2, alpha=0.05, power=0.8, tails=2):
-    if p1 is None or p2 is None or p1 == p2:
+    if (p1 is None or p2 is None or not 0 <= p1 <= 1 or not 0 <= p2 <= 1 or p1 == p2 or
+            not _valid_design_numbers(alpha, power, tails)):
         return None
     pbar = (p1 + p2) / 2
+    null_var = 2 * pbar * (1 - pbar)
+    alt_var = p1 * (1 - p1) + p2 * (1 - p2)
+    if null_var <= 0 or alt_var <= 0:
+        return None
     za, zb = z_alpha(alpha, tails), z_beta(power)
-    n = ((za * math.sqrt(2 * pbar * (1 - pbar)) + zb * math.sqrt(p1 * (1 - p1) + p2 * (1 - p2))) ** 2) / ((p1 - p2) ** 2)
-    return max(2, math.ceil(n))
+    n = ((za * math.sqrt(null_var) + zb * math.sqrt(alt_var)) ** 2) / ((p1 - p2) ** 2)
+    return max(2, math.ceil(n)) if math.isfinite(n) else None
+
+
+def power_proportion(n, p1, p2, alpha=0.05, tails=2):
+    if (n is None or n < 1 or p1 is None or p2 is None or p1 == p2 or
+            not _valid_design_numbers(alpha, 0.8, tails)):
+        return None
+    pbar = (p1 + p2) / 2
+    null_sd = math.sqrt(2 * pbar * (1 - pbar))
+    alt_sd = math.sqrt(p1 * (1 - p1) + p2 * (1 - p2))
+    if null_sd <= 0 or alt_sd <= 0:
+        return None
+    distance = math.sqrt(n) * abs(p1 - p2)
+    return ND.cdf((distance - z_alpha(alpha, tails) * null_sd) / alt_sd) + ND.cdf((-distance - z_alpha(alpha, tails) * null_sd) / alt_sd)
 
 
 def fmt(x, nd=2):
@@ -157,7 +200,7 @@ def build_variables(case: dict) -> tuple[list[dict], list[dict]]:
             "unit": r.get("unit") or "TO CONFIRM",
             "measurement": r.get("measurement") or r.get("assay") or "TO CONFIRM",
             "range": r.get("range") or "",
-            "levels": "",
+            "levels": ", ".join(str(x) for x in (r.get("levels") or [])) if isinstance(r.get("levels"), list) else (r.get("levels") or ""),
             "direction": r.get("direction") or r.get("mode") or "",
             "target": r.get("target") if r.get("target") is not None else r.get("threshold"),
             "source": r.get("source") or "input:response",
@@ -185,33 +228,71 @@ def build_controls(case: dict, total_n: int | None) -> list[dict]:
     arms = [str(a) for a in as_list(get(case, "arms", "groups", default=[]))]
     text = C.text_blob(case).lower()
     controls = []
-    has_control = any(re.search(r"control|vehicle|placebo|sham|untreated|wild.?type", a, re.I) for a in arms) or \
-        re.search(r"control group|vehicle control|placebo", text)
+    has_control = any(re.search(r"control|vehicle|placebo|sham|untreated|wild.?type|对照|溶剂|空白", a, re.I) for a in arms) or \
+        re.search(r"control group|vehicle control|placebo|对照组|溶剂对照", text)
     if has_control:
         controls.append({"type": "negative/vehicle", "purpose": "estimates the response without the intervention",
                          "excludes": "time, handling and vehicle effects", "n": total_n // max(1, len(arms)) if total_n and arms else None,
-                         "source": "input:arms"})
+                         "source": "input:arms", "status": "defined"})
     else:
         controls.append({"type": "negative/vehicle", "purpose": "REQUIRED: isolates the intervention from vehicle/handling effects",
-                         "excludes": "vehicle, handling, time", "n": None, "source": "to_confirm"})
-    if get(case, "positive_control", "reference_control", default=None):
+                         "excludes": "vehicle, handling, time", "n": None, "source": "to_confirm", "status": "to_confirm"})
+    positive = get(case, "positive_control", "reference_control", default=None)
+    if positive:
+        positive_n = strict_num(positive.get("n_per_group") or positive.get("n")) if isinstance(positive, dict) else None
         controls.append({"type": "positive", "purpose": "checks that the assay can detect a known effect",
                          "excludes": "assay insensitivity / null result ambiguity",
-                         "n": total_n // max(1, len(arms)) if total_n and arms else None,
-                         "source": "input:positive_control"})
+                         "n": int(positive_n) if positive_n is not None and positive_n >= 1 else None,
+                         "n_status": "input" if positive_n is not None else "to_confirm",
+                         "source": "input:positive_control", "status": "defined"})
     else:
         controls.append({"type": "positive", "purpose": "RECOMMENDED: confirms assay sensitivity with a reference standard",
-                         "excludes": "assay failure masked as a negative result", "n": None, "source": "to_confirm"})
-    design = str(get(case, "design", "design_type", default="") or "")
-    if re.search(r"block|random", design, re.I) or re.search(r"randomi[sz]", text):
-        controls.append({"type": "design", "purpose": "randomisation and blocking reduce allocation and batch bias",
-                         "excludes": "selection bias, batch/time confounding", "n": None, "source": "input:design"})
-    else:
-        controls.append({"type": "design", "purpose": "REQUIRED: randomise allocation and block by batch/day",
-                         "excludes": "selection bias, batch/time confounding", "n": None, "source": "to_confirm"})
-    if re.search(r"blind", text):
-        controls.append({"type": "design", "purpose": "blinding of allocation/measurement",
-                         "excludes": "measurement and reporting bias", "n": None, "source": "input:text"})
+                         "excludes": "assay failure masked as a negative result", "n": None,
+                         "source": "to_confirm", "status": "to_confirm"})
+
+    design_raw = get(case, "design", "design_type", default={}) or {}
+    design = design_raw if isinstance(design_raw, dict) else {"type": str(design_raw)}
+    design_type = str(design.get("type") or design.get("design_type") or "")
+    def design_value(*keys):
+        return next((design[key] for key in keys if key in design and design[key] is not None), None)
+
+    randomization = design_value("randomization", "randomisation", "allocation")
+    blocking = design_value("blocking", "blocks", "block_by")
+    blinding = design_value("blinding", "blind", "masking")
+    if randomization is None and re.search(r"randomi[sz]", design_type, re.I):
+        randomization = design_type
+    if blocking is None and re.search(r"block", design_type, re.I):
+        blocking = design_type
+    if blinding is None and case.get("blinding") not in (None, ""):
+        blinding = case.get("blinding")
+
+    def absent_method(value) -> bool:
+        return str(value).strip().lower() in {
+            "none", "no", "false", "open", "open-label", "unblinded", "not blinded",
+            "not randomized", "not randomised", "nonrandomized", "non-randomized", "无", "未盲", "不随机"
+        }
+
+    def add_design_control(kind, value, purpose, excludes, source="input:design"):
+        if value in (None, ""):
+            controls.append({"type": kind, "purpose": "REQUIRED: " + purpose, "excludes": excludes,
+                             "n": None, "source": "to_confirm", "status": "to_confirm", "implementation": None})
+        elif absent_method(value) or value is False:
+            controls.append({"type": kind, "purpose": "NOT USED; justify the residual bias and use objective measures where possible: " + purpose,
+                             "excludes": excludes, "n": None, "source": source,
+                             "status": "not_used_requires_justification", "implementation": str(value)})
+        else:
+            controls.append({"type": kind, "purpose": purpose, "excludes": excludes, "n": None,
+                             "source": source, "status": "defined", "implementation": str(value)})
+
+    add_design_control("randomization", randomization,
+                       "randomize experimental-unit allocation; retain allocation unit, sequence seed/concealment and log",
+                       "selection and allocation bias")
+    add_design_control("blocking", blocking,
+                       "prespecify batch/day or other scientifically justified blocking strata and analyze them accordingly",
+                       "batch/time confounding")
+    add_design_control("blinding", blinding,
+                       "prespecify which allocation/measurement/analysis roles are blinded and the emergency code-break rule",
+                       "measurement and reporting bias", "input:design" if blinding is not None else "to_confirm")
     return controls
 
 
@@ -221,66 +302,181 @@ def build_controls(case: dict, total_n: int | None) -> list[dict]:
 
 
 def sample_size(case: dict) -> dict:
-    ss = get(case, "sample_size", "power", default={}) or {}
-    if not isinstance(ss, dict):
-        ss = {}
-    alpha = num(ss.get("alpha"), 0.05)
-    power = num(ss.get("power"), 0.8)
-    tails = int(num(ss.get("tails"), 2))
-    n_pop = num(ss.get("population_size") or ss.get("N"))
-    delta = num(ss.get("effect_size") or ss.get("delta") or ss.get("difference"))
-    sd = num(ss.get("sd") or ss.get("sigma") or ss.get("standard_deviation"))
-    cv = num(ss.get("cv") or ss.get("coefficient_of_variation"))
-    rel = num(ss.get("relative_effect") or ss.get("percent_change"))
-    p1, p2 = num(ss.get("p1")), num(ss.get("p2"))
-    n_fixed = num(ss.get("n_per_group") or ss.get("n") or get(case, "n_per_group"))
+    raw_ss = get(case, "sample_size", "power", default={}) or {}
+    ss = raw_ss if isinstance(raw_ss, dict) else {}
+    errors = []
+    if not isinstance(raw_ss, dict):
+        errors.append("sample_size must be an object")
 
+    def supplied(*keys):
+        for key in keys:
+            if key in ss and ss[key] not in (None, ""):
+                return ss[key], key
+        return None, None
+
+    alpha_raw, _ = supplied("alpha")
+    power_raw, _ = supplied("power")
+    tails_raw, _ = supplied("tails")
+    alpha = strict_num(alpha_raw) if alpha_raw is not None else 0.05
+    power = strict_num(power_raw) if power_raw is not None else 0.8
+    tails_value = strict_num(tails_raw) if tails_raw is not None else 2
+    tails = int(tails_value) if tails_value in {1, 2} else tails_value
+    for label, value, present in (("alpha", alpha, alpha_raw is not None),
+                                  ("power", power, power_raw is not None),
+                                  ("tails", tails_value, tails_raw is not None)):
+        if present and value is None:
+            errors.append(f"{label} must be one finite numeric scalar")
+    if alpha is None or not 0 < alpha < 1:
+        errors.append("alpha must be strictly between 0 and 1")
+    if power is None or not 0 < power < 1:
+        errors.append("power must be strictly between 0 and 1")
+    if tails not in {1, 2}:
+        errors.append("tails must be 1 or 2")
+    if alpha_raw is None:
+        # The default is a planning convention, not an input fact.
+        alpha = 0.05
+    if power_raw is None:
+        power = 0.8
+
+    n_fixed_raw, n_fixed_key = supplied("n_per_group", "n")
+    if n_fixed_raw is None and case.get("n_per_group") not in (None, ""):
+        n_fixed_raw, n_fixed_key = case.get("n_per_group"), "n_per_group"
+    arms = max(1, len(as_list(get(case, "arms", "groups", default=[]))) or 2)
     out = {"method": None, "alpha": alpha, "power": power, "tails": tails,
            "n_per_group": None, "total_n": None, "formula": None, "inputs": {},
-           "assumptions": [], "sensitivity": [], "status": "to_confirm"}
-    if n_fixed:
-        out.update({"method": "fixed_by_input", "n_per_group": int(n_fixed),
-                    "total_n": int(n_fixed) * max(1, len(as_list(get(case, "arms", default=[])))) or int(n_fixed),
-                    "formula": "n fixed by the input, not estimated", "status": "input"})
-        out["assumptions"].append("n was supplied by the case; no power calculation was substituted.")
+           "assumptions": [], "sensitivity": [], "errors": errors, "status": "to_confirm"}
+    if alpha_raw is None:
+        out["assumptions"].append("alpha=0.05 is a planning default because alpha was not supplied.")
+    if power_raw is None:
+        out["assumptions"].append("power=0.8 is a planning default because power was not supplied.")
+
+    if n_fixed_raw is not None:
+        n_fixed = strict_num(n_fixed_raw)
+        if n_fixed is None or n_fixed < 1 or int(n_fixed) != n_fixed:
+            errors.append(f"{n_fixed_key} must be a positive integer")
+        else:
+            out.update({"method": "fixed_by_input", "n_per_group": int(n_fixed),
+                        "total_n": int(n_fixed) * arms,
+                        "formula": "n fixed by the input, not estimated", "status": "input",
+                        "inputs": {"n_per_group": int(n_fixed), "arms": arms}})
+            out["assumptions"].append("n was supplied by the case; no power calculation was substituted.")
+        out["status"] = "input_error" if errors else "input"
         return out
-    arms = max(1, len(as_list(get(case, "arms", "groups", default=[]))) or 2)
-    if p1 is not None and p2 is not None:
-        n = n_proportion(p1, p2, alpha, power, tails)
-        out.update({"method": "two_proportion", "n_per_group": n, "total_n": (n * arms if n else None),
-                    "formula": "n = [z(1-a/2)*sqrt(2*pbar*(1-pbar)) + z(power)*sqrt(p1(1-p1)+p2(1-p2))]^2 / (p1-p2)^2",
-                    "inputs": {"p1": p1, "p2": p2}})
-    elif delta and sd:
+    if errors:
+        out["status"] = "input_error"
+        return out
+
+    delta_raw, delta_key = supplied("effect_size", "delta", "difference")
+    sd_raw, sd_key = supplied("sd", "sigma", "standard_deviation")
+    cv_raw, cv_key = supplied("cv", "coefficient_of_variation")
+    rel_raw, rel_key = supplied("relative_effect", "percent_change")
+    p1_raw, _ = supplied("p1")
+    p2_raw, _ = supplied("p2")
+    pop_raw, pop_key = supplied("population_size", "N")
+    parsed = {}
+    for label, raw, key in (("delta", delta_raw, delta_key), ("sd", sd_raw, sd_key),
+                            ("cv", cv_raw, cv_key), ("relative_effect", rel_raw, rel_key),
+                            ("p1", p1_raw, "p1"), ("p2", p2_raw, "p2"),
+                            ("population_size", pop_raw, pop_key)):
+        value = strict_num(raw)
+        parsed[label] = value
+        if raw is not None and value is None:
+            errors.append(f"{key} must be one finite numeric scalar without an embedded unit")
+    delta, sd, cv, rel = parsed["delta"], parsed["sd"], parsed["cv"], parsed["relative_effect"]
+    p1, p2, n_pop = parsed["p1"], parsed["p2"], parsed["population_size"]
+    for label, raw, counterpart, counterpart_raw in (("delta", delta_raw, "sd", sd_raw), ("sd", sd_raw, "delta", delta_raw),
+                                                     ("p1", p1_raw, "p2", p2_raw), ("p2", p2_raw, "p1", p1_raw),
+                                                     ("cv", cv_raw, "relative_effect", rel_raw),
+                                                     ("relative_effect", rel_raw, "cv", cv_raw)):
+        if raw is not None and counterpart_raw is None:
+            errors.append(f"{label} was supplied without {counterpart}; incomplete inputs are not a sensitivity grid")
+    complete_methods = (int(delta_raw is not None and sd_raw is not None) +
+                        int(p1_raw is not None and p2_raw is not None) +
+                        int(cv_raw is not None and rel_raw is not None))
+    if complete_methods > 1:
+        errors.append("multiple sample-size methods were supplied; select one primary estimand/method")
+    if delta is not None and delta <= 0:
+        errors.append("delta/effect_size must be > 0")
+    if sd is not None and sd <= 0:
+        errors.append("sd must be > 0")
+    if cv is not None and cv <= 0:
+        errors.append("cv must be > 0 and expressed as a fraction")
+    if rel is not None and rel == 0:
+        errors.append("relative_effect must be non-zero")
+    for label, value in (("p1", p1), ("p2", p2)):
+        if value is not None and not 0 <= value <= 1:
+            errors.append(f"{label} must be a proportion in [0, 1], not a percentage")
+    if p1 is not None and p2 is not None and p1 == p2:
+        errors.append("p1 and p2 must differ")
+    if n_pop is not None and (n_pop < 2 or int(n_pop) != n_pop):
+        errors.append("population_size must be an integer >= 2")
+    if errors:
+        out["status"] = "input_error"
+        return out
+
+    z_text = "z(1-a)" if tails == 1 else "z(1-a/2)"
+    responses = [r for r in as_list(get(case, "response", "primary_response", "outcome", default=[])) if isinstance(r, dict)]
+    response_unit = responses[0].get("unit") if responses else None
+    delta_unit = ss.get("delta_unit") or ss.get("effect_unit") or response_unit
+    sd_unit = ss.get("sd_unit") or response_unit
+    if ss.get("delta_unit") and ss.get("sd_unit") and C.normalize_unit(ss["delta_unit"]) != C.normalize_unit(ss["sd_unit"]):
+        out["status"] = "input_error"
+        out["errors"].append("delta_unit and sd_unit are incompatible")
+        return out
+
+    if delta_raw is not None and sd_raw is not None:
         n = n_two_group(delta, sd, alpha, power, tails, n_pop)
         out.update({"method": "two_group_mean", "n_per_group": n, "total_n": (n * arms if n else None),
-                    "formula": "n/group = 2*(z(1-a/2)+z(power))^2*sd^2/delta^2" +
-                               ("; finite-population corrected" if n_pop else ""),
-                    "inputs": {"delta": delta, "sd": sd, "population_size": n_pop}})
-    elif cv and rel:
-        # scale-free: delta/sd = relative_effect / cv
-        ratio = (rel / 100.0) / cv if rel > 1 else rel / cv
+                    "formula": f"n/group = 2*({z_text}+z(power))^2*sd^2/delta^2" +
+                               ("; finite-population corrected" if n_pop is not None else ""),
+                    "inputs": {"delta": delta, "sd": sd, "population_size": n_pop,
+                               "delta_unit": delta_unit, "sd_unit": sd_unit, "arms": arms}})
+    elif p1_raw is not None and p2_raw is not None:
+        n = n_proportion(p1, p2, alpha, power, tails)
+        out.update({"method": "two_proportion", "n_per_group": n, "total_n": (n * arms if n else None),
+                    "formula": f"n = [{z_text}*sqrt(2*pbar*(1-pbar)) + z(power)*sqrt(p1*(1-p1)+p2*(1-p2))]^2 / (p1-p2)^2",
+                    "inputs": {"p1": p1, "p2": p2, "proportion_unit": "fraction", "arms": arms}})
+    elif cv_raw is not None and rel_raw is not None:
+        rel_unit = str(ss.get("relative_effect_unit") or ("percent" if rel > 1 else "fraction")).lower()
+        if rel_unit in {"percent", "%", "percentage"}:
+            relative_fraction = rel / 100.0
+        elif rel_unit in {"fraction", "ratio", "1"}:
+            relative_fraction = rel
+        else:
+            out["status"] = "input_error"
+            out["errors"].append("relative_effect_unit must be fraction or percent")
+            return out
+        ratio = relative_fraction / cv
         n = n_two_group(ratio, 1.0, alpha, power, tails, n_pop)
         out.update({"method": "two_group_standardised", "n_per_group": n, "total_n": (n * arms if n else None),
-                    "formula": "n/group = 2*(z(1-a/2)+z(power))^2 / (relative_effect/CV)^2",
-                    "inputs": {"cv": cv, "relative_effect": rel, "standardised_delta": ratio}})
-        out["assumptions"].append("CV and relative effect were supplied; the absolute mean is not needed.")
+                    "formula": f"n/group = 2*({z_text}+z(power))^2 / (relative_effect/CV)^2",
+                    "inputs": {"cv": cv, "cv_unit": "fraction", "relative_effect": rel,
+                               "relative_effect_unit": rel_unit, "relative_effect_fraction": relative_fraction,
+                               "standardised_delta": ratio, "population_size": n_pop, "arms": arms}})
+        out["assumptions"].append("CV is a fraction and relative effect is interpreted using relative_effect_unit; the absolute mean is not needed.")
     else:
         for cv_ in (0.1, 0.2, 0.3):
             for rel_ in (0.2, 0.3, 0.5):
-                n = n_two_group((rel_ * 100) / 100.0 / cv_, 1.0, alpha, power, tails)
-                out["sensitivity"].append({"cv": cv_, "relative_effect": rel_, "n_per_group": n,
+                n = n_two_group(rel_ / cv_, 1.0, alpha, power, tails)
+                out["sensitivity"].append({"cv": cv_, "cv_unit": "fraction", "relative_effect": rel_,
+                                           "relative_effect_unit": "fraction", "n_per_group": n,
                                            "total_n": n * arms if n else None})
         out["method"] = "sensitivity_grid"
-        out["formula"] = "n/group = 2*(z(1-a/2)+z(power))^2 / (relative_effect/CV)^2"
+        out["formula"] = f"n/group = 2*({z_text}+z(power))^2 / (relative_effect/CV)^2"
         out["status"] = "assumption_grid"
         out["assumptions"].append("No effect size, SD or CV was supplied. The grid is a planning aid, not a single answer; choose an anchor with the domain expert.")
         return out
-    if out["n_per_group"] and out["method"] != "fixed_by_input":
+    if out["n_per_group"] is not None:
         out["status"] = "computed"
         if out["method"] == "two_group_mean":
-            out["achieved_power"] = round(power_two_group(out["n_per_group"], delta, sd, alpha, tails) or 0, 3)
+            out["achieved_power"] = round(power_two_group(out["n_per_group"], delta, sd, alpha, tails), 3)
         elif out["method"] == "two_group_standardised":
-            out["achieved_power"] = round(power_two_group(out["n_per_group"], ratio, 1.0, alpha, tails) or 0, 3)
+            out["achieved_power"] = round(power_two_group(out["n_per_group"], ratio, 1.0, alpha, tails), 3)
+        elif out["method"] == "two_proportion":
+            out["achieved_power"] = round(power_proportion(out["n_per_group"], p1, p2, alpha, tails), 3)
+    else:
+        out["status"] = "input_error"
+        out["errors"].append("The selected formula is singular or has no finite positive sample size")
     return out
 
 
@@ -294,9 +490,23 @@ def build_materials(case: dict) -> tuple[list[dict], list[dict]]:
     for m in as_list(get(case, "materials", "reagents", "consumables", default=[])):
         if not isinstance(m, dict):
             m = {"name": str(m)}
-        qty = num(m.get("qty") or m.get("quantity"))
-        per_sample = num(m.get("qty_per_sample") or m.get("per_sample"))
-        price = num(m.get("unit_price") or m.get("price"))
+        qty_raw = m.get("qty") if m.get("qty") is not None else m.get("quantity")
+        per_sample_raw = m.get("qty_per_sample") if m.get("qty_per_sample") is not None else m.get("per_sample")
+        price_raw = m.get("unit_price") if m.get("unit_price") is not None else m.get("price")
+        qty, per_sample, price = strict_num(qty_raw), strict_num(per_sample_raw), strict_num(price_raw)
+        cost_issues = []
+        if qty_raw not in (None, "") and qty is None:
+            cost_issues.append("invalid_qty")
+        if per_sample_raw not in (None, "") and per_sample is None:
+            cost_issues.append("invalid_qty_per_sample")
+        if price_raw not in (None, "") and (price is None or price < 0):
+            cost_issues.append("invalid_unit_price")
+        if qty_raw in (None, "") and per_sample_raw in (None, ""):
+            cost_issues.append("quantity_to_confirm")
+        if price_raw in (None, ""):
+            cost_issues.append("unit_price_to_confirm")
+        if qty is not None and qty < 0 or per_sample is not None and per_sample < 0:
+            cost_issues.append("negative_quantity")
         cat = m.get("catalog") or m.get("catalog_number") or m.get("cat_no")
         rows.append({
             "item": m.get("name") or m.get("item") or "unnamed",
@@ -305,7 +515,9 @@ def build_materials(case: dict) -> tuple[list[dict], list[dict]]:
             "catalog": cat if cat else None,
             "qty": qty, "qty_per_sample": per_sample, "unit": m.get("unit") or "",
             "unit_price": price, "currency": m.get("currency") or get(case, "currency", default="") or "",
-            "lead_time_days": num(m.get("lead_time_days")),
+            "lead_time_days": strict_num(m.get("lead_time_days")),
+            "available": m.get("available") if m.get("available") is not None else m.get("availability", "TO CONFIRM"),
+            "cost_input_issues": cost_issues,
             "source": "input:materials",
         })
         if not cat:
@@ -322,33 +534,88 @@ def build_equipment(case: dict) -> list[dict]:
     for e in as_list(get(case, "equipment", "instruments", default=[])):
         if not isinstance(e, dict):
             e = {"name": str(e)}
+        rate_raw = e.get("day_rate") if e.get("day_rate") is not None else e.get("rate")
+        days_raw = e.get("days") if e.get("days") is not None else e.get("booking_days")
+        qty_raw = e.get("qty", 1)
+        qty, rate, days = strict_num(qty_raw, 1), strict_num(rate_raw), strict_num(days_raw)
+        cost_issues = []
+        if qty is None or qty <= 0:
+            cost_issues.append("invalid_qty")
+        if rate_raw in (None, ""):
+            cost_issues.append("day_rate_to_confirm")
+        elif rate is None or rate < 0:
+            cost_issues.append("invalid_day_rate")
+        if days_raw in (None, ""):
+            cost_issues.append("booking_days_to_confirm")
+        elif days is None or days < 0:
+            cost_issues.append("invalid_booking_days")
         rows.append({"item": e.get("name") or "unnamed", "model": e.get("model") or "",
-                     "spec": e.get("spec") or e.get("range") or "", "qty": num(e.get("qty"), 1),
-                     "day_rate": num(e.get("day_rate") or e.get("rate")),
-                     "days": num(e.get("days") or e.get("booking_days")),
-                     "lead_time_days": num(e.get("lead_time_days")),
-                     "source": "input:equipment"})
+                     "spec": e.get("spec") or e.get("range") or "", "qty": qty,
+                     "day_rate": rate, "days": days, "currency": e.get("currency") or get(case, "currency", default="") or "",
+                     "lead_time_days": strict_num(e.get("lead_time_days")),
+                     "available": e.get("available") if e.get("available") is not None else e.get("availability", "TO CONFIRM"),
+                     "cost_input_issues": cost_issues, "source": "input:equipment"})
     return rows
 
 
-def build_steps(case: dict, variables: list[dict], materials: list[dict], equipment: list[dict]) -> tuple[list[dict], bool]:
+def _time_value(raw, target: str, workday_hours: float) -> tuple[float | None, str | None]:
+    """Parse minutes/days with explicit units; numeric bare values use the field unit."""
+    if raw in (None, ""):
+        return (0.0, None) if target == "wait_days" else (None, None)
+    value = strict_num(raw)
+    if value is not None:
+        return value, None
+    match = re.fullmatch(r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([A-Za-zµμ°]+)\s*", str(raw))
+    if not match:
+        return None, f"invalid {target}: {raw!r}"
+    number = strict_num(match.group(1))
+    unit = C.normalize_unit(match.group(2))
+    if target == "duration_min":
+        factors = {"s": 1 / 60, "min": 1, "h": 60, "d": 60 * workday_hours}
+        if unit not in factors:
+            return None, f"duration unit {match.group(2)!r} is incompatible with minutes"
+        return number * factors[unit], None
+    factors = {"s": 1 / 86400, "min": 1 / 1440, "h": 1 / 24, "d": 1}
+    if unit not in factors:
+        return None, f"wait unit {match.group(2)!r} is incompatible with days"
+    return number * factors[unit], None
+
+
+def resolve_workday_hours(case: dict) -> float:
+    raw = get(case, "working_hours_per_day", "workday_hours", default=None)
+    value = strict_num(raw, 8.0)
+    return value if value is not None and value > 0 else 8.0
+
+
+def build_steps(case: dict, variables: list[dict], materials: list[dict], equipment: list[dict],
+                total_n: int | None = None, workday_hours: float = 8.0) -> tuple[list[dict], bool]:
     raw = as_list(get(case, "steps", "procedure", "workflow", default=[]))
     steps, templated = [], False
     if raw:
         for i, s in enumerate(raw, start=1):
             if not isinstance(s, dict):
                 s = {"action": str(s)}
-            duration_raw = s.get("duration_min") if s.get("duration_min") is not None else s.get("duration")
+            explicit_min = s.get("duration_min") is not None
+            duration_raw = s.get("duration_min") if explicit_min else s.get("duration")
+            duration, duration_error = _time_value(duration_raw, "duration_min", workday_hours)
+            wait, wait_error = _time_value(s.get("wait_days"), "wait_days", workday_hours)
             depends_raw = s.get("depends_on") if s.get("depends_on") is not None else ([f"S{i-1:02d}"] if i > 1 else [])
+            per_sample_raw = s.get("per_sample", False)
+            per_sample = per_sample_raw if isinstance(per_sample_raw, bool) else str(per_sample_raw).strip().lower() in {"true", "yes", "1"}
             steps.append({"id": str(s.get("id") or f"S{i:02d}"), "phase": s.get("phase") or "execution",
                           "action": s.get("action") or s.get("step") or "unnamed step",
                           "equipment": s.get("equipment") or "", "materials": s.get("materials") or "",
                           "parameters": s.get("parameters") if s.get("parameters") is not None else (s.get("parameter_values") or ""),
-                          "duration_min": num(duration_raw),
-                          "wait_days": num(s.get("wait_days"), 0) or 0,
-                          "depends_on": D.id_list(depends_raw),
-                          "per_sample": bool(s.get("per_sample")), "output": s.get("output") or "",
-                          "qc": s.get("qc") or "",
+                          "duration_min": duration, "duration_unit": "min",
+                          "duration_interpretation": "explicit duration_min" if explicit_min else "bare duration interpreted as minutes",
+                          "wait_days": wait, "wait_unit": "calendar_day",
+                          "timing_error": "; ".join(x for x in (duration_error, wait_error) if x) or None,
+                          "depends_on": D.id_list(depends_raw), "per_sample": per_sample,
+                          "sample_count_for_workload": total_n if per_sample else None,
+                          "effective_duration_min": (None if per_sample and total_n is None else
+                                                       duration * total_n if per_sample and duration is not None else duration),
+                          "workload_status": ("resolved" if not per_sample or total_n is not None else "total_n_to_confirm"),
+                          "output": s.get("output") or "", "qc": s.get("qc") or "",
                           "acceptance": s.get("acceptance") or s.get("acceptance_criteria") or "",
                           "automation": s.get("automation") or s.get("opentrons") or s.get("robot") or ""})
     else:
@@ -380,50 +647,67 @@ def build_steps(case: dict, variables: list[dict], materials: list[dict], equipm
              "duration_min": 120, "wait_days": 0, "depends_on": ["S05"], "per_sample": False,
              "output": "locked dataset and analysis report", "qc": "analysis script versioned"},
         ]
-    # Topological timing preserves dependency errors for preflight instead of
-    # silently dropping unknown edges or claiming that a cyclic DAG is valid.
+        for s in steps:
+            s.update({"duration_unit": "min", "duration_interpretation": "generic planning template",
+                      "wait_unit": "calendar_day", "timing_error": None,
+                      "sample_count_for_workload": total_n if s["per_sample"] else None,
+                      "effective_duration_min": (None if s["per_sample"] and total_n is None else
+                                                       s["duration_min"] * total_n if s["per_sample"] else s["duration_min"]),
+                      "workload_status": "resolved" if not s["per_sample"] or total_n is not None else "total_n_to_confirm"})
     for s in steps:
         s.setdefault("acceptance", "")
         s.setdefault("automation", "")
     graph = D.analyze_step_graph(steps)
     by_id = {s["id"]: s for s in steps}
-    order = graph["order"] if graph["acyclic"] else list(by_id)
-    finish = {}
-    if graph["acyclic"]:
-        for n in order:
+    finish: dict[str, float] = {}
+    timing_resolved = bool(steps) and all(
+        s.get("effective_duration_min") is not None and s.get("effective_duration_min") >= 0 and
+        s.get("wait_days") is not None and s.get("wait_days") >= 0 and not s.get("timing_error") for s in steps)
+    crit: list[str] = []
+    if graph["valid"] and timing_resolved:
+        for n in graph["order"]:
             s = by_id[n]
-            start = max([finish.get(d, 0) for d in s.get("depends_on") or [] if d in by_id], default=0)
-            dur_h = ((s.get("duration_min") or 0) / 60.0) / 8.0
-            s["start_day"] = round(start, 2)
-            s["finish_day"] = round(start + dur_h + (s.get("wait_days") or 0), 2)
-            finish[n] = s["finish_day"]
-        crit, cur = [], max(finish, key=finish.get) if finish else None
+            start = max([finish[d] for d in s.get("depends_on") or []], default=0.0)
+            duration_days = s["effective_duration_min"] / (60.0 * workday_hours)
+            exact_finish = start + duration_days + s["wait_days"]
+            s["start_day"] = round(start, 6)
+            s["finish_day"] = round(exact_finish, 6)
+            finish[n] = exact_finish
+        cur = max(finish, key=finish.get) if finish else None
         while cur:
             crit.append(cur)
             preds = [p for p in (by_id[cur].get("depends_on") or []) if p in by_id]
             cur = max(preds, key=lambda x: finish.get(x, 0)) if preds else None
+        crit.reverse()  # dependency tracing is backward; reports use execution order
     else:
-        crit = []
         for s in steps:
             s["start_day"], s["finish_day"] = None, None
     for s in steps:
         s["critical"] = s["id"] in crit
+        s["critical_rank"] = crit.index(s["id"]) if s["id"] in crit else None
     return steps, templated
 
 
-def timeline_summary(steps: list[dict]) -> dict:
+def timeline_summary(steps: list[dict], workday_hours: float = 8.0) -> dict:
     graph = D.analyze_step_graph(steps)
-    if not steps or not graph["acyclic"]:
-        return {"duration_days": None, "critical_path": [], "acyclic": graph["acyclic"],
-                "cycles": graph["cycles"], "duplicate_ids": graph["duplicate_ids"],
-                "missing_dependencies": graph["missing_dependencies"],
-                "schedulable": False}
-    finish = max((s.get("finish_day") or 0) for s in steps)
-    schedulable = graph["valid"] and all(s.get("duration_min") is not None for s in steps)
-    return {"duration_days": round(finish, 2), "critical_path": [s["id"] for s in steps if s.get("critical")],
-            "acyclic": True, "cycles": [], "duplicate_ids": graph["duplicate_ids"],
-            "missing_dependencies": graph["missing_dependencies"], "schedulable": schedulable,
-            "timing_note": "Known durations give a planning lower bound when any duration is missing; missing durations are not treated as measured zeroes."}
+    base = {"acyclic": graph["acyclic"], "cycles": graph["cycles"],
+            "duplicate_ids": graph["duplicate_ids"], "missing_dependencies": graph["missing_dependencies"],
+            "workday_hours": workday_hours, "duration_unit": "working_day",
+            "wait_unit": "calendar_day", "resource_capacity_status": "to_confirm"}
+    resolved = bool(steps) and graph["valid"] and all(s.get("finish_day") is not None for s in steps)
+    if not resolved:
+        base.update({"duration_days": None, "critical_path": [], "schedulable": False,
+                     "timing_status": "invalid_dependency_graph" if not graph["valid"] else "unresolved_sample_workload_or_time"})
+        base["timing_note"] = "No schedule is claimed until dependencies, durations and per-sample total_n are resolved."
+        return base
+    finish = max(s["finish_day"] for s in steps)
+    critical = [s["id"] for s in sorted((s for s in steps if s.get("critical")), key=lambda s: s.get("critical_rank"))]
+    base.update({"duration_days": round(finish, 2), "critical_path": critical, "schedulable": True,
+                 "timing_status": "dependency_schedule_resolved"})
+    base["timing_note"] = ("finish=start+effective_duration_min/(60*workday_hours)+wait_days; "
+                           "effective_duration_min=duration_min*total_n for per_sample steps. "
+                           "This is an earliest-start dependency schedule, not a verified shared-resource/calendar booking; wait days are calendar days.")
+    return base
 
 
 # --------------------------------------------------------------------------- #
@@ -433,31 +717,40 @@ def timeline_summary(steps: list[dict]) -> dict:
 
 def build_risks(case: dict) -> list[dict]:
     rows = []
-    for r in as_list(get(case, "risks", "hazards", default=[])):
-        if isinstance(r, dict):
-            rows.append({"failure_mode": r.get("name") or r.get("failure_mode") or "unnamed",
-                         "likelihood": r.get("likelihood") or "to_confirm",
-                         "impact": r.get("impact") or "to_confirm",
-                         "detection": r.get("detection") or "to_confirm",
-                         "mitigation": r.get("mitigation") or "to_confirm",
-                         "stop_rule": r.get("stop_rule") or "to_confirm", "source": "input"})
+    for r in as_list(get(case, "risks", "failure_modes", default=[])):
+        if not isinstance(r, dict):
+            r = {"name": str(r)}
+        rows.append({"failure_mode": r.get("name") or r.get("failure_mode") or "unnamed",
+                     "likelihood": r.get("likelihood") or "to_confirm",
+                     "impact": r.get("impact") or "to_confirm",
+                     "detection": r.get("detection") or "to_confirm",
+                     "mitigation": r.get("mitigation") or "to_confirm",
+                     "stop_rule": r.get("stop_rule") or "to_confirm",
+                     "alternative_path": r.get("alternative_path") or r.get("fallback") or "to_confirm",
+                     "source": r.get("source") or "input:risks"})
     defaults = [
-        ("contamination / batch failure", "medium", "high", "blank and positive control out of range",
-         "single-use consumables; include blank per batch", "stop batch if blank exceeds validated limit"),
-        ("insufficient sample / attrition", "medium", "high", "enrolment below plan at midpoint",
-         "track recruitment weekly; pre-specify replacement", "pause if available n < planned n per group"),
-        ("instrument failure or drift", "low", "high", "calibration check fails; QC chart shift",
-         "book backup instrument; calibrate before each run", "stop and re-calibrate; do not report affected run"),
-        ("no detectable signal", "medium", "high", "all arms indistinguishable; CI excludes target effect",
-         "positive control; assay sensitivity check", "do not escalate dose outside the approved range; review design"),
-        ("unblinding / allocation error", "low", "medium", "allocation log mismatch",
-         "sealed randomisation list; second-person check", "stop and re-randomise affected samples"),
+        ("contamination / batch failure", "blank and positive control out of prespecified range",
+         "single-use consumables; include blank per batch", "stop and quarantine the affected batch",
+         "replace validated consumables and repeat only after root-cause review"),
+        ("insufficient sample / attrition", "available n falls below the prespecified arm/batch allocation",
+         "track accrual and attrition by arm; prespecify replacement rules", "pause; do not silently replace or change the estimand",
+         "revise recruitment/resource plan with reason, evidence and conclusion-scope impact"),
+        ("instrument failure or drift", "calibration or prespecified QC chart fails",
+         "calibrate before each run; identify a compatible backup", "stop and quarantine affected measurements",
+         "re-calibrate or use a validated backup after cross-check"),
+        ("no detectable signal", "positive control fails or all readouts are outside validated QC limits",
+         "check assay sensitivity, positive control and raw traces", "do not escalate outside the approved domain or call this a biological null",
+         "troubleshoot the assay before considering a separately justified design revision"),
+        ("unblinding / allocation error", "allocation or code-break log mismatches the assigned experimental unit",
+         "allocation concealment, blinded role list and second-person check", "pause and quarantine affected assignments/data for expert review",
+         "document protocol deviation and assess validity; never re-randomize after outcomes merely to repair bias"),
     ]
     existing = {r["failure_mode"].lower() for r in rows}
-    for d in defaults:
-        if d[0].lower() not in existing:
-            rows.append({"failure_mode": d[0], "likelihood": d[1], "impact": d[2], "detection": d[3],
-                         "mitigation": d[4], "stop_rule": d[5], "source": "default_template"})
+    for name, detection, mitigation, stop_rule, alternative in defaults:
+        if name.lower() not in existing:
+            rows.append({"failure_mode": name, "likelihood": "to_confirm", "impact": "to_confirm",
+                         "detection": detection, "mitigation": mitigation, "stop_rule": stop_rule,
+                         "alternative_path": alternative, "source": "default_template"})
     return rows
 
 
@@ -475,19 +768,27 @@ def build_safety(case: dict) -> dict:
     ethics = get(case, "ethics", default={}) or {}
     if not isinstance(ethics, dict):
         ethics = {"note": str(ethics)}
-    human = bool(re.search(r"\b(?:human|patient|participant|blood|serum|plasma|tissue)\b", C.text_blob(case), re.I))
+    blob = C.text_blob(case)
+    human_raw = get(case, "human_material_involved", "human_subjects", default=None)
+    animal_raw = get(case, "animal_involved", "animal_subjects", default=None)
+    human = human_raw if isinstance(human_raw, bool) else bool(re.search(
+        r"\b(?:human|patient|participant|blood|serum|plasma)\b|human\s+tissue|人体|受试者|患者|志愿者|人血", blob, re.I))
     # Word boundaries avoid classifying "concentration" or "preparation" as rat research.
-    animal = bool(re.search(r"\b(?:mouse|mice|rat|rats|rabbit|rabbits|animal|animals|zebrafish)\b|\bin\s+vivo\b",
-                            C.text_blob(case), re.I))
+    animal = animal_raw if isinstance(animal_raw, bool) else bool(re.search(
+        r"\b(?:mouse|mice|rat|rats|rabbit|rabbits|animal|animals|zebrafish)\b|\bin\s+vivo\b|小鼠|大鼠|动物实验",
+        blob, re.I))
+    required_raw = ethics.get("required") if "required" in ethics else ethics.get("approval_required")
+    ethics_required = (human or animal) if required_raw is None else (
+        required_raw if isinstance(required_raw, bool) else str(required_raw).strip().lower() not in {"false", "no", "not required", "none", "0"})
     approval_status = ethics.get("approval_status") or "TO CONFIRM"
     approval_id = ethics.get("approval_id") or None
     consent = ethics.get("consent") or ("TO CONFIRM" if human else "not applicable / confirm")
-    approval_open = (human or animal) and (
+    approval_open = ethics_required and (
         str(approval_status).lower() not in {"approved", "current", "valid"} or not approval_id or
         (human and str(consent).upper() == "TO CONFIRM")
     )
     sds_missing = [r["hazard"] for r in rows if not r["sds"]]
-    confirmations = (["current ethics approval and consent form"] if approval_open else [])
+    confirmations = (["current ethics approval/ID" + (" and consent form" if human else "")] if approval_open else [])
     if not rows:
         confirmations.append("hazard inventory")
     elif sds_missing:
@@ -495,6 +796,7 @@ def build_safety(case: dict) -> dict:
     return {"hazards": rows, "hazard_count": len(rows),
             "sds_missing": sds_missing,
             "human_material_involved": human, "animal_involved": animal,
+            "ethics_required": ethics_required, "approval_open": approval_open,
             "approval_status": approval_status,
             "approval_id": approval_id,
             "consent": consent,
@@ -521,52 +823,137 @@ def build_data_management(case: dict) -> dict:
 # --------------------------------------------------------------------------- #
 
 
+def budget_info(case: dict) -> dict:
+    raw = get(case, "budget", "budget_total", "max_cost", default=None)
+    if isinstance(raw, dict):
+        amount = strict_num(raw.get("amount") if raw.get("amount") is not None else raw.get("value"))
+        currency = raw.get("currency") or get(case, "currency", default=None)
+    else:
+        amount = strict_num(raw)
+        currency = get(case, "currency", default=None)
+    return {"amount": amount, "currency": currency,
+            "status": "input" if amount is not None and amount >= 0 else "to_confirm"}
+
+
+def build_cost_model(case: dict, materials: list[dict], equipment: list[dict]) -> dict:
+    fixed, per_sample, equip = 0.0, 0.0, 0.0
+    issues, unknown_items, availability = [], [], []
+    if not materials:
+        issues.append("materials_to_confirm")
+    if not equipment:
+        issues.append("equipment_to_confirm")
+    for m in materials:
+        item = m.get("item")
+        item_issues = list(m.get("cost_input_issues") or [])
+        issues.extend(f"material:{item}:{issue}" for issue in item_issues)
+        if item_issues:
+            unknown_items.append(item)
+        if not item_issues and m.get("unit_price") is not None:
+            if m.get("qty") is not None:
+                fixed += m["qty"] * m["unit_price"]
+            if m.get("qty_per_sample") is not None:
+                per_sample += m["qty_per_sample"] * m["unit_price"]
+        state = m.get("available")
+        if state is False or str(state).strip().lower() in {"unavailable", "out_of_stock", "discontinued", "booked", "no"}:
+            availability.append(f"material:{item}:{state}")
+    for e in equipment:
+        item = e.get("item")
+        item_issues = list(e.get("cost_input_issues") or [])
+        issues.extend(f"equipment:{item}:{issue}" for issue in item_issues)
+        if item_issues:
+            unknown_items.append(item)
+        if not item_issues and e.get("day_rate") is not None and e.get("days") is not None and e.get("qty") is not None:
+            equip += e["qty"] * e["day_rate"] * e["days"]
+        state = e.get("available")
+        if state is False or str(state).strip().lower() in {"unavailable", "out_of_service", "booked", "no"}:
+            availability.append(f"equipment:{item}:{state}")
+    currencies = sorted({str(x.get("currency")).strip().upper() for x in list(materials) + list(equipment)
+                         if x.get("currency") not in (None, "")})
+    if len(currencies) > 1:
+        issues.append("mixed_explicit_currencies:" + "+".join(currencies))
+    currency = currencies[0] if len(currencies) == 1 else (get(case, "currency", default=None) if not currencies else None)
+    return {"fixed_material_subtotal": fixed, "per_sample_unit_cost": per_sample,
+            "equipment_subtotal": equip, "issues": issues,
+            "unknown_cost_items": sorted(set(unknown_items)), "currency": currency,
+            "explicit_currencies": currencies, "unavailable_resources": availability,
+            "needs_total_n": any(m.get("qty_per_sample") is not None for m in materials)}
+
+
 def build_candidates(case: dict, ss: dict, timeline: dict, materials: list[dict],
                      equipment: list[dict], budget: float | None) -> list[dict]:
     arms = max(1, len(as_list(get(case, "arms", "groups", default=[]))) or 2)
     base_n = ss.get("n_per_group")
-    base_total = ss.get("total_n") or ((base_n or 0) * arms)
-    per_sample_cost, unknown_cost_items = 0.0, []
-    for m in materials:
-        if m.get("qty_per_sample") is not None and m.get("unit_price") is not None:
-            per_sample_cost += m["qty_per_sample"] * m["unit_price"]
-        elif m.get("unit_price") is None:
-            unknown_cost_items.append(m["item"])
-    fixed = 0.0
-    for m in materials:
-        if m.get("qty") is not None and m.get("unit_price") is not None and m.get("qty_per_sample") is None:
-            fixed += m["qty"] * m["unit_price"]
-    equip_cost = sum((e.get("day_rate") or 0) * (e.get("days") or 0) for e in equipment)
-    base_days = timeline.get("duration_days") or 0
-
+    model = build_cost_model(case, materials, equipment)
+    budget_meta = budget_info(case)
+    deadline = strict_num(get(case, "max_duration_days", "deadline_days", "time_limit_days", default=None))
+    variables, _ = build_variables(case)
     variants = [
-        ("V1", "screening", base_n or 8, 1, "control + highest level only", 0.8),
-        ("V2", "confirmatory", base_n or 12, 2, "all planned levels", 1.0),
-        ("V3", "high-information", math.ceil((base_n or 12) * 1.5), 3, "all levels + intermediate level", 1.5),
+        ("V1", "screening", base_n, 1, "primary declared arms only; one batch", 0.8),
+        ("V2", "confirmatory", base_n, 2, "primary declared arms; two independent batches", 1.0),
+        ("V3", "high-information", math.ceil(base_n * 1.5) if base_n is not None else None, 3,
+         "primary declared arms; 1.5x n/group/batch and three independent batches", 1.5),
     ]
     out = []
+    inputs = ss.get("inputs") or {}
     for vid, label, n, batches, levels, info in variants:
-        total = n * arms * batches
-        delta = num((ss.get("inputs") or {}).get("delta")) if isinstance(ss, dict) else None
-        sd = num((ss.get("inputs") or {}).get("sd")) if isinstance(ss, dict) else None
-        pw = power_two_group(n, delta, sd) if delta and sd else None
-        days = base_days + max(0, total - (base_total or total)) * 0.02 + (batches - 1) * 2
-        cost = fixed + per_sample_cost * total + equip_cost * max(1, days / max(base_days or 1, 1))
-        known = not unknown_cost_items
-        out.append({"version": vid, "label": label, "n_per_group": n, "arms": arms, "batches": batches,
-                    "total_n": total, "levels": levels, "power": round(pw, 3) if pw else None,
-                    "duration_days": round(days, 2), "cost_known": round(cost, 2) if known else None,
-                    "cost_status": "known" if known else "partial_unknown_prices",
-                    "unknown_cost_items": sorted(set(unknown_cost_items)),
-                    "within_budget": (cost <= budget) if (budget is not None and known) else None,
+        total = n * arms * batches if n is not None else None
+        candidate_steps, _ = build_steps(case, variables, materials, equipment, total, resolve_workday_hours(case))
+        candidate_timeline = timeline_summary(candidate_steps, resolve_workday_hours(case))
+        days = candidate_timeline.get("duration_days")
+        duration_status = (candidate_timeline.get("timing_status") if batches == 1 else
+                           "known_lower_bound_batch_repetition_and_calendar_to_confirm" if days is not None else
+                           candidate_timeline.get("timing_status"))
+        if deadline is None or days is None:
+            within_deadline = None
+        elif days > deadline:
+            within_deadline = False
+        elif batches == 1:
+            within_deadline = True
+        else:
+            within_deadline = None  # a lower bound below the deadline does not prove feasibility
+        pw = None
+        if n is not None and ss.get("method") == "two_group_mean":
+            pw = power_two_group(n, inputs.get("delta"), inputs.get("sd"), ss.get("alpha"), ss.get("tails"))
+        elif n is not None and ss.get("method") == "two_group_standardised":
+            pw = power_two_group(n, inputs.get("standardised_delta"), 1.0, ss.get("alpha"), ss.get("tails"))
+        elif n is not None and ss.get("method") == "two_proportion":
+            pw = power_proportion(n, inputs.get("p1"), inputs.get("p2"), ss.get("alpha"), ss.get("tails"))
+        subtotal = (model["fixed_material_subtotal"] + model["equipment_subtotal"] +
+                    (model["per_sample_unit_cost"] * total if total is not None else 0))
+        cost_issues = list(model["issues"])
+        if total is None and model["needs_total_n"]:
+            cost_issues.append("total_n_to_confirm_for_per_sample_cost")
+        if budget is not None and budget_meta.get("currency") and model.get("currency") and \
+                str(budget_meta["currency"]).upper() != str(model["currency"]).upper():
+            cost_issues.append("budget_currency_mismatch")
+        fully_known = not cost_issues and (total is not None or not model["needs_total_n"])
+        cost_known = round(subtotal, 2) if fully_known else None
+        within_budget = (cost_known <= budget) if fully_known and budget is not None and cost_known is not None else None
+        out.append({"version": vid, "label": label, "n_per_group": n, "n_per_group_per_batch": n,
+                    "arms": arms, "batches": batches, "total_n": total, "levels": levels,
+                    "power": round(pw, 3) if pw is not None else None,
+                    "power_basis": "n/group/batch; cluster and batch effects not estimated" if pw is not None else "not_calculable",
+                    "meets_target_power": (pw >= ss.get("power") if pw is not None else None),
+                    "duration_days": days, "duration_status": duration_status,
+                    "deadline_days": deadline, "within_deadline": within_deadline,
+                    "cost_known": cost_known, "known_cost_subtotal": round(subtotal, 2),
+                    "cost_currency": model.get("currency"),
+                    "cost_status": "known" if fully_known else "partial_unknown_resource_inputs",
+                    "cost_issues": cost_issues, "unknown_cost_items": model["unknown_cost_items"],
+                    "within_budget": within_budget,
+                    "resource_feasible": False if model["unavailable_resources"] else None,
+                    "unavailable_resources": model["unavailable_resources"],
                     "information_score": info})
-    # deterministic recommendation: highest-information version with a known
-    # in-budget cost and target power; otherwise the confirmatory V2 default
-    target_power = num((get(case, "sample_size", default={}) or {}).get("power"), 0.8) if isinstance(get(case, "sample_size", default={}), dict) else 0.8
-    eligible = [c for c in out if (c["within_budget"] is True) and (c["power"] is None or c["power"] >= target_power - 0.02)]
-    rec = max(eligible, key=lambda c: (c["information_score"], -(c["cost_known"] or 0))).get("version") if eligible else "V2"
+    target_power = ss.get("power", 0.8)
+    eligible = [c for c in out if c["within_budget"] is True and c["power"] is not None and
+                c["power"] >= target_power and c["resource_feasible"] is not False and
+                (c["deadline_days"] is None or c["within_deadline"] is True)]
+    rec = max(eligible, key=lambda c: (c["information_score"], -c["cost_known"]))["version"] if eligible else "V2"
+    reason = ("highest-information candidate meeting arithmetic budget and target power without a declared resource or deadline conflict"
+              if eligible else "confirmatory fallback; affordability, power, availability or deadline remains unverified")
     for c in out:
         c["recommended"] = c["version"] == rec
+        c["recommendation_basis"] = reason if c["recommended"] else "not selected by the deterministic constraint filter"
     return out
 
 
@@ -576,9 +963,9 @@ def plan_summary(case: dict) -> dict:
     ss = sample_size(case)
     materials, _ = build_materials(case)
     equipment = build_equipment(case)
-    steps, _ = build_steps(case, variables, materials, equipment)
-    timeline = timeline_summary(steps)
-    budget = num(get(case, "budget", "budget_total", "max_cost"))
+    steps, _ = build_steps(case, variables, materials, equipment, ss.get("total_n"), resolve_workday_hours(case))
+    timeline = timeline_summary(steps, resolve_workday_hours(case))
+    budget = budget_info(case)["amount"]
     candidates = build_candidates(case, ss, timeline, materials, equipment, budget)
     return {
         "arms": [str(a) for a in as_list(get(case, "arms", "groups", default=[]))],
@@ -618,6 +1005,10 @@ def protocol_markdown(case: dict, obj: str, hyp: list[str], variables, controls,
           f"- Formula: {ss.get('formula') or 'not applicable'}.", ""]
     for a in ss.get("assumptions") or []:
         L.append(f"- Assumption: {a}")
+    for e in ss.get("errors") or []:
+        L.append(f"- Input error: {e}")
+    if ss.get("inputs"):
+        L.append(f"- Inputs and units: `{json.dumps(C.json_safe(ss['inputs']), ensure_ascii=False, sort_keys=True)}`")
     if ss.get("sensitivity"):
         L += ["", "| CV | Relative effect | n/group | Total |", "|---:|---:|---:|---:|"]
         for r in ss["sensitivity"]:
@@ -625,25 +1016,26 @@ def protocol_markdown(case: dict, obj: str, hyp: list[str], variables, controls,
     L += ["", "## 5. Materials and equipment", "",
           "| Item | Spec | Supplier | Catalogue | Qty | Unit price | Currency | Source |", "|---|---|---|---|---|---:|---|---|"]
     for m in materials:
-        L.append(f"| {m['item']} | {m['spec']} | {m['supplier']} | {m['catalog'] or 'TO CONFIRM'} | {fmt(m['qty'] or m['qty_per_sample'])} {m['unit']} | {fmt(m['unit_price'])} | {m['currency']} | {m['source']} |")
+        quantity = m["qty"] if m.get("qty") is not None else m.get("qty_per_sample")
+        L.append(f"| {m['item']} | {m['spec']} | {m['supplier']} | {m['catalog'] or 'TO CONFIRM'} | {fmt(quantity)} {m['unit']} | {fmt(m['unit_price'])} | {m['currency']} | {m['source']} |")
     for e in equipment:
         L.append(f"| {e['item']} | {e['spec'] or e['model']} | - | - | {fmt(e['qty'])} | {fmt(e['day_rate'])} / day | - | {e['source']} |")
     L += ["", "## 6. Procedure and timing", "",
           f"Critical path: **{' -> '.join(timeline.get('critical_path') or []) or 'TO CONFIRM'}**; "
-          f"estimated duration **{timeline.get('duration_days') or 'TO CONFIRM'} working days** (from stated step durations only).", "",
-          "| ID | Phase | Action | Depends on | Duration (min) | Wait (d) | Start day | Finish day | Critical | QC |",
-          "|---|---|---|---|---:|---:|---:|---:|---|---|"]
+          f"estimated duration **{timeline.get('duration_days') if timeline.get('duration_days') is not None else 'TO CONFIRM'} working days**. {timeline.get('timing_note', '')}", "",
+          "| ID | Phase | Action | Depends on | Unit duration (min) | Per sample | Effective duration (min) | Wait (calendar d) | Start day | Finish day | Critical | QC |",
+          "|---|---|---|---|---:|---|---:|---:|---:|---:|---|---|"]
     for s in steps:
-        L.append(f"| {s['id']} | {s['phase']} | {s['action']} | {', '.join(s.get('depends_on') or []) or '-'} | {fmt(s.get('duration_min'))} | {fmt(s.get('wait_days'))} | {s.get('start_day')} | {s.get('finish_day')} | {'yes' if s.get('critical') else ''} | {s.get('qc') or ''} |")
+        L.append(f"| {s['id']} | {s['phase']} | {s['action']} | {', '.join(s.get('depends_on') or []) or '-'} | {fmt(s.get('duration_min'))} | {s.get('per_sample')} | {fmt(s.get('effective_duration_min'))} | {fmt(s.get('wait_days'))} | {s.get('start_day')} | {s.get('finish_day')} | {'yes' if s.get('critical') else ''} | {s.get('qc') or ''} |")
     L += ["", "## 7. Parameter ranges and stopping rules", "",
           "| Parameter | Allowed range | Source | Out-of-range action |", "|---|---|---|---|"]
     for v in variables:
         if v["role"] == "independent":
             L.append(f"| {v['name']} | {v['range'] or v['levels'] or 'TO CONFIRM'} | {v['status']} | stop; do not extrapolate outside the stated domain |")
     L += ["", "## 8. Risks, anomalies and stop/go", "",
-          "| Failure mode | Likelihood | Impact | Detection | Mitigation | Stop rule |", "|---|---|---|---|---|---|"]
+          "| Failure mode | Likelihood | Impact | Detection | Mitigation | Stop rule | Alternative path |", "|---|---|---|---|---|---|---|"]
     for r in risks:
-        L.append(f"| {r['failure_mode']} | {r['likelihood']} | {r['impact']} | {r['detection']} | {r['mitigation']} | {r['stop_rule']} |")
+        L.append(f"| {r['failure_mode']} | {r['likelihood']} | {r['impact']} | {r['detection']} | {r['mitigation']} | {r['stop_rule']} | {r.get('alternative_path') or 'TO CONFIRM'} |")
     L += ["", "## 9. Safety and ethics", "",
           f"- Human material involved: **{safety['human_material_involved']}**; animal involved: **{safety['animal_involved']}**.",
           f"- Approval status: **{safety['approval_status']}**; approval ID: {safety['approval_id'] or 'TO CONFIRM'}.",
@@ -655,11 +1047,13 @@ def protocol_markdown(case: dict, obj: str, hyp: list[str], variables, controls,
         if k != "metadata":
             L.append(f"- **{k}**: {v}")
     L += ["", "## 11. Versioned candidate plans", "",
-          "| Version | Design | n/group | Total n | Batches | Power | Duration (d) | Known cost | Budget | Recommended |",
-          "|---|---|---:|---:|---:|---:|---:|---:|---|---|"]
+          "| Version | Design | n/group/batch | Total n | Batches | Power | Duration (d) | Duration status | Known subtotal | Total cost | Cost status | Within budget/deadline | Recommended |",
+          "|---|---|---:|---:|---:|---:|---:|---|---:|---:|---|---|---|"]
     for c in candidates:
-        L.append(f"| {c['version']} | {c['label']} | {c['n_per_group']} | {c['total_n']} | {c['batches']} | {c['power'] or '-'} | {c['duration_days']} | {c['cost_known'] if c['cost_known'] is not None else 'unknown'} | {c['within_budget'] if c['within_budget'] is not None else 'unknown'} | {'YES' if c['recommended'] else ''} |")
-    L += ["", f"**Recommended version:** {rec}. The recommendation maximises information among versions that meet the stated budget and target power; it is a planning recommendation, not an authorisation to execute.", ""]
+        feasibility = f"budget={c['within_budget'] if c['within_budget'] is not None else 'unknown'}; deadline={c['within_deadline'] if c['within_deadline'] is not None else 'unknown'}"
+        L.append(f"| {c['version']} | {c['label']} | {c['n_per_group'] if c['n_per_group'] is not None else 'TO CONFIRM'} | {c['total_n'] if c['total_n'] is not None else 'TO CONFIRM'} | {c['batches']} | {c['power'] if c['power'] is not None else 'unknown'} | {c['duration_days'] if c['duration_days'] is not None else 'unknown'} | {c['duration_status']} | {c['known_cost_subtotal']} | {c['cost_known'] if c['cost_known'] is not None else 'unknown'} | {c['cost_status']} | {feasibility} | {'YES' if c['recommended'] else ''} |")
+    recommended_row = next(c for c in candidates if c["recommended"])
+    L += ["", f"**Recommended version:** {rec}. Basis: {recommended_row['recommendation_basis']}. This is a planning recommendation, not an authorisation to execute.", ""]
     L += ["## 12. Facts, assumptions and items to confirm", "",
           "| Item | Kind | Value | Source | Impact if wrong |", "|---|---|---|---|---|"]
     for a in assumptions:
@@ -692,16 +1086,19 @@ def protocol_markdown(case: dict, obj: str, hyp: list[str], variables, controls,
           "| Record | Parameters | Targets | Accepted | Problems |", "|---:|---|---|---|---|"]
     for row in feedback.get("records") or []:
         problems = []
-        for key in ("schema_errors", "missing_parameters", "missing_targets", "unit_errors", "out_of_domain_parameters"):
+        for key in ("schema_errors", "missing_parameters", "missing_targets", "invalid_parameters",
+                    "invalid_targets", "unit_errors", "out_of_domain_parameters"):
             if row.get(key):
                 problems.append(f"{key}={row[key]}")
         if row.get("qc_failed"):
             problems.append("QC failed")
+        if row.get("qc_unconfirmed"):
+            problems.append("QC unconfirmed; explicit qc_pass=true required")
         L.append(f"| {row['record_index']} | `{json.dumps(C.json_safe(row['parameter_values']), ensure_ascii=False)}` | "
                  f"`{json.dumps(C.json_safe(row['target_values']), ensure_ascii=False)}` | {row['accepted_for_update']} | {'; '.join(problems) or '-'} |")
 
     L += ["", "## 14. Revision evidence and conclusion scope", "",
-          f"- Stage: **{revision['stage']}**; input changes: **{revision['change_count']}**; evidence: **{revision['evidence_status']}**.",
+          f"- Stage: **{revision['stage']}**; input changes: **{revision['change_count']}**; evidence: **{revision['evidence_status']}**; feedback response: **{revision.get('feedback_response_status')}**.",
           f"- Reason: {revision['reason']}",
           f"- Conclusion scope ({revision['conclusion_scope_class']}): {revision['conclusion_scope_impact']}",
           f"- Operator evidence (not independently verified): `{json.dumps(C.json_safe(revision['evidence']), ensure_ascii=False)}`.", "",
@@ -793,12 +1190,12 @@ def run(args) -> int:
     controls = build_controls(case, total_n)
     materials, mat_issues = build_materials(case)
     equipment = build_equipment(case)
-    steps, templated = build_steps(case, variables, materials, equipment)
-    timeline = timeline_summary(steps)
+    steps, templated = build_steps(case, variables, materials, equipment, total_n, resolve_workday_hours(case))
+    timeline = timeline_summary(steps, resolve_workday_hours(case))
     risks = build_risks(case)
     safety = build_safety(case)
     dm = build_data_management(case)
-    budget = num(get(case, "budget", "budget_total", "max_cost"))
+    budget = budget_info(case)["amount"]
     candidates = build_candidates(case, ss, timeline, materials, equipment, budget)
     rec = next((c["version"] for c in candidates if c["recommended"]), "V2")
 
@@ -816,7 +1213,7 @@ def run(args) -> int:
     }
     before_summary = plan_summary(base_case) if args.stage == "finalize" and override_data is not None else {}
     revision = D.build_revision(args.stage, base_case, case, override_data, revision_metadata,
-                                before_summary, after_summary)
+                                before_summary, after_summary, feedback)
     simulation_path = Path(args.work) / "opentrons_simulation.json"
     simulation = None
     simulation_error = None
@@ -832,7 +1229,7 @@ def run(args) -> int:
             rb.add_source(simulation["protocol_path"], note="simulated Opentrons protocol")
         if isinstance(simulation, dict) and simulation.get("runlog_path") and Path(simulation["runlog_path"]).is_file():
             rb.add_source(simulation["runlog_path"], note="offline Opentrons runlog")
-    preflight = D.build_preflight(case, hyp, variables, controls, ss, steps, timeline, safety,
+    preflight = D.build_preflight(case, hyp, variables, controls, ss, steps, timeline, risks, safety,
                                   candidates, decision_rules, feedback, revision, simulation, templated)
 
     assumptions = []
@@ -842,7 +1239,8 @@ def run(args) -> int:
         assumptions.append({"item": "hypothesis", "kind": "fact" if not h.startswith("TO CONFIRM") else "to_confirm",
                             "value": h, "source": source_ref(input_path, "hypotheses"), "impact": "defines the contrast"})
     assumptions += var_assumptions
-    assumptions.append({"item": "sample size", "kind": "assumption" if ss.get("status") in {"computed", "assumption_grid"} else "to_confirm",
+    assumptions.append({"item": "sample size", "kind": ("assumption" if ss.get("status") in {"computed", "assumption_grid"} else
+                                                         "fact" if ss.get("status") == "input" else "to_confirm"),
                         "value": json.dumps({k: ss.get(k) for k in ("method", "n_per_group", "total_n")}),
                         "source": "computed from input:case.json#sample_size", "impact": "power and resource plan"})
     for issue in mat_issues:
@@ -902,12 +1300,16 @@ def run(args) -> int:
     plan_dir = C.ensure_dir(out_dir / "candidate_plans")
     for c in candidates:
         lines = [f"# Candidate {c['version']} — {c['label']}", "",
-                 f"- n per group: {c['n_per_group']}; arms: {c['arms']}; batches: {c['batches']}; total: {c['total_n']}",
-                 f"- Levels: {c['levels']}", f"- Power: {c['power'] if c['power'] is not None else 'not calculable from supplied inputs'}",
-                 f"- Duration: {c['duration_days']} working days", f"- Known cost: {c['cost_known'] if c['cost_known'] is not None else 'unknown'}",
-                 f"- Within budget: {c['within_budget'] if c['within_budget'] is not None else 'unknown'}",
-                 f"- Information score: {c['information_score']}", "",
-                 "This version uses the same variables, controls, procedure and stopping rules as the master protocol; only the replication/batch/level choices differ.", "",
+                 f"- n per group per batch: {c['n_per_group'] if c['n_per_group'] is not None else 'TO CONFIRM'}; arms: {c['arms']}; batches: {c['batches']}; total: {c['total_n'] if c['total_n'] is not None else 'TO CONFIRM'}",
+                 f"- Design scope: {c['levels']}", f"- Power: {c['power'] if c['power'] is not None else 'not calculable from supplied inputs'}; basis: {c['power_basis']}",
+                 f"- Duration: {c['duration_days'] if c['duration_days'] is not None else 'unknown'} working days; status: {c['duration_status']}",
+                 f"- Known cost subtotal: {c['known_cost_subtotal']} {c.get('cost_currency') or '(currency unspecified)'}",
+                 f"- Fully known total cost: {c['cost_known'] if c['cost_known'] is not None else 'unknown'}; status: {c['cost_status']}",
+                 f"- Cost issues: {c['cost_issues'] or 'none'}",
+                 f"- Within budget: {c['within_budget'] if c['within_budget'] is not None else 'unknown'}; within deadline: {c['within_deadline'] if c['within_deadline'] is not None else 'unknown'}",
+                 f"- Information score (deterministic planning heuristic): {c['information_score']}", "",
+                 "This version uses the same declared variables, controls, procedure and stopping rules as the master protocol. Sample and batch choices are explicit; unpriced resources, batch overhead and shared-resource bookings remain confirmations.", "",
+                 f"Recommendation basis: {c['recommendation_basis']}.", "",
                  f"See `../protocol.md` for the full procedure. Recommended: {'yes' if c['recommended'] else 'no'}."]
         C.write_text(plan_dir / f"{c['version']}_{c['label']}.md", "\n".join(lines) + "\n")
 
@@ -971,8 +1373,8 @@ def run(args) -> int:
         rb.data["uncertainty"].append("No budget was supplied; affordability is unknown.")
     if not safety["hazards"]:
         rb.data["uncertainty"].append("No hazard/SDS inventory was supplied; safety review is incomplete.")
-    if safety["human_material_involved"] or safety["animal_involved"]:
-        rb.data["uncertainty"].append("The case appears to involve human material or animals; ethics approval is a blocking confirmation and is not assumed.")
+    if safety["human_material_involved"] or safety["animal_involved"] or safety.get("ethics_required"):
+        rb.data["uncertainty"].append("The case involves declared human/animal or other ethics scope; current approval is a blocking confirmation and is not assumed.")
     if timeline.get("duration_days") is None:
         rb.data["uncertainty"].append("Step durations were not supplied; the timeline is not schedulable.")
     if not timeline.get("critical_path"):
@@ -980,24 +1382,37 @@ def run(args) -> int:
     if feedback.get("rejected_record_indices"):
         rb.data["uncertainty"].append(f"Rejected measurement row(s) {feedback['rejected_record_indices']}; they were not used as revision evidence.")
     if not revision.get("evidence_complete"):
-        rb.data["uncertainty"].append("A finalize revision changed inputs without complete reason/evidence metadata.")
+        rb.data["uncertainty"].append("A finalize revision changed inputs without complete reason/evidence/conclusion-scope metadata.")
+    if not revision.get("feedback_response_complete"):
+        rb.data["uncertainty"].append("The revision does not completely respond to accepted measurement evidence or explicit review requests.")
     if simulation_error:
         rb.data["uncertainty"].append(simulation_error)
     if not preflight.get("ok"):
         rb.data["uncertainty"].append(f"Structured preflight failed: {preflight['open_execution_blockers']}.")
 
     status = "ok"
-    if (templated or ss.get("status") == "assumption_grid" or not materials or not safety["hazards"]
-            or budget is None or not preflight.get("ok") or not revision.get("evidence_complete")):
+    if (templated or ss.get("status") in {"assumption_grid", "input_error"} or not materials or not safety["hazards"]
+            or budget is None or not preflight.get("ok") or not revision.get("evidence_complete") or
+            not revision.get("feedback_response_complete")):
         status = "partial"
     rb.finish(status, f"Protocol with {len(variables)} variables, {len(controls)} controls, {len(steps)} steps, "
                       f"n={ss.get('n_per_group') or 'TBD'}/group, {len(candidates)} versions; "
                       f"{counts['to_confirm']} confirmation item(s); recommended {rec}.")
     rb.apply_contract({"protocol": "protocol", "sample_size": "sample_size", "timeline": "timeline",
                        "candidates": "candidates", "counts": "counts", "design_ledger": "design_ledger",
-                       "feedback_loop": "feedback_loop", "preflight": "preflight", "revision": "revision"})
+                       "feedback_loop": "feedback_loop", "preflight": "preflight", "revision": "revision",
+                       "recommended_version": "recommended", "decision_rules": "decision_rules"})
+    if not rb.data["contract_compliance"]["ok"]:
+        rb.data["uncertainty"].append(f"Output contract is not fully delivered: {rb.data['contract_compliance']}")
+        rb.data["status"] = "partial"
+    internal_errors = [c["message"] for c in preflight["checks"] if not c["ok"] and c["severity"] == "error"]
+    internal_errors += [f"contract: {x}" for x in rb.data["contract_compliance"]["type_errors"]]
+    internal_errors += [f"unmapped contract field: {x}" for x in rb.data["contract_compliance"]["unmapped"]]
+    rb.data["validation"] = {"ok": not internal_errors, "errors": internal_errors,
+                             "scope": "generation-time structural preflight; run validate.py for independent artifact checks"}
     for p, kind in [(out_dir / "protocol.md", "protocol"), (out_dir / "protocol.json", "protocol"),
                     (out_dir / "effective_case.json", "effective_input"),
+                    (out_dir / "sample_size.json", "sample_size"),
                     (out_dir / "variables.csv", "table"), (out_dir / "controls.csv", "table"),
                     (out_dir / "materials.csv", "table"), (out_dir / "equipment.csv", "table"),
                     (out_dir / "steps.csv", "table"), (out_dir / "timeline.json", "timeline"),
@@ -1010,6 +1425,8 @@ def run(args) -> int:
                     (out_dir / "data_management.md", "plan")]:
         if p.exists():
             rb.add_artifact(p, kind)
+    for p in sorted(plan_dir.glob("V*.md")):
+        rb.add_artifact(p, "candidate_plan")
     rb.write()
     return 0
 

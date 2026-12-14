@@ -19,7 +19,9 @@
 
 合成自测实际结果：
 
-2 轮正常编辑，`status=ok`；坏 base、保护组后代、保护复验失败、必需 edit 失败、渲染失败和契约必需字段 unmapped 均不得为 `ok`；保护失败候选不进入版本链。另覆盖 PNG 父版本/区域保护、RGBA 全通道像素比较及 JPEG 真实格式验收。新增合法几何/transform、危险属性和外部 IRI 拒绝、对照契约映射、对照计数篡改、尺寸变化无伪 diff 回归；并直接读取渲染中心像素确认填色确实由蓝变红，而非只检查 SVG 字符串。`SELF-TEST PASS`。
+2 轮正常编辑，`status=ok`；坏 base、保护组后代、保护复验失败、必需 edit 失败、渲染失败和契约必需字段 unmapped 均不得为 `ok`；保护失败候选不进入版本链。另覆盖 PNG 父版本/区域保护、RGBA 全通道像素比较及 JPEG 真实格式验收。合法几何/transform、危险属性和外部 IRI 拒绝、对照契约映射、对照计数篡改、尺寸变化无伪 diff 均有回归；并直接读取渲染中心像素确认填色确实由蓝变红，而非只检查 SVG 字符串。`SELF-TEST PASS`。
+
+新增对抗回归实际覆盖 namespace prefix、空文本/零文本、含 data URI 与字符串分号的既有 style、path/arc/comma-wsp 合法性、CRLF base/final 原字节、同元素属性+文字混合 edit、顶层父版本选择、保护 `#id` 与编辑后区域回滚、版本 sanitize 文件名碰撞、结构化契约，以及多尺寸 PNG/JPEG；结果为 `ADVERSARIAL TEST PASS (94 checks)`。这些测试定位并修复的是可复现的保真/版本边界，不扩展 `replace_with` 或生图能力。
 
 60 秒演示见 `ROADSHOW.md`：`scripts/demo.py` 打印 `v0 → r1 → r2`、保护哈希、真实 `comparison.png`/`pixel_diff.png`、变化像素数和本次输出路径，并明确本地确定性 SVG 编辑不是生图模型。
 
@@ -28,13 +30,15 @@
 ```text
 python -B scripts/selftest.py
 SELF-TEST PASS
-python -B scripts/demo.py
-ROADSHOW PASS: status=ok, elapsed=1.78s
-python -B scripts/validate.py --input demo_output/input/case.json --result demo_output/output/result.json --report demo_output/output/validation.json
+python -B scripts/adversarial_test.py
+ADVERSARIAL TEST PASS (94 checks)
+python -B scripts/demo.py --out /tmp/g03_demo
+ROADSHOW PASS: status=ok
+python -B scripts/validate.py --input /tmp/g03_demo/input/case.json --result /tmp/g03_demo/output/result.json --report /tmp/g03_demo/output/validation.json
 {"ok": true, "errors": 0, "warnings": 0}
 ```
 
-以上数字仅来自本包 `examples/` 的合成样例，不能外推为正式案例效果。平台公开最佳分为 **97**（attempt **159168**，2026-12-13 快照），这是自动评分，不是作者自行运行的官方案例或人工获奖评审；本轮新增合成回归不代表新的官方分数。
+以上测试数字仅来自本包合成样例，不能外推为正式案例效果。平台公开满分快照为 **100**（attempt **159849**，2026-12-14 快照；作者排名 **1/32**），这是自动评分，不是作者自行运行的官方案例或人工获奖评审；本轮新增合成回归不代表新的官方分数。
 
 ## 依赖
 

@@ -9,7 +9,7 @@ allowed.
 |---|---|---|
 | `case_id` | string | From the input; `unknown-case` if absent |
 | `challenge_id` | string | `challenge-0467f5db` |
-| `skill_version` | string | `1.2.0` |
+| `skill_version` | string | `1.2.1` |
 | `status` | `ok`/`partial`/`empty`/`error` | See status rules |
 | `output_contract` | any | Verbatim `case.json.output_contract` |
 | `summary` | string | Coverage numbers and main caveats |
@@ -21,8 +21,10 @@ allowed.
 | `miss_analysis` | array | Per-miss category and locators |
 | `references` | array | One entry per unique reference |
 | `hits` | array of ref ids | Matched references |
-| `missed` | array of ref ids | Every final eligible non-hit, including `unmatchable` |
-| `baseline_missed` | array of ref ids | Every baseline eligible non-hit, including `unmatchable` |
+| `missed` | array of ref ids | Legacy scope: final eligible **matchable** non-hits |
+| `eligible_missed` | array of ref ids | Every final eligible non-hit, including `unmatchable` |
+| `baseline_missed` | array of ref ids | Legacy scope: baseline eligible **matchable** non-hits |
+| `baseline_eligible_missed` | array of ref ids | Every baseline eligible non-hit, including `unmatchable` |
 | `resolved_by_supplemental` | array | Baseline misses closed by supplemental queries |
 | `unmatchable` | array | Eligible references without title/identifier |
 | `ineligible` | array | Retracted/excluded references |
@@ -37,7 +39,7 @@ allowed.
 | `parameters` | object | Match order, thresholds, fixed-denominator flag |
 | `notes` | string | Contract alias for `summary` |
 | `change_records` | array | Run timestamp, action, version, detail |
-| `contract_compliance` | object | `present`, `filled`, `unmapped`, `types`, `type_errors` |
+| `contract_compliance` | object | `present`, `filled`, `unmapped`, `required_unmapped`, `types`, `type_errors` |
 | `validation` | object | Internal self-check |
 
 ## `reference_set`
@@ -74,13 +76,16 @@ allowed.
 | `coverage_eligible` | `numerator / denominator_eligible` |
 | `coverage_all` | `numerator / denominator_total` |
 | `absolute_gain` | `coverage_matchable − baseline_coverage_matchable` |
-| `missed_count` | All final eligible non-hits, including unmatchable references |
-| `matchable_missed_count` | Final misses within the primary matchable denominator |
-| `baseline_missed_count` | All baseline eligible non-hits, including unmatchable references |
-| `baseline_matchable_missed_count` | Baseline misses within the matchable denominator |
+| `missed_count` | Legacy final miss count within the matchable denominator |
+| `matchable_missed_count` | Same matchable scope, explicit alias |
+| `eligible_missed_count` | All final eligible non-hits, including unmatchable references |
+| `baseline_missed_count` | Legacy baseline miss count within the matchable denominator |
+| `baseline_matchable_missed_count` | Same baseline matchable scope, explicit alias |
+| `baseline_eligible_missed_count` | All baseline eligible non-hits, including unmatchable references |
 | `resolved_by_supplemental` | Count |
 | `unmatchable_count`, `ineligible_count` | Counts |
-| `omission_scope` | Explicitly `all eligible references, including unmatchable` |
+| `missed_scope` | Explicit legacy matchable-only scope |
+| `omission_scope` | `all eligible references, including unmatchable` for the omission analysis/extensions |
 | `denominator_origin` | Human-readable origin |
 | `denominator_retrieval_dependent` | Always `false` |
 | `reference_set_sha256` | Same hash as `reference_set.sha256` |
@@ -99,10 +104,11 @@ allowed.
 | `status` | `hit` / `missed` / `ineligible` / `unmatchable` |
 | `baseline_status` | Status before supplemental search |
 | `matched_record_ids`, `match_method`, `match_confidence`, `needs_review` | Hit evidence |
+| `metadata_conflicts` | Exact-ID hit conflicts as `[{record_id, fields}]`; empty when none; title/fuzzy methods omit it |
 | `matched_source`, `matched_query_id` | Locator |
 | `via_supplemental` | True when the hit came from a supplemental query |
 | `miss_category`, `miss_evidence`, `miss_query_id` | Omission evidence |
-| `best_candidate` | Closest retrieved record for a miss |
+| `best_candidate` | Closest qualified record; a rejected near-title candidate may add `conflict_filtered`/`metadata_conflicts` |
 
 ## `miss_analysis[*]`
 
@@ -145,15 +151,19 @@ allowed.
   "denominator": 7,
   "stop_rule": {"decision": "stop", "at_round": 3, "reason": "no_new_hits",
                 "min_gain": 0.01, "gain_unit": "coverage_fraction",
-                "gain_range": [0, 1], "saturated": true}
+                "gain_range": [0, 1], "stop_condition_met": true,
+                "saturated": null,
+                "saturation_status": "not_established_from_supplied_log"}
 }
 ```
 
 Top-level `coverage_after` and gains preserve the full-supplied-log view.
 `coverage_at_stop` applies the stop prefix. Failed/partial/unparsed rounds have
-`stop_evaluable=false` and cannot be declared saturated. If the denominator is
-zero, all supplemental coverage/gain ratios are `null` and the stop decision is
-`end_of_log`, not a saturation claim.
+`stop_evaluable=false` and cannot trigger a stop. A successful zero/low-gain round
+sets `stop_condition_met=true`, but this is only a deterministic stopping rule:
+`saturated` remains `null` because the supplied log cannot prove exhaustive
+saturation. If the denominator is zero, all supplemental coverage/gain ratios are
+`null` and the decision is `end_of_log`.
 
 If no supplemental queries are supplied:
 
@@ -181,9 +191,11 @@ error.
 3. `denominator_retrieval_dependent` is false and the origin names the reference
    set.
 4. `reference_set.sha256` matches the raw reference list.
-5. Every unique reference appears exactly once in `references`; `hits`, `missed`,
-   `baseline_missed`, `resolved_by_supplemental`, `unmatchable` and `ineligible`
-   are recomputed as ID sets from the raw input.
+5. Every unique reference appears exactly once in `references`; `hits`, legacy
+   matchable-only `missed`/`baseline_missed`, all-eligible `eligible_missed`/
+   `baseline_eligible_missed`, `resolved_by_supplemental`, `unmatchable` and
+   `ineligible` are recomputed as ID sets from raw input. Version 1.2.0's
+   transitional all-eligible legacy lists are accepted only under that version.
 6. `coverage.numerator` equals the number of `status=hit` references and never
    exceeds the denominator; every coverage ratio and absolute gain is recomputed
    from its numerator and fixed denominator (null when that denominator is zero).
@@ -196,8 +208,12 @@ error.
    evidence and a query/field/source/window or explicit reference-metadata locator.
 10. Duplicate groups and merged reference metadata are recomputed from raw input.
 11. Supplemental new hits sum across queries, equal `new_hit_count`, match
-    `resolved_by_supplemental`, and use the fixed denominator before/after.
-12. A run without supplemental queries has `marginal_gain=null`.
+    `resolved_by_supplemental`, and use the fixed denominator before/after. The
+    complete per-query/per-round/stop/full-log structure is recomputed, not merely
+    checked against output-provided `hits_at_stop`.
+12. A run without supplemental queries has `marginal_gain=null`; no stop rule may
+    claim `saturated=true`. Query units, source failures and baseline phase scopes
+    are also re-derived from raw input.
 13. Contract fields have explicit mappings and declared JSON types. Requested
     `records` equals the raw record projection; requested `match` equals canonical
     per-reference rows (or their declared ID-keyed object form).
@@ -216,7 +232,8 @@ fields. Exact aliases are resolved before legacy patterns. In particular:
 | `match`, `matches`, `match_results`, `reference_matches` | `references` | Array of canonical per-reference match rows |
 | `record_count` | `retrieval.records` | Integer |
 | `matched_references` | `hits` | Array of reference IDs |
-| `missed_references`, `omissions` | `missed` | Array of eligible non-hit IDs |
+| `missed_references` | `missed` | Legacy matchable-eligible non-hit IDs |
+| `omissions`, `omitted_references` | `eligible_missed` | All eligible non-hit IDs, including unmatchable |
 | `unmatchable_references` | `unmatchable` | Array of reference IDs |
 | `query_log`, `search_log` | `retrieval.queries` | Array of query objects |
 | `source_status` | `retrieval.source_status` | Array of source-status objects |
@@ -225,10 +242,16 @@ fields. Exact aliases are resolved before legacy patterns. In particular:
 Type declarations can be direct (`"array"`, `"list"`, `"object"`, `"string"`,
 `"integer"`, `"number"`, `"boolean"` and common aliases) or JSON-Schema-style
 `properties[field].type`; `required_fields`, `fields`, `properties` and `required`
-are supported. Safe adaptations include numeric strings to numbers and record/match
-arrays to ID-keyed objects when `object` is declared. `contract_compliance.filled`
-records each target, `types` records declared-type outcomes, and incompatible values
-appear in `type_errors` and internal validation errors.
+are supported. In schema mode, root `$schema`, `type`, `title`, `description` and
+`additionalProperties` are metadata, never fabricated output keys. Safe adaptations
+include integral numeric strings such as `"2.0"` to integers and record/match arrays
+to ID-keyed objects when `object` is declared; non-integral values are never rounded.
+`contract_compliance.filled` records each target, `types` records declared-type
+outcomes, and incompatible values appear in `type_errors` and internal validation
+errors.
 
-Unknown keys are `null` and appear in `contract_compliance.unmapped`. The input
-`output_contract` itself is always echoed verbatim.
+Unknown keys are `null` and appear in `contract_compliance.unmapped`; required ones
+also appear in `required_unmapped`, while optional unknowns remain distinguishable.
+Legacy aliases use explicit mappings first and word-boundary patterns second:
+`unknown` is not `known`, `white` is not `hit`, and `resource` is not `source`.
+The input `output_contract` itself is always echoed verbatim.

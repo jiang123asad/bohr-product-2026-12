@@ -69,6 +69,18 @@ def write_json(path, obj) -> str:
     return str(path)
 
 
+def read_utf8_text(path) -> str:
+    """Decode UTF-8 without universal-newline conversion.
+
+    ``Path.read_text()`` silently turns CRLF/CR into LF.  That is useful for
+    prose, but wrong for a byte-preserving SVG editor: even an untouched base
+    snapshot would then differ from its source.  Decoding the original bytes
+    keeps newline characters intact; replacement retains the historical
+    tolerant behaviour for unsupported, malformed UTF-8 input.
+    """
+    return Path(path).read_bytes().decode("utf-8", errors="replace")
+
+
 def write_text(path, text: str) -> str:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -603,7 +615,7 @@ class SVGDocument:
 
     def __init__(self, path):
         self.path = str(path)
-        self.raw = Path(path).read_text(encoding="utf-8", errors="replace")
+        self.raw = read_utf8_text(path)
         self.root = ET.fromstring(self.raw)
         self.parent = {c: p for p in self.root.iter() for c in p}
         self.css = self._parse_css()
@@ -1225,7 +1237,7 @@ def contract_compliance(contract, result):
         # Semantic image fields must be resolved before generic extension
         # matching; otherwise before_after_png incorrectly becomes figure.png.
         semantic = []
-        if "comparisonreport" in nk:
+        if "comparisonreport" in nk or "comparisonjson" in nk:
             semantic.append("comparison.json")
         if "comparison" in nk or "beforeafter" in nk or "sidebyside" in nk:
             semantic.append("comparison.png")
@@ -1609,11 +1621,12 @@ def replace_or_insert_attr(tag_text: str, attr: str, value: str) -> str:
 
 
 def inner_span(html: str, eid: str):
-    """Return (start,end) of an element's inner text for simple text elements."""
-    m = re.search(r"<text\b[^>]*\sid\s*=\s*(['\"])" + re.escape(eid) + r"\1[^>]*>", html)
+    """Return the inner text span for simple, optionally prefixed SVG text."""
+    m = re.search(r"<((?:[A-Za-z_][\w.-]*:)?text)\b[^>]*\sid\s*=\s*(['\"])" +
+                  re.escape(eid) + r"\2[^>]*>", html)
     if not m:
         return None
-    close = html.find("</text>", m.end())
-    if close == -1:
+    close = re.search(r"</" + re.escape(m.group(1)) + r"\s*>", html[m.end():])
+    if not close:
         return None
-    return (m.end(), close)
+    return (m.end(), m.end() + close.start())

@@ -35,6 +35,26 @@ def deep_get(case: dict, *names: str, default=None):
     return default if value is None else value
 
 
+def deep_find_path(case: Any, names: tuple[str, ...]) -> str | None:
+    """Locate a key for honest provenance instead of assuming /measurements."""
+    wanted = {name.lower() for name in names}
+    queue: list[tuple[Any, str]] = [(case, "")]
+    while queue:
+        node, path = queue.pop(0)
+        if isinstance(node, dict):
+            for key, value in node.items():
+                child = f"{path}/{_pointer(key)}"
+                if str(key).lower() in wanted and value not in (None, "", [], {}):
+                    return child
+                if str(key).lower() != "output_contract" and isinstance(value, (dict, list)):
+                    queue.append((value, child))
+        elif isinstance(node, list):
+            for i, value in enumerate(node):
+                if isinstance(value, (dict, list)):
+                    queue.append((value, f"{path}/{i}"))
+    return None
+
+
 def canonical_hash(value: Any) -> str:
     text = json.dumps(C.json_safe(value), ensure_ascii=False, sort_keys=True,
                       separators=(",", ":"))
@@ -108,6 +128,45 @@ def _is_null_hypothesis(text: str) -> bool:
     return bool(re.match(r"^\s*(?:H0|H_0|null\b|零假设)", text, re.I))
 
 
+def _unresolved(value: Any) -> bool:
+    """Conservatively identify placeholders, including inside nested gates."""
+    if isinstance(value, dict):
+        return any(_unresolved(v) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_unresolved(v) for v in value)
+    text = str(value if value is not None else "TO CONFIRM").strip().lower()
+    return text in {"", "none", "null", "nan"} or "to confirm" in text or "待确认" in text
+
+
+def assess_hypotheses(hypotheses: list[str], variables: list[dict]) -> list[dict]:
+    """Return conservative testability evidence; never infer a missing direction.
+
+    This is a preflight aid, not a claim that prose can be fully parsed.  A clear
+    structured decision rule can still be reviewed when one lexical cue is absent.
+    """
+    outcomes = [str(v.get("name") or "") for v in variables if v.get("role") == "dependent"]
+    rows = []
+    for i, hypothesis in enumerate(hypotheses, start=1):
+        text = str(hypothesis)
+        low = text.lower()
+        null = _is_null_hypothesis(text)
+        comparator = bool(re.search(r"\b(?:vs\.?|versus|compared|relative|than|comparator)\b|相比|比较|对照", low))
+        direction = bool(re.search(
+            r"\b(?:increas|decreas|higher|lower|improv|reduc|differ|chang|associat|correlat|effect|superior|non.?inferior)", low)
+            or re.search(r"提高|增加|降低|减少|改善|差异|不同|影响|相关|优于|非劣", text))
+        threshold = bool(re.search(r"(?:>=|<=|≥|≤|>|<|by at least|at least|minimum|threshold|非劣界值|至少|不低于|不超过)\s*(?:of\s*)?\d", low))
+        outcome_names = [name for name in outcomes if name and name.lower() in low]
+        outcome = bool(outcome_names)
+        missing = [] if null else [name for name, present in (
+            ("comparison", comparator), ("direction_or_association", direction),
+            ("decision_threshold", threshold), ("declared_outcome_name", outcome)) if not present]
+        rows.append({"hypothesis_index": i - 1, "statement": text, "is_null": null,
+                     "comparison": comparator, "direction_or_association": direction,
+                     "decision_threshold": threshold, "outcome_names_matched": outcome_names,
+                     "missing_elements": missing, "testable_by_conservative_check": null or not missing})
+    return rows
+
+
 def build_decision_rules(case: dict, hypotheses: list[str], variables: list[dict], ss: dict) -> list[dict]:
     """Create explicit, falsifiable decision gates without inventing thresholds."""
     alternatives = [h for h in hypotheses if not _is_null_hypothesis(h) and not h.startswith("TO CONFIRM")]
@@ -154,9 +213,14 @@ def build_decision_rules(case: dict, hypotheses: list[str], variables: list[dict
             "status": "to_confirm", "source": "generated:missing_hypothesis",
         }]
 
+    control_pattern = re.compile(r"control|vehicle|placebo|sham|untreated|reference|wild.?type|对照|溶剂|空白", re.I)
     for i, statement in enumerate(alternatives, start=1):
         if len(arms) == 2:
-            contrast = f"{arms[0]} vs {arms[1]}; confirm this is the primary contrast for H{i:02d}"
+            # Put the intervention first and the reference second.  Reversing this
+            # contrast would also reverse a directional increase/decrease claim.
+            reference = next((a for a in arms if control_pattern.search(a)), arms[1])
+            intervention = next((a for a in arms if a != reference), arms[0])
+            contrast = f"{intervention} vs {reference}; confirm the estimand and direction for H{i:02d}"
         else:
             contrast = f"TO CONFIRM: select the arms and estimand for H{i:02d} before unblinding"
         rules.append({
@@ -171,7 +235,8 @@ def build_decision_rules(case: dict, hypotheses: list[str], variables: list[dict
             "effect_gate": f"Use only the direction and minimum effect explicitly stated in H{i:02d}; do not infer an additional threshold.",
             "analysis_model": deep_get(case, "analysis_model", "statistical_model", default="TO CONFIRM"),
             "multiplicity": deep_get(case, "multiplicity", "multiplicity_correction",
-                                     default="TO CONFIRM if more than one primary contrast"),
+                                     default=("not applicable: one primary contrast" if len(alternatives) == 1 else
+                                              "TO CONFIRM: multiple primary contrasts require a multiplicity procedure")),
             "qc_gate": "Negative/vehicle and positive/reference controls must meet prespecified acceptance limits; if a limit is absent it remains TO CONFIRM. Failed controls invalidate the affected run.",
             "decision": "Claim support only if the primary contrast passes the statistical gate, the effect meets the stated direction/minimum, and QC passes. Otherwise report no support or an invalid run as applicable; do not claim equivalence from non-significance.",
             "status": "derived_from_input",
@@ -266,10 +331,15 @@ def check_parameter_domain(variable: dict, value: Any) -> dict:
         return {"ok": ok, "status": "within_levels" if ok else "outside_levels", "domain": levels}
     range_text = str(variable.get("range") or "").strip()
     if range_text:
-        nums = re.findall(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", range_text)
+        number = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+        match = re.match(rf"^\s*[\[\(]?\s*({number})\s*(?:\.\.|,|to|[-–—])\s*({number})",
+                         range_text, re.I)
         value_num = _number(value)
-        if len(nums) >= 2 and value_num is not None:
-            lo, hi = sorted((_number(nums[0]), _number(nums[1])))
+        if match:
+            lo, hi = sorted((_number(match.group(1)), _number(match.group(2))))
+            if value_num is None:
+                return {"ok": False, "status": "non_numeric_or_nonfinite_for_numeric_range",
+                        "domain": {"min": lo, "max": hi, "raw": range_text}}
             ok = lo <= value_num <= hi
             return {"ok": ok, "status": "within_range" if ok else "outside_range",
                     "domain": {"min": lo, "max": hi, "raw": range_text}}
@@ -293,7 +363,25 @@ def _constraint_rows(case: dict) -> list[dict]:
     if budget is not None:
         rows.append({"name": "budget", "definition": budget, "source": "input:budget"})
     for row in rows:
-        row["evaluation"] = "declared; enforce in recommendation/preflight, not assumed satisfied"
+        row["evaluation"] = ("budget evaluated separately; arithmetic affordability is reported"
+                             if row.get("name") == "budget" else
+                             "declared but not machine-evaluated; satisfaction remains TO CONFIRM")
+    return rows
+
+
+def review_requests(case: dict) -> list[dict]:
+    """Normalize explicit reviewer/revision requests without confusing measurements."""
+    raw = deep_get(case, "review_requests", "reviewer_feedback", "revision_feedback", default=[])
+    rows = []
+    for i, item in enumerate(as_list(raw), start=1):
+        if isinstance(item, dict):
+            rows.append({"id": str(item.get("id") or item.get("request_id") or f"R{i:02d}"),
+                         "request": item.get("request") or item.get("comment") or item.get("text") or
+                                    item.get("issue") or json.dumps(C.json_safe(item), ensure_ascii=False),
+                         "source": item.get("source") or f"input:review_requests[{i - 1}]"})
+        else:
+            rows.append({"id": f"R{i:02d}", "request": str(item),
+                         "source": f"input:review_requests[{i - 1}]"})
     return rows
 
 
@@ -305,10 +393,12 @@ def build_feedback_loop(case: dict, variables: list[dict], decision_rules: list[
     """
     parameters = [v for v in variables if v.get("role") == "independent"]
     targets = [v for v in variables if v.get("role") == "dependent"]
-    raw = deep_get(case, "measurements", "measurement_records", "observed_measurements",
-                   "feedback_measurements", default=[])
+    measurement_names = ("measurements", "measurement_records", "observed_measurements", "feedback_measurements")
+    raw = deep_get(case, *measurement_names, default=[])
+    record_path = deep_find_path(case, measurement_names) or "/measurements"
     if isinstance(raw, dict) and isinstance(raw.get("records"), list):
         raw = raw["records"]
+        record_path += "/records"
     records = as_list(raw)
     validations = []
     for i, record in enumerate(records):
@@ -321,6 +411,21 @@ def build_feedback_loop(case: dict, variables: list[dict], decision_rules: list[
                                 else rec.get(v["name"])) for v in targets}
         missing_parameters = [k for k, v in p_values.items() if v is None or v == ""]
         missing_targets = [k for k, v in t_values.items() if v is None or v == ""]
+        invalid_parameters = [k for k, v in p_values.items()
+                              if k not in missing_parameters and isinstance(v, (dict, list, bool))]
+        invalid_targets = []
+        for name, value in t_values.items():
+            if name in missing_targets:
+                continue
+            # Dependent measurements must be finite numeric values unless the
+            # response declares explicit categorical levels.  Pending/NaN/Inf are
+            # not observations and must never enter a revision.
+            categorical_levels = next((v.get("levels") for v in targets if v["name"] == name), None)
+            if categorical_levels not in (None, "", []):
+                if str(value).strip() not in _domain_values(next(v for v in targets if v["name"] == name)):
+                    invalid_targets.append(name)
+            elif _number(value) is None:
+                invalid_targets.append(name)
         unit_errors = []
         units = rec.get("units") if isinstance(rec.get("units"), dict) else {}
         for variable in parameters + targets:
@@ -332,20 +437,31 @@ def build_feedback_loop(case: dict, variables: list[dict], decision_rules: list[
         domains = {v["name"]: check_parameter_domain(v, p_values.get(v["name"]))
                    for v in parameters if v["name"] not in missing_parameters}
         out_of_domain = [name for name, result in domains.items() if result["ok"] is False]
-        qc_failed = rec.get("qc_pass") is False or str(rec.get("status") or "").lower() in {
-            "failed", "invalid", "qc_failed", "rejected"
+        for name in invalid_parameters:
+            if name in domains:
+                domains[name]["ok"] = False
+                domains[name]["status"] = "invalid_parameter_value"
+        out_of_domain = sorted(set(out_of_domain) | set(invalid_parameters))
+        status = str(rec.get("status") or "").strip().lower()
+        qc_failed = rec.get("qc_pass") is False or status in {
+            "failed", "invalid", "qc_failed", "rejected", "pending", "planned", "not_run"
         }
+        qc_unconfirmed = rec.get("qc_pass") is not True
+        if rec.get("qc_pass") is False or status in {"failed", "invalid", "qc_failed", "rejected"}:
+            qc_unconfirmed = False
         schema_errors = ([] if parameters else ["no_declared_parameters"]) + ([] if targets else ["no_declared_targets"])
         unresolved_domains = [name for name, result in domains.items() if result["ok"] is None]
-        accepted = not (schema_errors or missing_parameters or missing_targets or unit_errors or out_of_domain or qc_failed)
+        accepted = not (schema_errors or missing_parameters or missing_targets or invalid_targets or
+                        unit_errors or out_of_domain or qc_failed or qc_unconfirmed)
         validations.append({
-            "record_index": i, "source": f"input:case.json#/measurements/{i}",
+            "record_index": i, "source": f"input:case.json#{record_path}/{i}",
             "parameter_values": p_values, "target_values": t_values,
             "missing_parameters": missing_parameters, "missing_targets": missing_targets,
+            "invalid_parameters": invalid_parameters, "invalid_targets": invalid_targets,
             "unit_errors": unit_errors, "schema_errors": schema_errors, "domain_checks": domains,
             "out_of_domain_parameters": out_of_domain,
             "unresolved_parameter_domains": unresolved_domains,
-            "qc_failed": qc_failed, "accepted_for_update": accepted,
+            "qc_failed": qc_failed, "qc_unconfirmed": qc_unconfirmed, "accepted_for_update": accepted,
             "raw_record": rec,
         })
     accepted_indices = [v["record_index"] for v in validations if v["accepted_for_update"]]
@@ -375,6 +491,7 @@ def build_feedback_loop(case: dict, variables: list[dict], decision_rules: list[
                      "source": v.get("source") or "input:response"} for v in targets],
         "constraints": _constraint_rows(case),
         "decision_rule_ids": [r.get("id") for r in decision_rules],
+        "review_requests": review_requests(case),
         "loop": [
             "propose configurations only inside declared parameter domains and constraints",
             "execute the linked protocol steps and retain control/QC results",
@@ -437,32 +554,75 @@ def extract_revision_metadata(override: dict) -> tuple[dict, dict]:
 
 
 def build_revision(stage: str, base_case: dict, revised_case: dict, override: dict | None,
-                   metadata: dict | None, before_summary: dict | None, after_summary: dict | None) -> dict:
+                   metadata: dict | None, before_summary: dict | None, after_summary: dict | None,
+                   feedback: dict | None = None) -> dict:
     metadata = metadata or {}
+    feedback = feedback or {}
     changes = diff_json(base_case, revised_case) if stage == "finalize" and override is not None else []
     reason = metadata.get("reason")
     evidence = as_list(metadata.get("evidence") or metadata.get("sources"))
+    measurement_roots = {"measurements", "measurement_records", "observed_measurements", "feedback_measurements"}
+    changed_roots = {c["path"].split("/")[1] if c["path"].startswith("/") and len(c["path"].split("/")) > 1 else c["path"]
+                     for c in changes}
     if stage == "prepare":
         reason = "Baseline generated from the supplied case; no revision applied."
         evidence = [{"source": "input:case.json"}]
         scope_class = "baseline"
+    elif changed_roots & {"objective", "goal", "research_goal", "aim", "hypotheses", "hypothesis",
+                          "factors", "independent_variables", "variables", "interventions", "response",
+                          "primary_response", "outcome", "outcomes", "arms", "groups", "constraints"}:
+        scope_class = "estimand_or_domain_changed"
+    elif changed_roots & measurement_roots:
+        scope_class = "measurement_evidence_updated"
+    elif changes:
+        scope_class = "resource_or_procedure_only"
     else:
-        changed_roots = {c["path"].split("/")[1] if c["path"].startswith("/") and len(c["path"].split("/")) > 1 else c["path"]
-                         for c in changes}
-        if changed_roots & {"objective", "goal", "research_goal", "aim", "hypotheses", "hypothesis",
-                            "factors", "independent_variables", "variables", "interventions", "response",
-                            "primary_response", "outcome", "outcomes", "arms", "groups", "constraints"}:
-            scope_class = "estimand_or_domain_changed"
-        elif changed_roots & {"measurements", "measurement_records", "observed_measurements", "feedback_measurements"}:
-            scope_class = "measurement_evidence_updated"
-        elif changes:
-            scope_class = "resource_or_procedure_only"
-        else:
-            scope_class = "no_input_change"
-    statement = metadata.get("conclusion_scope") or metadata.get("conclusion_scope_impact") or (
+        scope_class = "no_input_change"
+    supplied_scope = metadata.get("conclusion_scope") or metadata.get("conclusion_scope_impact")
+    statement = supplied_scope or (
         "No conclusion broadening is inferred. Interpret any later result only within the revised hypotheses, arms, parameter domains and accepted measurement evidence."
     )
-    evidence_complete = stage == "prepare" or not changes or bool(reason and evidence)
+    evidence_complete = stage == "prepare" or not changes or bool(reason and evidence and supplied_scope)
+
+    # A measurement diff is not itself evidence.  Every accepted row used in a
+    # measurement revision needs an operator evidence locator (or an explicit
+    # structured record index), and rejected rows cannot be silently accepted.
+    measurement_changed = bool(changed_roots & measurement_roots)
+    accepted_indices = list(feedback.get("accepted_record_indices") or [])
+    rejected_indices = list(feedback.get("rejected_record_indices") or [])
+    declared_indices = {int(x) for x in as_list(metadata.get("measurement_record_indices") or
+                                                metadata.get("accepted_record_indices"))
+                        if isinstance(x, int) and not isinstance(x, bool)}
+    evidence_text = [json.dumps(C.json_safe(item), ensure_ascii=False).lower() for item in evidence]
+    measurement_links = []
+    for index in accepted_indices:
+        linked = index in declared_indices or any(
+            re.search(rf"(?:row\s*#?\s*{index}\b|/(?:measurements|measurement_records|observed_measurements|feedback_measurements)/{index}\b)",
+                      text) for text in evidence_text)
+        measurement_links.append({"record_index": index, "evidence_linked": linked})
+    measurement_response_complete = (not measurement_changed or
+                                     bool(accepted_indices) and not rejected_indices and
+                                     all(item["evidence_linked"] for item in measurement_links))
+
+    requests = feedback.get("review_requests") or []
+    raw_responses = as_list(metadata.get("responses") or metadata.get("feedback_responses") or [])
+    responses = [dict(r) if isinstance(r, dict) else {"action": str(r)} for r in raw_responses]
+    changed_paths = {c.get("path") for c in changes}
+    response_rows = []
+    for request in requests:
+        match = next((r for r in responses if str(r.get("request_id") or r.get("id")) == str(request.get("id"))), None)
+        paths = set(id_list((match or {}).get("changed_paths")))
+        path_match = bool(paths & changed_paths) or any(any(p == path or path.startswith(p + "/") for p in paths)
+                                                        for path in changed_paths)
+        no_change_explained = bool((match or {}).get("rationale")) and str((match or {}).get("disposition") or "").lower() in {
+            "rejected", "deferred", "no_change", "not_applicable"
+        }
+        addressed = bool(match and (match.get("action") or match.get("response")) and (path_match or no_change_explained))
+        response_rows.append({"request_id": request.get("id"), "addressed": addressed,
+                              "matched_changed_paths": sorted(paths & changed_paths),
+                              "response": match})
+    review_response_complete = not requests or (stage == "finalize" and all(r["addressed"] for r in response_rows))
+    feedback_response_complete = measurement_response_complete and review_response_complete
     return {
         "schema_version": "revision-log/v1",
         "stage": stage,
@@ -473,10 +633,17 @@ def build_revision(stage: str, base_case: dict, revised_case: dict, override: di
         "changes": changes,
         "reason": reason or ("TO CONFIRM: revision reason was not supplied" if changes else "No input change"),
         "evidence": evidence,
-        "evidence_status": "complete" if evidence_complete else "reason_or_evidence_missing",
+        "evidence_status": "complete" if evidence_complete else "reason_evidence_or_scope_missing",
         "evidence_complete": evidence_complete,
+        "conclusion_scope_supplied": bool(supplied_scope) or stage == "prepare" or not changes,
         "conclusion_scope_class": scope_class,
         "conclusion_scope_impact": statement,
+        "measurement_evidence_links": measurement_links,
+        "measurement_response_complete": measurement_response_complete,
+        "review_responses": response_rows,
+        "review_response_complete": review_response_complete,
+        "feedback_response_complete": feedback_response_complete,
+        "feedback_response_status": "complete" if feedback_response_complete else "measurement_or_review_response_missing",
         "before_plan": before_summary or {},
         "after_plan": after_summary or {},
         "note": "Evidence entries are operator-supplied provenance, not independently verified measurements or approvals. No measured future response is inferred.",
@@ -488,6 +655,7 @@ def revision_markdown(revision: dict) -> str:
              f"- Changes: **{revision['change_count']}**",
              f"- Reason: {revision['reason']}",
              f"- Evidence status: **{revision['evidence_status']}**",
+             f"- Feedback response: **{revision.get('feedback_response_status')}**",
              f"- Conclusion scope: **{revision['conclusion_scope_class']}** — {revision['conclusion_scope_impact']}",
              "", "Evidence supplied by the operator is provenance, not independent verification.", ""]
     if revision.get("evidence"):
@@ -548,7 +716,7 @@ def verify_simulation_evidence(simulation: dict | None) -> dict:
 
 
 def build_preflight(case: dict, hypotheses: list[str], variables: list[dict], controls: list[dict],
-                    ss: dict, steps: list[dict], timeline: dict, safety: dict, candidates: list[dict],
+                    ss: dict, steps: list[dict], timeline: dict, risks: list[dict], safety: dict, candidates: list[dict],
                     decision_rules: list[dict], feedback: dict, revision: dict,
                     simulation: dict | None, templated: bool) -> dict:
     checks = []
@@ -562,10 +730,14 @@ def build_preflight(case: dict, hypotheses: list[str], variables: list[dict], co
     add("objective-present", bool(deep_get(case, "objective", "goal", "research_goal", "aim", default=None)),
         "Research objective is present." if deep_get(case, "objective", "goal", "research_goal", "aim", default=None)
         else "No structured objective field; confirm that task text is the intended objective.", "warning", True, "case.json#/objective")
-    hypothesis_ok = bool(hypotheses) and not any(h.startswith("TO CONFIRM") for h in hypotheses)
+    hypothesis_assessments = assess_hypotheses(hypotheses, variables)
+    hypothesis_gaps = {f"H{row['hypothesis_index'] + 1:02d}": row["missing_elements"]
+                       for row in hypothesis_assessments if row["missing_elements"]}
+    hypothesis_ok = bool(hypotheses) and not any(h.startswith("TO CONFIRM") for h in hypotheses) and not hypothesis_gaps
     add("hypothesis-testable", hypothesis_ok,
-        "Hypothesis text is present; exact decision gates are linked in design_ledger.json." if hypothesis_ok
-        else "Supply a directional, measurable hypothesis with comparator and effect threshold.", "warning", True, "design_ledger.json")
+        "Hypotheses contain comparator, direction/association, threshold and a declared outcome name." if hypothesis_ok
+        else f"Hypothesis elements requiring clarification: {hypothesis_gaps or 'no testable hypothesis supplied'}",
+        "warning", True, "design_ledger.json")
     bad_vars = [v.get("name") for v in variables if v.get("status") != "defined" or
                 v.get("unit") in (None, "", "TO CONFIRM") or v.get("measurement") in (None, "", "TO CONFIRM")]
     add("variables-operational", not bad_vars,
@@ -575,17 +747,28 @@ def build_preflight(case: dict, hypotheses: list[str], variables: list[dict], co
     add("parameter-domains", not missing_domains,
         "Every independent parameter has a declared finite domain." if not missing_domains
         else f"Independent parameters without a finite domain: {missing_domains}", "warning", True, "variables.csv")
-    control_gaps = [c.get("type") for c in controls if c.get("source") == "to_confirm"]
+    control_gaps = [c.get("type") for c in controls if c.get("source") == "to_confirm" or
+                    c.get("status") in {"to_confirm", "not_used_requires_justification"}]
     add("controls-confirmed", not control_gaps,
-        "Negative/vehicle, positive/reference and design controls have supplied sources." if not control_gaps
-        else f"Controls still proposed rather than confirmed: {control_gaps}", "warning", True, "controls.csv")
+        "Negative/positive controls and randomization/blocking/blinding have supplied, non-contradictory sources." if not control_gaps
+        else f"Controls proposed, absent, or requiring justification: {control_gaps}", "warning", True, "controls.csv")
+    add("sample-size-inputs-valid", ss.get("status") != "input_error",
+        "Sample-size inputs are finite and within their mathematical domains." if ss.get("status") != "input_error"
+        else f"Invalid sample-size inputs: {ss.get('errors')}", "error", True, "sample_size.json")
     add("sample-size-resolved", ss.get("n_per_group") is not None,
         f"n/group={ss.get('n_per_group')}, total_n={ss.get('total_n')}." if ss.get("n_per_group") is not None
-        else "Only a sensitivity grid is available; select and justify n before execution.", "warning", True, "sample_size.json")
-    rules_ok = bool(decision_rules) and all(r.get("status") != "to_confirm" for r in decision_rules)
+        else "Only a sensitivity grid or invalid inputs are available; select and justify n before execution.",
+        "warning", True, "sample_size.json")
+    unresolved_rule_fields = {r.get("id"): [key for key in ("primary_contrast", "statistical_gate", "effect_gate",
+                                                             "analysis_model", "multiplicity", "qc_gate")
+                                            if _unresolved(r.get(key))]
+                              for r in decision_rules}
+    unresolved_rule_fields = {key: value for key, value in unresolved_rule_fields.items() if value}
+    rules_ok = bool(decision_rules) and all(r.get("status") != "to_confirm" for r in decision_rules) and not unresolved_rule_fields
     add("decision-rules-defined", rules_ok,
         "Primary contrast, statistical/effect/QC gates and invalid-run semantics are explicit." if rules_ok
-        else "No executable decision rule is defined.", "warning", True, "design_ledger.json")
+        else f"Decision fields requiring confirmation: {unresolved_rule_fields or 'no executable decision rule'}",
+        "warning", True, "design_ledger.json")
 
     graph = analyze_step_graph(steps)
     add("step-ids-unique", not graph["duplicate_ids"],
@@ -600,6 +783,16 @@ def build_preflight(case: dict, hypotheses: list[str], variables: list[dict], co
     add("step-durations", not missing_duration,
         "Every step has an explicit duration (zero is preserved where declared)." if not missing_duration
         else f"Steps without durations; timing is not fully schedulable: {missing_duration}", "warning", True, "steps.csv")
+    negative_timing = [s.get("id") for s in steps if (s.get("duration_min") is not None and s.get("duration_min") < 0) or
+                       (s.get("wait_days") is not None and s.get("wait_days") < 0)]
+    add("step-time-domain", not negative_timing,
+        "Durations and waits are non-negative and use declared units." if not negative_timing
+        else f"Negative duration/wait values are invalid: {negative_timing}", "error", True, "steps.csv")
+    timing_issues = [s.get("id") for s in steps if s.get("timing_error")]
+    add("step-time-units", not timing_issues,
+        "Step time values were parsed without silently changing units." if not timing_issues
+        else f"Steps with invalid/ambiguous time values: {[(s.get('id'), s.get('timing_error')) for s in steps if s.get('timing_error')]}",
+        "error", True, "steps.csv")
     missing_parameters = [s.get("id") for s in steps if s.get("phase") not in {"approval", "wait", "analysis"}
                           and s.get("parameters") in (None, "", {}, [])]
     add("step-parameters-explicit", not missing_parameters,
@@ -610,12 +803,24 @@ def build_preflight(case: dict, hypotheses: list[str], variables: list[dict], co
     add("step-resource-binding", not missing_binding,
         "Preparation/intervention/measurement steps name equipment or materials." if not missing_binding
         else f"Steps without equipment/material bindings: {missing_binding}", "warning", True, "steps.csv")
+    risk_gaps = {r.get("failure_mode"): [field for field in ("likelihood", "impact", "detection", "mitigation", "stop_rule", "alternative_path")
+                                        if not r.get(field) or "to_confirm" in str(r.get(field)).lower()]
+                 for r in risks}
+    risk_gaps = {name: fields for name, fields in risk_gaps.items() if fields}
+    add("risk-response-complete", bool(risks) and not risk_gaps,
+        "Every failure mode has likelihood/impact, detection, mitigation, stop and alternative path." if risks and not risk_gaps
+        else f"Risk entries requiring assessment or an alternative path: {risk_gaps}", "warning", True, "risks.csv")
+    unavailable = sorted({resource for c in candidates for resource in c.get("unavailable_resources") or []})
+    add("resource-availability", not unavailable,
+        "No explicitly unavailable required material/equipment was supplied." if not unavailable
+        else f"Required resources are explicitly unavailable; revise or confirm substitutes: {unavailable}",
+        "warning", True, "candidates.csv")
 
     sds_missing = safety.get("sds_missing") or []
     add("hazards-and-sds", bool(safety.get("hazards")) and not sds_missing,
         "Hazard inventory and SDS references are present." if safety.get("hazards") and not sds_missing
         else f"Hazard inventory missing or SDS unresolved: {sds_missing or 'no hazards supplied'}", "warning", True, "safety.json")
-    if safety.get("human_material_involved") or safety.get("animal_involved"):
+    if safety.get("human_material_involved") or safety.get("animal_involved") or safety.get("ethics_required"):
         approved = (str(safety.get("approval_status") or "").lower() in {"approved", "current", "valid"} and
                     bool(safety.get("approval_id")) and
                     (not safety.get("human_material_involved") or str(safety.get("consent") or "").upper() != "TO CONFIRM"))
@@ -634,8 +839,29 @@ def build_preflight(case: dict, hypotheses: list[str], variables: list[dict], co
 
     revision_ok = revision.get("evidence_complete", False)
     add("revision-evidence", revision_ok,
-        "Revision reason/evidence and conclusion-scope impact are recorded." if revision_ok
-        else "Finalize changed inputs without a reason or evidence; complete the _revision envelope.", "warning", True, "revision_log.json")
+        "Revision reason, evidence and an explicit conclusion-scope impact are recorded." if revision_ok
+        else "Finalize changed inputs without reason, evidence or explicit conclusion scope; complete the _revision envelope.",
+        "warning", True, "revision_log.json")
+    feedback_revision_ok = revision.get("feedback_response_complete", False)
+    add("revision-responds-to-feedback", feedback_revision_ok,
+        "Measurement evidence links and every explicit review request have an auditable response." if feedback_revision_ok
+        else "Revision does not link every accepted measurement to evidence or does not disposition every review request.",
+        "warning", True, "revision_log.json")
+    unresolved_constraints = [c.get("name") or c.get("definition") for c in feedback.get("constraints") or []
+                              if c.get("name") != "budget"]
+    add("constraints-resolved", not unresolved_constraints,
+        "No unevaluated non-budget constraint remains." if not unresolved_constraints
+        else f"Declared constraints are not machine-evaluated and require expert confirmation: {unresolved_constraints}",
+        "warning", True, "feedback_loop.json")
+    cost_gaps = sorted({issue for c in candidates for issue in c.get("cost_issues") or []})
+    add("candidate-cost-inputs", not cost_gaps,
+        "Candidate costs include all required quantity/price/booking inputs in one currency." if not cost_gaps
+        else f"Cost totals are unknown or partial; known subtotals are not affordability claims: {cost_gaps}",
+        "warning", True, "candidates.csv")
+    deadline_gaps = [c.get("version") for c in candidates if c.get("within_deadline") is False]
+    add("candidate-deadlines", not deadline_gaps,
+        "No candidate exceeds the supplied duration limit." if not deadline_gaps
+        else f"Candidates exceeding the supplied duration limit: {deadline_gaps}", "warning", True, "candidates.csv")
 
     automation = _automation_spec(case, steps)
     sim_check = verify_simulation_evidence(simulation)
@@ -664,6 +890,7 @@ def build_preflight(case: dict, hypotheses: list[str], variables: list[dict], co
         "error_count": len(errors), "open_confirmation_count": len(warnings),
         "open_execution_blockers": blockers,
         "checks": checks,
+        "hypothesis_assessments": hypothesis_assessments,
         "automation": automation,
         "simulation_evidence": simulation,
         "execution_ready": False,

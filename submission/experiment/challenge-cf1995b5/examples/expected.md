@@ -28,7 +28,7 @@ Engineering test only; not a real experiment, quote, approval or safety review.
 | recommended | exactly 1 |
 | missing catalogue | vehicle catalogue blank |
 | missing price | vehicle price blank; cost unknown/partial |
-| timeline | acyclic; 6 steps; critical path present |
+| timeline | acyclic; 6 steps; 126-sample workload; 17.12 working days; S01→S06 critical path |
 | to_confirm items | ≥2 (vehicle catalogue/price) |
 | `execution_ready` | false |
 | design ledger | linked hypothesis → variables → controls → sample → steps → decision → risks |
@@ -56,12 +56,17 @@ The self-test also verifies:
   effective hashes, native change records and a conclusion-scope statement;
 - a complete, in-domain, unit-compatible, QC-passed measurement is accepted;
 - no optimized next configuration is invented;
-- a finalize change without reason/evidence fails independent validation;
+- a finalize change without reason/evidence/conclusion scope fails independent validation;
 - duplicate step IDs and a dependency cycle are detected without crashing;
 - an out-of-domain, unit-incompatible, QC-failed and incomplete measurement is rejected;
 - automation without simulation evidence never claims a pass;
 - the simulation adapter returns nonzero and writes honest error evidence for a
   missing protocol file.
+
+`finalist_regression.py` adds 49 focused checks for strict scalar rejection,
+explicit percent/fraction and molarity/length units, per-sample scheduling,
+execution-order critical paths, actual measurement source pointers, evidence-linked
+revisions and output-contract type delivery.
 
 These are engineering fixtures only, not biological measurements, formal cases,
 approvals, robot runs or benchmark results.
