@@ -7,7 +7,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import toolkit
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] in ("intake", "read", "read-batch", "find", "build-kb", "check-prisma", "check-constraints", "materialize", "audit"):
+    valid = ("intake", "summary-all", "read", "read-batch", "find", "build-kb", "extract-annots", "materialize", "rank-screen", "check-prisma", "check-constraints", "check-trends", "audit")
+    if len(sys.argv) > 1 and sys.argv[1] in valid:
         raise SystemExit(toolkit.main())
     cleaned, skip = [], False
     for a in sys.argv[1:]:

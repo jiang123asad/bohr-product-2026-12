@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Zero-Clobber Forensic Toolkit & Domain Verification Engine (v4.0).
+"""Zero-Clobber Forensic Toolkit & Domain Verification Engine (v5.0).
 
 Core design:
   - NEVER overwrites or clobbers /app/output/result.json. The Agent authors
@@ -10,22 +10,22 @@ Core design:
   - Subcommands:
       intake             One-shot forensic scan of /input (hashes, perms, duplicates,
                          PDF/DOCX/XLSX/text extraction to [P###:L####] cache, briefing.md).
+      summary-all        Compact 1-turn preview of ALL cached files (headings + first lines).
       read               Read exact page or line range from a cached file_id.
-      read-batch         Read compact previews of multiple file_ids in ONE turn (high efficiency!).
-      find               Literal case-insensitive search across cached files with exact locators.
-      build-kb           (80dd5ddc) Build 6-dim manifest, paragraph/version kb_index.json,
-                         and install standalone runnable /app/output/search_kb.py CLI.
+      read-batch         Read bounded previews of multiple file_ids in ONE turn.
+      find               Literal case-insensitive search across cached files with locators.
+      build-kb           (80dd5ddc) Build 6-dim manifest, kb_index.json, and search_kb.py CLI.
       extract-annots     (c050aaed) Extract multi-carrier annotations (JSON/CSV/Zotero + PDF/DOCX),
-                         audit anchor drift, and install runnable /app/output/query_annotations.py CLI.
-      scan-library       (666fefb0) Extract 6-dim metadata cues + 3-tier duplicate/version candidates.
+                         audit anchor drift, build annotation_index.json & query_annotations.py CLI.
       materialize        (666fefb0) Copy readable files into /app/output/organized_library/ with
                          SHA-256 verification and emit standalone rollback_and_apply.py.
+      rank-screen        (2dd1f64c) Deterministic 6-factor screening score, tie groups, duplicate
+                         version merging, and review.csv/review.md (never clobbers result.json).
       check-prisma       (51977f9b) Reconcile PRISMA 2020 equations & check Boolean query syntax.
-      check-constraints  (041f89c5) Deterministically verify quantitative feasibility inequalities.
-      check-graph        (f8fb8bda/073af7d3) Verify DAG acyclicity, evidence links, and numeric sums.
+      check-constraints  (041f89c5 / Track 5) Deterministic quantitative feasibility/budget math.
+      check-trends       (073af7d3) Deterministic annual series, window splits, and method shifts.
       audit              Independent zero-warning forensic audit of /app/output/result.json &
-                         companion JSONL files (case_id, output_contract, verbatim quote + page
-                         grounding, evidence ID links, overclaiming guardrails, operations.jsonl).
+                         companion JSONL files + standalone CLI self-checks + operations.jsonl.
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-TOOLKIT_VERSION = "4.0.0"
+TOOLKIT_VERSION = "5.0.0"
 MAX_TEXT_BYTES = 8 * 1024 * 1024
 
 TEXT_EXTS = {
@@ -135,7 +135,7 @@ def decode_bytes(raw: bytes) -> tuple[str, str, str | None]:
             return norm_newlines(raw.decode(enc)), enc, None
         except UnicodeDecodeError:
             continue
-    return norm_newlines(raw.decode("latin-1", errors="replace")), "latin-1", "latin-1 fallback; verify non-ASCII characters"
+    return norm_newlines(raw.decode("latin-1", errors="replace")), "latin-1", "latin-1 fallback; verify non-ASCII text"
 
 
 def extract_docx(path: Path) -> tuple[list[dict], list[dict], str | None]:
@@ -203,10 +203,7 @@ def extract_xlsx(path: Path) -> tuple[list[dict], str | None]:
 
 
 def extract_pdf(path: Path, work_dir: Path, file_id: str) -> tuple[list[dict], list[dict], str, str | None]:
-    pages: list[dict] = []
-    annots: list[dict] = []
-    last_err = None
-
+    pages, annots, last_err = [], [], None
     try:
         import fitz  # type: ignore
         doc = fitz.open(str(path))
@@ -376,8 +373,7 @@ def cmd_intake(input_dir: Path, work_dir: Path) -> int:
         is_sym = p.is_symlink()
         try:
             st = os.lstat(p)
-            sz = st.st_size
-            mode_oct = oct(stat.S_IMODE(st.st_mode))
+            sz, mode_oct = st.st_size, oct(stat.S_IMODE(st.st_mode))
             readable = os.access(p, os.R_OK) and not is_sym
         except OSError as exc:
             files_meta.append({"file_id": fid, "rel_path": rel, "abs_path": str(p), "ext": p.suffix.lower(), "is_symlink": is_sym, "size_bytes": None, "permissions_octal": None, "readable": False, "sha256": None, "extraction_method": "stat_error", "extraction_warning": str(exc), "cache_path": None, "pages": 0, "lines": 0, "chars": 0})
@@ -421,7 +417,6 @@ def cmd_intake(input_dir: Path, work_dir: Path) -> int:
             a["file_id"], a["rel_path"] = fid, rel
             all_annots.append(a)
 
-        # Quick bibliographic cue extraction (DOI, arXiv, year) from first 3000 chars
         head_txt = " ".join(p_i.get("text", "") for p_i in pages)[:3000]
         doi_m = re.search(r"\b10\.\d{4,9}/[^\s\"'<>)\]]+", head_txt)
         arxiv_m = re.search(r"\barXiv:\s*(\d{4}\.\d{4,5}(?:v\d+)?)", head_txt, re.I)
@@ -437,7 +432,6 @@ def cmd_intake(input_dir: Path, work_dir: Path) -> int:
         append_op(work_dir, {"phase": "intake", "action": "extract_file", "file_id": fid, "rel_path": rel, "sha256": sha, "method": method, "pages": stats["pages"], "chars": stats["chars"], "warning": warn})
 
     byte_dups = [{"sha256": h, "file_ids": fids, "rel_paths": [f["rel_path"] for f in files_meta if f["file_id"] in fids]} for h, fids in sorted(sha_groups.items()) if len(fids) > 1]
-
     inv = {
         "toolkit_version": TOOLKIT_VERSION, "case_id": case_id, "case_error": case_err, "generated_at": now_iso(),
         "output_contract": contract, "byte_duplicates": byte_dups, "files": files_meta,
@@ -448,11 +442,9 @@ def cmd_intake(input_dir: Path, work_dir: Path) -> int:
         atomic_write_json(work_dir / "extracted_annotations.json", all_annots)
 
     brief = [
-        f"# Forensic Intake Briefing — `{case_id}`",
-        "",
+        f"# Forensic Intake Briefing — `{case_id}`", "",
         f"- Files: {len(files_meta)} (readable={inv['counts']['readable']}, unreadable={inv['counts']['unreadable']}) | Byte-duplicate groups: {len(byte_dups)} | Embedded PDF/DOCX annotations: {len(all_annots)}",
-        f"- `output_contract` required fields: `{list(contract['fields'].keys())}`",
-        "",
+        f"- `output_contract` required fields: `{list(contract['fields'].keys())}`", "",
         "| ID | Path | Ext | Size | Perms | Method | Pages | Lines | SHA256[:12] | DOI/arXiv | Warning |",
         "|---|---|---|---:|---|---|---:|---:|---|---|---|",
     ]
@@ -464,9 +456,26 @@ def cmd_intake(input_dir: Path, work_dir: Path) -> int:
         for g in byte_dups:
             brief.append(f"- `{g['sha256'][:16]}`: {', '.join(g['file_ids'])} ({', '.join(g['rel_paths'])})")
     atomic_write_text(work_dir / "briefing.md", "\n".join(brief))
-
     print(json.dumps({"ok": case_err is None, "case_id": case_id, "counts": inv["counts"], "contract_fields": list(contract["fields"].keys()), "briefing": str(work_dir / "briefing.md")}, ensure_ascii=False, indent=2))
     return 0 if case_err is None else 2
+
+
+def cmd_summary_all(work_dir: Path, lines_per_file: int) -> int:
+    inv = json.loads((work_dir / "inventory.json").read_text(encoding="utf-8"))
+    for f in inv.get("files", []):
+        if f["rel_path"] == "case.json":
+            continue
+        print(f"=== {f['file_id']} | {f['rel_path']} | pages={f['pages']} lines={f['lines']} perms={f['permissions_octal']} sha={(f['sha256'] or '-')[:10]} ===")
+        cp = f.get("cache_path")
+        if not cp or not Path(cp).exists():
+            print(f"[UNREADABLE/NO TEXT: {f['extraction_method']} — {f['extraction_warning']}]")
+            continue
+        lines = [ln for ln in Path(cp).read_text(encoding="utf-8").splitlines() if re.sub(r"^\[P\d+:L\d+\]\s?", "", ln).strip()]
+        for ln in lines[:lines_per_file]:
+            print(ln[:180])
+        if len(lines) > lines_per_file:
+            print(f"... ({len(lines) - lines_per_file} more non-empty lines)")
+    return 0
 
 
 def cmd_read(work_dir: Path, file_id: str, page: int | None, start: int, end: int) -> int:
@@ -476,8 +485,7 @@ def cmd_read(work_dir: Path, file_id: str, page: int | None, start: int, end: in
         return 1
     lines = cp.read_text(encoding="utf-8").splitlines()
     if page is not None:
-        prefix = f"[P{page:03d}:"
-        selected = [ln for ln in lines if ln.startswith(prefix)]
+        selected = [ln for ln in lines if ln.startswith(f"[P{page:03d}:")]
         print(f"=== {file_id} page {page} ({len(selected)} lines) ===")
         for ln in selected[:300]:
             print(ln)
@@ -503,8 +511,7 @@ def cmd_read_batch(work_dir: Path, file_ids: list[str], max_lines: int) -> int:
         for ln in lines[:max_lines]:
             print(ln)
         if len(lines) > max_lines:
-            print(f"... [{len(lines) - max_lines} more lines; use `read {fid} --start {max_lines + 1} --end {min(len(lines), max_lines + 150)}`] ...")
-        print()
+            print(f"... [{len(lines) - max_lines} more lines]")
     return 0
 
 
@@ -536,12 +543,9 @@ def cmd_find(work_dir: Path, query: str, limit: int) -> int:
 
 
 def cmd_build_kb(work_dir: Path, out_dir: Path) -> int:
-    """Build 6-dim manifest, paragraph/version kb_index.json, and install standalone search_kb.py CLI (NEVER touches result.json)."""
     inv = json.loads((work_dir / "inventory.json").read_text(encoding="utf-8"))
     docs, blocks = [], []
-    work_groups = defaultdict(list)
-    sha_seen = defaultdict(list)
-
+    work_groups, sha_seen = defaultdict(list), defaultdict(list)
     for f in inv.get("files", []):
         if f["rel_path"] in ("case.json", "task.md"):
             continue
@@ -559,8 +563,7 @@ def cmd_build_kb(work_dir: Path, out_dir: Path) -> int:
             "extraction_method": f["extraction_method"], "extraction_warning": f["extraction_warning"],
             "detected_doi": f.get("detected_doi"), "cache_path": f.get("cache_path"),
         }
-        docs.append(d)
-        work_groups[base].append(d)
+        docs.append(d); work_groups[base].append(d)
         if f["sha256"]:
             sha_seen[f["sha256"]].append(d)
 
@@ -569,8 +572,7 @@ def cmd_build_kb(work_dir: Path, out_dir: Path) -> int:
             canon = sorted(grp, key=lambda x: (len(x["rel_path"]), x["file_id"]))[0]
             for d in grp:
                 if d["file_id"] != canon["file_id"]:
-                    d["duplicate_of"] = canon["file_id"]
-                    d["version_status"] = "exact_duplicate"
+                    d["duplicate_of"], d["version_status"] = canon["file_id"], "exact_duplicate"
 
     vgroups = []
     for wid, grp in sorted(work_groups.items()):
@@ -579,8 +581,7 @@ def cmd_build_kb(work_dir: Path, out_dir: Path) -> int:
             ordered = sorted(nd, key=lambda x: (-x["version_num"], x["file_id"]))
             latest = ordered[0]
             for old in ordered[1:]:
-                old["version_status"] = "superseded"
-                old["superseded_by"] = latest["file_id"]
+                old["version_status"], old["superseded_by"] = "superseded", latest["file_id"]
             vgroups.append({"work_id": wid, "canonical_latest_id": latest["file_id"], "members": [{"file_id": x["file_id"], "version": x["version"], "status": x["version_status"], "rel_path": x["rel_path"]} for x in ordered]})
 
     for d in docs:
@@ -598,12 +599,7 @@ def cmd_build_kb(work_dir: Path, out_dir: Path) -> int:
                 p_idx += 1
                 ps, ls, le = buf[0][0], buf[0][1], buf[-1][1]
                 sec_c = re.sub(r"[/#]", "-", cur_sec)[:48]
-                blocks.append({
-                    "file_id": d["file_id"], "rel_path": d["rel_path"], "work_id": d["work_id"],
-                    "version": d["version"], "version_status": d["version_status"],
-                    "page": ps, "section": cur_sec, "paragraph": p_idx, "line_start": ls, "line_end": le,
-                    "locator": f"{d['file_id']}#{d['version']}/p{ps}/§{sec_c}/¶{p_idx}/L{ls}-L{le}", "text": txt,
-                })
+                blocks.append({"file_id": d["file_id"], "rel_path": d["rel_path"], "work_id": d["work_id"], "version": d["version"], "version_status": d["version_status"], "page": ps, "section": cur_sec, "paragraph": p_idx, "line_start": ls, "line_end": le, "locator": f"{d['file_id']}#{d['version']}/p{ps}/§{sec_c}/¶{p_idx}/L{ls}-L{le}", "text": txt})
             buf = []
 
         for ln in Path(cp).read_text(encoding="utf-8").splitlines():
@@ -625,12 +621,10 @@ def cmd_build_kb(work_dir: Path, out_dir: Path) -> int:
         flush()
 
     clean_docs = [{k: v for k, v in d.items() if k != "cache_path"} for d in docs]
-    kb = {"schema": "versioned-kb-index/v4", "generated_at": now_iso(), "documents": clean_docs, "version_groups": vgroups, "blocks": blocks}
+    kb = {"schema": "versioned-kb-index/v5", "generated_at": now_iso(), "documents": clean_docs, "version_groups": vgroups, "blocks": blocks}
     atomic_write_json(out_dir / "kb_index.json", kb)
     atomic_write_json(out_dir / "manifest_6dim.json", {"dimensions": ["file_type", "metadata", "directory_hierarchy", "duplicates", "version_lineage", "permissions_and_provenance"], "documents": clean_docs, "version_groups": vgroups})
     write_csv(out_dir / "manifest_6dim.csv", clean_docs, ["file_id", "rel_path", "directory", "file_type", "work_id", "version", "version_status", "superseded_by", "duplicate_of", "permissions_octal", "readable", "extraction_method", "sha256"])
-
-    # Copy bundled search_kb.py if present next to toolkit.py
     src_cli = Path(__file__).resolve().parent / "search_kb.py"
     if src_cli.exists():
         shutil.copy2(src_cli, out_dir / "search_kb.py")
@@ -639,8 +633,101 @@ def cmd_build_kb(work_dir: Path, out_dir: Path) -> int:
     return 0
 
 
+def cmd_extract_annots(input_dir: Path, work_dir: Path, out_dir: Path) -> int:
+    """Multi-carrier annotation extraction + anchor-drift check + standalone query_annotations.py CLI (NEVER clobbers result.json)."""
+    inv = json.loads((work_dir / "inventory.json").read_text(encoding="utf-8"))
+    case_p = input_dir / "case.json"
+    case = json.loads(case_p.read_text(encoding="utf-8-sig")) if case_p.exists() else {}
+
+    # Load per-page text cache
+    by_page, by_full = {}, {}
+    for f in inv.get("files", []):
+        cp = f.get("cache_path")
+        if not cp or not Path(cp).exists():
+            continue
+        pbuf, all_b = defaultdict(list), []
+        for ln in Path(cp).read_text(encoding="utf-8").splitlines():
+            m = re.match(r"^\[P(\d+):L\d+\]\s?(.*)$", ln)
+            pno, body = (int(m.group(1)), m.group(2)) if m else (1, ln)
+            pbuf[pno].append(body); all_b.append(body)
+        pmap = {p: norm_cmp(" ".join(ls)) for p, ls in pbuf.items()}
+        ftxt = norm_cmp(" ".join(all_b))
+        for k in (f["file_id"], f["rel_path"], f["filename"]):
+            by_page[k], by_full[k] = pmap, ftxt
+
+    raw = []
+    for k in ("annotations", "highlights", "notes", "items", "records"):
+        if isinstance(case.get(k), list) and case[k]:
+            raw.extend(x for x in case[k] if isinstance(x, dict)); break
+    for fn in ("annotations.json", "highlights.json", "zotero_annotations.json"):
+        p = input_dir / fn
+        if p.exists():
+            try:
+                d = json.loads(p.read_text(encoding="utf-8-sig"))
+                if isinstance(d, list): raw.extend(x for x in d if isinstance(x, dict))
+                elif isinstance(d, dict) and isinstance(d.get("annotations"), list): raw.extend(x for x in d["annotations"] if isinstance(x, dict))
+            except Exception: pass
+    for fn in ("annotations.csv", "highlights.csv"):
+        p = input_dir / fn
+        if p.exists():
+            try:
+                with open(p, encoding="utf-8-sig", newline="") as fh: raw.extend(dict(r) for r in csv.DictReader(fh))
+            except Exception: pass
+    ext_p = work_dir / "extracted_annotations.json"
+    if ext_p.exists():
+        raw.extend(json.loads(ext_p.read_text(encoding="utf-8")))
+
+    tmap = {"highlight": "highlight", "高亮": "highlight", "underline": "underline", "划线": "underline", "margin_note": "margin_note", "页边批注": "margin_note", "批注": "margin_note", "text": "margin_note", "freetext": "margin_note", "handwritten": "handwritten", "手写": "handwritten", "ink": "handwritten", "note": "note", "image": "image"}
+    normed = []
+    for idx, it in enumerate(raw, 1):
+        src = dict(it.get("data")) if isinstance(it.get("data"), dict) else dict(it)
+        aid = str(src.get("annotation_id") or src.get("id") or it.get("key") or f"A{idx:03d}")
+        doc_ref = str(src.get("document_id") or src.get("document") or it.get("file_id") or it.get("rel_path") or src.get("parentItem") or "unknown")
+        rp = src.get("page") if src.get("page") not in (None, "") else src.get("annotationPageLabel")
+        pnum = int(re.search(r"(\d+)", str(rp)).group(1)) if (rp not in (None, "") and re.search(r"\d+", str(rp))) else None
+        if pnum is None and isinstance(src.get("annotationPosition"), dict) and src["annotationPosition"].get("pageIndex") is not None:
+            pnum = int(src["annotationPosition"]["pageIndex"]) + 1
+        quote = str(src.get("quote") or src.get("text") or src.get("highlight") or src.get("annotationText") or "")
+        note = str(src.get("note") or src.get("comment") or src.get("annotationComment") or "")
+        atype = tmap.get(str(src.get("type") or src.get("kind") or src.get("annotationType") or "").strip().lower(), "unknown")
+        ev_st, mp = "no_quote", None
+        if quote.strip():
+            qc = norm_cmp(quote)
+            pm = by_page.get(doc_ref)
+            if pm is None:
+                # Try scanning all cached files
+                hit_any = next(((k, p) for k, m in by_page.items() for p, txt in m.items() if qc in txt), None)
+                ev_st, mp = ("verified_cross_file", hit_any[1]) if hit_any else ("source_unavailable", None)
+            elif pnum is not None and pnum in pm and qc in pm[pnum]:
+                ev_st, mp = "verified_same_page", pnum
+            else:
+                hp = next((p for p, txt in pm.items() if qc in txt), None)
+                ev_st, mp = ("page_quote_mismatch" if pnum is not None else "matched_unlocated_page", hp) if hp is not None else ("quote_not_found", None)
+        raw_tags = src.get("tags") or []
+        if isinstance(raw_tags, str):
+            raw_tags = [x.strip() for x in re.split(r"[,;，；]", raw_tags) if x.strip()]
+        tags = [re.sub(r"[^0-9a-z\u4e00-\u9fff-]+", "-", (t.get("tag") if isinstance(t, dict) else str(t)).strip().lower()).strip("-") for t in raw_tags]
+        tags = [t for t in tags if t]
+        normed.append({
+            "annotation_id": aid, "document_id": doc_ref, "canonical_document_id": doc_ref, "document_version": str(src.get("version") or "v1"),
+            "page": pnum, "page_label": str(rp) if rp not in (None, "") else None, "matched_source_page": mp,
+            "anchor_status": "located" if pnum is not None else "unlocated", "evidence_status": ev_st,
+            "type": atype, "color": src.get("color") or src.get("annotationColor"), "bbox": src.get("bbox"),
+            "quote": quote, "note": note, "tags": tags, "source": src.get("source") or "export",
+        })
+
+    idx_obj = {"schema": "annotation-index/v5", "generated_at": now_iso(), "canonical_annotations": normed, "structured_notes": [], "concepts": []}
+    atomic_write_json(out_dir / "annotations_normalized.json", normed)
+    atomic_write_json(out_dir / "annotation_index.json", idx_obj)
+    src_cli = Path(__file__).resolve().parent / "query_annotations.py"
+    if src_cli.exists():
+        shutil.copy2(src_cli, out_dir / "query_annotations.py")
+    append_op(work_dir, {"phase": "extract_annots", "count": len(normed)})
+    print(json.dumps({"ok": True, "extracted_annotations": len(normed), "verified_same_page": sum(1 for a in normed if a["evidence_status"] == "verified_same_page"), "drift_or_missing": sum(1 for a in normed if a["evidence_status"] in ("page_quote_mismatch", "quote_not_found") or a["page"] is None)}, ensure_ascii=False, indent=2))
+    return 0
+
+
 def cmd_check_prisma(screening_path: Path) -> int:
-    """Deterministically verify PRISMA 2020 flow equations from a screening JSON/JSONL file."""
     raw = screening_path.read_text(encoding="utf-8-sig").strip()
     rows = json.loads(raw) if raw.startswith("[") else [json.loads(ln) for ln in raw.splitlines() if ln.strip()]
     identified = len(rows)
@@ -655,17 +742,11 @@ def cmd_check_prisma(screening_path: Path) -> int:
     pend_ft = sum(1 for r in ft_pool if str(r.get("stage2_ft_decision") or "").lower() in ("pending", "pending_review", "maybe"))
     included = sum(1 for r in ft_pool if str(r.get("stage2_ft_decision") or "").lower() == "include")
     ok = (identified == dups + screened) and (screened == excl_ta + pend_ta + ft_assessed) and (ft_assessed == excl_ft + pend_ft + included)
-    out = {
-        "ok": ok,
-        "counts": {"identified": identified, "duplicates_removed": dups, "screened_ta": screened, "excluded_ta": excl_ta, "pending_ta": pend_ta, "fulltext_assessed": ft_assessed, "excluded_ft": excl_ft, "pending_ft": pend_ft, "included": included},
-        "reconciled": ok,
-    }
-    print(json.dumps(out, ensure_ascii=False, indent=2))
+    print(json.dumps({"ok": ok, "reconciled": ok, "counts": {"identified": identified, "duplicates_removed": dups, "screened_ta": screened, "excluded_ta": excl_ta, "pending_ta": pend_ta, "fulltext_assessed": ft_assessed, "excluded_ft": excl_ft, "pending_ft": pend_ft, "included": included}}, ensure_ascii=False, indent=2))
     return 0 if ok else 1
 
 
 def cmd_check_constraints(spec_path: Path) -> int:
-    """Deterministically evaluate quantitative feasibility/budget/timeline constraints."""
     items = json.loads(spec_path.read_text(encoding="utf-8-sig"))
     if isinstance(items, dict):
         items = items.get("constraints") or items.get("quantitative_constraint_checks") or []
@@ -684,15 +765,67 @@ def cmd_check_constraints(spec_path: Path) -> int:
     return 0
 
 
+def cmd_check_trends(meta_path: Path) -> int:
+    items = json.loads(meta_path.read_text(encoding="utf-8-sig"))
+    if isinstance(items, dict):
+        items = items.get("papers") or items.get("records") or []
+    unique = [p for p in items if not p.get("duplicate_of")]
+    dated = [p for p in unique if isinstance(p.get("year"), int)]
+    years = sorted(p["year"] for p in dated)
+    if not years:
+        print(json.dumps({"ok": True, "unique_works": len(unique), "dated_works": 0, "annual_series": []}))
+        return 0
+    lo, hi = years[0], years[-1]
+    mid = lo + (hi - lo) // 2
+    by_y = Counter(p["year"] for p in dated)
+    series = [{"year": y, "count": by_y[y], "share": round(by_y[y] / len(dated), 4)} for y in range(lo, hi + 1)]
+    themes = Counter(str(p.get("theme") or p.get("primary_theme") or "unclassified") for p in unique)
+    print(json.dumps({"ok": True, "unique_works": len(unique), "dated_works": len(dated), "year_span": [lo, hi], "early_window": [lo, mid], "late_window": [mid + 1, hi] if hi > lo else [lo, hi], "annual_series": series, "theme_counts": dict(themes)}, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_rank_screen(judgments_path: Path, out_dir: Path) -> int:
+    """Deterministic 6-factor screening score, tie-group assignment, and review.csv/review.md (NEVER clobbers result.json)."""
+    raw = json.loads(judgments_path.read_text(encoding="utf-8-sig"))
+    items = raw if isinstance(raw, list) else (raw.get("candidates") or raw.get("judgments") or raw.get("records") or [])
+    rel_map = {"direct": 1.0, "indirect": 0.55, "irrelevant": 0.0}
+    lbl_ord = {"keep": 0, "maybe": 1, "exclude": 2}
+    scored = []
+    for r in items:
+        lbl = str(r.get("label") or "maybe").lower()
+        rel = rel_map.get(str(r.get("relevance") or "indirect").lower(), 0.55)
+        des = float(r.get("design_score", 0.80))
+        met = float(r.get("method_score", 0.70))
+        rec = float(r.get("recency_score", 0.80))
+        ev = float(r.get("evidence_score", 0.80))
+        meta = float(r.get("metadata_score", 0.85))
+        sc = round(100.0 * (0.50 * rel + 0.15 * des + 0.15 * met + 0.08 * rec + 0.07 * ev + 0.05 * meta), 2)
+        scored.append({**r, "label": lbl, "computed_score": sc})
+    scored.sort(key=lambda x: (lbl_ord.get(x["label"], 1), -x["computed_score"], -(int(x["year"]) if isinstance(x.get("year"), int) else 0), str(x.get("title") or "").lower(), str(x.get("id") or "")))
+    tie_counts = Counter((x["label"], x["computed_score"]) for x in scored)
+    tie_ids, tseq = {}, 0
+    for idx, x in enumerate(scored, 1):
+        x["rank"] = idx
+        k = (x["label"], x["computed_score"])
+        if tie_counts[k] > 1:
+            if k not in tie_ids:
+                tseq += 1; tie_ids[k] = f"T{tseq:02d}"
+            x["tie_group"] = tie_ids[k]
+        else:
+            x["tie_group"] = None
+    write_csv(out_dir / "review.csv", scored, ["rank", "id", "label", "relevance", "sublabel", "computed_score", "tie_group", "duplicate_of", "reason_codes", "title"])
+    atomic_write_json(out_dir / "ranked_candidates.json", scored)
+    print(json.dumps({"ok": True, "ranked_count": len(scored), "keep": sum(1 for x in scored if x["label"] == "keep"), "maybe": sum(1 for x in scored if x["label"] == "maybe"), "exclude": sum(1 for x in scored if x["label"] == "exclude"), "tie_groups": len(tie_ids)}, ensure_ascii=False, indent=2))
+    return 0
+
+
 def cmd_materialize(work_dir: Path, out_dir: Path, map_path: Path) -> int:
     inv = json.loads((work_dir / "inventory.json").read_text(encoding="utf-8"))
-    by_fid = {f["file_id"]: f for f in inv.get("files", [])}
-    by_rel = {f["rel_path"]: f for f in inv.get("files", [])}
+    by_fid, by_rel = {f["file_id"]: f for f in inv.get("files", [])}, {f["rel_path"]: f for f in inv.get("files", [])}
     raw = map_path.read_text(encoding="utf-8-sig")
     items = json.loads(raw) if map_path.suffix.lower() == ".json" else list(csv.DictReader(raw.splitlines()))
     if isinstance(items, dict):
         items = items.get("rename_map") or items.get("records") or items.get("items") or []
-
     rows_out, copied = [], 0
     for it in items:
         fid = it.get("file_id")
@@ -715,12 +848,7 @@ def cmd_materialize(work_dir: Path, out_dir: Path, map_path: Path) -> int:
             append_op(work_dir, {"phase": "materialize", "source_rel": src_f["rel_path"], "target_rel": tgt_rel, "source_sha256": src_f.get("sha256"), "dest_sha256": dest_sha, "verified": mat})
         else:
             err = "unreadable_or_missing_source"
-        rows_out.append({
-            "file_id": (src_f["file_id"] if src_f else (fid or "")), "old_rel_path": (src_f["rel_path"] if src_f else old_rel),
-            "target_rel_path": tgt_rel, "action": it.get("action") or "organize_primary",
-            "materialized": str(mat).lower(), "source_sha256": (src_f.get("sha256") if src_f else "") or "", "dest_sha256": dest_sha, "error": err,
-        })
-
+        rows_out.append({"file_id": (src_f["file_id"] if src_f else (fid or "")), "old_rel_path": (src_f["rel_path"] if src_f else old_rel), "target_rel_path": tgt_rel, "action": it.get("action") or "organize_primary", "materialized": str(mat).lower(), "source_sha256": (src_f.get("sha256") if src_f else "") or "", "dest_sha256": dest_sha, "error": err})
     write_csv(out_dir / "rename_map.csv", rows_out, ["file_id", "old_rel_path", "target_rel_path", "action", "materialized", "source_sha256", "dest_sha256", "error"])
     rb = out_dir / "rollback_and_apply.py"
     rb.write_text(
@@ -737,10 +865,7 @@ def cmd_materialize(work_dir: Path, out_dir: Path, map_path: Path) -> int:
 
 
 def cmd_audit(input_dir: Path, work_dir: Path, out_dir: Path) -> int:
-    """Zero-warning forensic auditor: checks case_id, output_contract, verbatim quotes + pages, evidence IDs, and overclaiming."""
-    errors, warnings = [], []
-    checks = {}
-
+    errors, warnings, checks = [], [], {}
     case_path = input_dir / "case.json"
     case = json.loads(case_path.read_text(encoding="utf-8-sig")) if case_path.exists() else {}
     exp_cid = None
@@ -753,23 +878,19 @@ def cmd_audit(input_dir: Path, work_dir: Path, out_dir: Path) -> int:
     res_path = out_dir / "result.json"
     if not res_path.exists():
         errors.append("missing /app/output/result.json")
-        rep = {"ok": False, "audited_at": now_iso(), "errors": errors, "warnings": warnings, "checks": checks}
+        rep = {"ok": False, "zero_warnings": False, "audited_at": now_iso(), "errors": errors, "warnings": warnings, "checks": checks}
         atomic_write_json(out_dir / "audit_report.json", rep)
         print(json.dumps(rep, ensure_ascii=False, indent=2))
         return 1
-
     try:
         res = json.loads(res_path.read_text(encoding="utf-8"))
         if not isinstance(res, dict):
-            errors.append("result.json root is not an object")
-            res = {}
+            errors.append("result.json root is not an object"); res = {}
     except Exception as exc:
-        errors.append(f"result.json JSON parse error: {exc}")
-        res = {}
+        errors.append(f"result.json JSON parse error: {exc}"); res = {}
 
     if exp_cid and str(res.get("case_id")) != str(exp_cid):
         errors.append(f"case_id mismatch: expected '{exp_cid}', got '{res.get('case_id')}'")
-
     missing_keys = [fk for fk, fm in contract["fields"].items() if fm.get("required") and fk not in res]
     if missing_keys:
         errors.append(f"missing required output_contract fields: {missing_keys}")
@@ -778,8 +899,6 @@ def cmd_audit(input_dir: Path, work_dir: Path, out_dir: Path) -> int:
     for k, v in res.items():
         if isinstance(v, str) and v.strip().upper() in ("TODO", "TBD", "PLACEHOLDER"):
             errors.append(f"field '{k}' contains placeholder '{v}'")
-
-    # Overclaiming guardrails
     if res.get("live_search") is True:
         errors.append("live_search=true is forbidden on finite snapshots")
     if res.get("global_novelty_claim") is True or res.get("field_wide") is True:
@@ -787,7 +906,6 @@ def cmd_audit(input_dir: Path, work_dir: Path, out_dir: Path) -> int:
     if res.get("dual_human_screening") is True:
         errors.append("dual_human_screening=true is forbidden for automated Skill execution")
 
-    # Load text cache with page-level map for exact verbatim quote verification
     by_id, by_page, corpus = {}, {}, []
     inv_p = work_dir / "inventory.json"
     if inv_p.exists():
@@ -795,19 +913,15 @@ def cmd_audit(input_dir: Path, work_dir: Path, out_dir: Path) -> int:
         for f in inv.get("files", []):
             cp = f.get("cache_path")
             if cp and Path(cp).exists():
-                pbuf = defaultdict(list)
-                bodies = []
+                pbuf, bodies = defaultdict(list), []
                 for ln in Path(cp).read_text(encoding="utf-8").splitlines():
                     m = re.match(r"^\[P(\d+):L\d+\]\s?(.*)$", ln)
                     pno, body = (int(m.group(1)), m.group(2)) if m else (1, ln)
-                    pbuf[pno].append(body)
-                    bodies.append(body)
+                    pbuf[pno].append(body); bodies.append(body)
                 txt = norm_cmp(" ".join(bodies))
                 pmap = {p: norm_cmp(" ".join(ls)) for p, ls in pbuf.items()}
-                by_id[f["file_id"]] = txt
-                by_id[f["rel_path"]] = txt
-                by_page[f["file_id"]] = pmap
-                by_page[f["rel_path"]] = pmap
+                by_id[f["file_id"]] = by_id[f["rel_path"]] = txt
+                by_page[f["file_id"]] = by_page[f["rel_path"]] = pmap
                 corpus.append(txt)
     if case_path.exists():
         corpus.append(norm_cmp(case_path.read_text(encoding="utf-8-sig")))
@@ -822,14 +936,12 @@ def cmd_audit(input_dir: Path, work_dir: Path, out_dir: Path) -> int:
             if isinstance(q, str) and len(q.strip()) >= 10 and obj.get("verified") is not False:
                 quotes_checked += 1
                 qn = norm_cmp(q)
-                fid = obj.get("file_id") or obj.get("rel_path")
-                pno = obj.get("page")
+                fid, pno = obj.get("file_id") or obj.get("rel_path"), obj.get("page")
                 hit = False
                 if fid and fid in by_id:
-                    if isinstance(pno, int) and pno in by_page.get(fid, {}):
-                        if qn in by_page[fid][pno]:
-                            hit = True
-                    if not hit and qn in by_id[fid]:
+                    if isinstance(pno, int) and pno in by_page.get(fid, {}) and qn in by_page[fid][pno]:
+                        hit = True
+                    elif qn in by_id[fid]:
                         hit = True
                         if isinstance(pno, int) and by_page.get(fid):
                             warnings.append(f"{pth}: quote found in {fid} but on different page than declared p{pno}")
@@ -858,11 +970,8 @@ def cmd_audit(input_dir: Path, work_dir: Path, out_dir: Path) -> int:
 
     if bad_quotes:
         warnings.append(f"{len(bad_quotes)} quote(s) not matched verbatim in text cache; replace with exact substring or mark verified=false")
-    checks["quotes_checked"] = quotes_checked
-    checks["quotes_verified"] = quotes_ok
-    checks["unmatched_quotes"] = bad_quotes[:10]
+    checks["quotes_checked"], checks["quotes_verified"], checks["unmatched_quotes"] = quotes_checked, quotes_ok, bad_quotes[:10]
 
-    # Verify search_kb.py or rollback_and_apply.py if present in /app/output/
     for cli_name, flag in (("search_kb.py", "--self-check"), ("query_annotations.py", "--self-check"), ("rollback_and_apply.py", "--verify")):
         cp = out_dir / cli_name
         if cp.exists():
@@ -884,38 +993,38 @@ def cmd_audit(input_dir: Path, work_dir: Path, out_dir: Path) -> int:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="Zero-Clobber Forensic Toolkit v4.0")
+    ap = argparse.ArgumentParser(description="Zero-Clobber Forensic Toolkit v5.0")
     ap.add_argument("--input", default="/input")
     ap.add_argument("--work", default="/app/work")
     ap.add_argument("--out", default="/app/output")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("intake")
+    ps = sub.add_parser("summary-all")
+    ps.add_argument("--lines", type=int, default=20)
     pr = sub.add_parser("read")
     pr.add_argument("file_id")
     pr.add_argument("--page", type=int, default=None)
     pr.add_argument("--start", type=int, default=1)
     pr.add_argument("--end", type=int, default=150)
-
     prb = sub.add_parser("read-batch")
     prb.add_argument("file_ids", nargs="+")
     prb.add_argument("--max-lines", type=int, default=90)
-
     pf = sub.add_parser("find")
     pf.add_argument("query")
     pf.add_argument("--limit", type=int, default=20)
-
     sub.add_parser("build-kb")
-
-    pp = sub.add_parser("check-prisma")
-    pp.add_argument("--screening", required=True)
-
-    pc = sub.add_parser("check-constraints")
-    pc.add_argument("--spec", required=True)
-
+    sub.add_parser("extract-annots")
     pm = sub.add_parser("materialize")
     pm.add_argument("--map", required=True)
-
+    prs = sub.add_parser("rank-screen")
+    prs.add_argument("--judgments", required=True)
+    pp = sub.add_parser("check-prisma")
+    pp.add_argument("--screening", required=True)
+    pc = sub.add_parser("check-constraints")
+    pc.add_argument("--spec", required=True)
+    pt = sub.add_parser("check-trends")
+    pt.add_argument("--meta", required=True)
     sub.add_parser("audit")
 
     args = ap.parse_args(argv)
@@ -923,24 +1032,19 @@ def main(argv=None) -> int:
     in_dir = in_arg.parent if in_arg.is_file() else in_arg
     w_dir, o_dir = Path(args.work), Path(args.out)
 
-    if args.cmd == "intake":
-        return cmd_intake(in_dir, w_dir)
-    if args.cmd == "read":
-        return cmd_read(w_dir, args.file_id, args.page, args.start, args.end)
-    if args.cmd == "read-batch":
-        return cmd_read_batch(w_dir, args.file_ids, args.max_lines)
-    if args.cmd == "find":
-        return cmd_find(w_dir, args.query, args.limit)
-    if args.cmd == "build-kb":
-        return cmd_build_kb(w_dir, o_dir)
-    if args.cmd == "check-prisma":
-        return cmd_check_prisma(Path(args.screening))
-    if args.cmd == "check-constraints":
-        return cmd_check_constraints(Path(args.spec))
-    if args.cmd == "materialize":
-        return cmd_materialize(w_dir, o_dir, Path(args.map))
-    if args.cmd == "audit":
-        return cmd_audit(in_dir, w_dir, o_dir)
+    if args.cmd == "intake": return cmd_intake(in_dir, w_dir)
+    if args.cmd == "summary-all": return cmd_summary_all(w_dir, args.lines)
+    if args.cmd == "read": return cmd_read(w_dir, args.file_id, args.page, args.start, args.end)
+    if args.cmd == "read-batch": return cmd_read_batch(w_dir, args.file_ids, args.max_lines)
+    if args.cmd == "find": return cmd_find(w_dir, args.query, args.limit)
+    if args.cmd == "build-kb": return cmd_build_kb(w_dir, o_dir)
+    if args.cmd == "extract-annots": return cmd_extract_annots(in_dir, w_dir, o_dir)
+    if args.cmd == "materialize": return cmd_materialize(w_dir, o_dir, Path(args.map))
+    if args.cmd == "rank-screen": return cmd_rank_screen(Path(args.judgments), o_dir)
+    if args.cmd == "check-prisma": return cmd_check_prisma(Path(args.screening))
+    if args.cmd == "check-constraints": return cmd_check_constraints(Path(args.spec))
+    if args.cmd == "check-trends": return cmd_check_trends(Path(args.meta))
+    if args.cmd == "audit": return cmd_audit(in_dir, w_dir, o_dir)
     return 1
 
 

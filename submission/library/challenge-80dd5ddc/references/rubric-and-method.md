@@ -1,9 +1,5 @@
-# Versioned KB QA Governance & Citation Reference (v4.0)
+# Versioned KB QA Governance & Citation Reference (v5.0)
 
-1. **6-Dimension Library Governance**: `toolkit.py build-kb` builds `/app/output/manifest_6dim.json` & `.csv` covering file types, metadata, directory hierarchy, byte duplicates, version chains, and POSIX permissions/provenance, plus installs standalone `/app/output/search_kb.py`.
-2. **Exact Locator Format**: `<file_id>#<version>/p<page>/§<section>/¶<paragraph>/L<start>-L<end>` paired with an exact verbatim substring verified against `/app/work/text_cache/`.
-3. **4-Tier Uncertainty & Conflict Policy**:
-   - `answered_verified`: verbatim support in canonical version.
-   - `conflicting_evidence`: both sides quoted verbatim with `CF###`, never silently adjudicated.
-   - `partial_or_restricted`: explicit disclosure of unreadable/encrypted/permission-blocked files.
-   - `not_in_library`: zero citations, confidence `0.0`, explicit list of missing concepts and checked scope.
+1. **6-Dim Manifest & Runnable CLI**: `toolkit.py build-kb` creates `manifest_6dim.json`/`.csv`, `kb_index.json`, and standalone `/app/output/search_kb.py`.
+2. **Version & Alias Governance**: Read administrative version notes first; default to canonical active version; cite superseded versions only when explicitly requested.
+3. **4-Tier Uncertainty Gating**: `answered_verified`, `conflicting_evidence` (quote both sides with `CF###`), `partial_or_restricted`, `not_in_library` (0 citations, confidence 0.0).

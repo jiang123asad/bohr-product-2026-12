@@ -1,0 +1,41 @@
+{
+  "labels": [
+    "keep",
+    "maybe",
+    "exclude"
+  ],
+  "relevance": [
+    "direct",
+    "indirect",
+    "irrelevant"
+  ],
+  "facets": [
+    "object",
+    "population",
+    "method",
+    "outcome",
+    "time"
+  ],
+  "weights": {
+    "relevance": 0.5,
+    "design": 0.15,
+    "method": 0.15,
+    "recency": 0.08,
+    "evidence": 0.07,
+    "metadata": 0.05
+  },
+  "reason_codes": {
+    "R0": "Direct match",
+    "R1": "Object mismatch",
+    "R2": "Population mismatch",
+    "R3": "Design/method mismatch",
+    "R4": "Outside time range",
+    "R5": "Review/background",
+    "R6": "Insufficient abstract/metadata",
+    "R7": "Duplicate/version",
+    "R8": "Retracted/non-research",
+    "R9": "Conflicting annotations",
+    "R10": "Explicit exclusion match",
+    "R11": "Weak relevance"
+  }
+}

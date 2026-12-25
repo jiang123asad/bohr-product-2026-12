@@ -1,0 +1,26 @@
+{
+  "claim_kinds": [
+    "observed",
+    "inferred",
+    "insufficient",
+    "proposed"
+  ],
+  "conflict_dimensions": [
+    "population_or_system",
+    "method_or_intervention",
+    "study_design",
+    "comparator",
+    "outcome_and_units",
+    "time_window"
+  ],
+  "conflict_types": [
+    "direct_contradiction",
+    "population_or_method_heterogeneity",
+    "scale_or_unit_mismatch"
+  ],
+  "coverage_rules": {
+    "covered": ">=2 unique works",
+    "partial": "1 unique work",
+    "gap": "0 works"
+  }
+}

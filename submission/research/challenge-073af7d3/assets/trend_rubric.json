@@ -1,0 +1,28 @@
+{
+  "evolution_patterns": [
+    "emerging",
+    "growing",
+    "stable",
+    "merging",
+    "splitting",
+    "declining"
+  ],
+  "representative_criteria": [
+    "foundational_method_origin",
+    "phase_turning_point",
+    "highest_evidence_strength",
+    "most_recent_frontier",
+    "most_cited_if_reported"
+  ],
+  "gap_types": [
+    "repeatedly_unsolved_problem",
+    "method_failure_regime",
+    "unresolved_conflict",
+    "corpus_coverage_gap"
+  ],
+  "scope_invariants": {
+    "live_search": false,
+    "field_wide": false,
+    "global_novelty_claim": false
+  }
+}

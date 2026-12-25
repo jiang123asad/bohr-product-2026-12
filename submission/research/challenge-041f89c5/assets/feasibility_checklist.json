@@ -25,11 +25,5 @@
     "explicit_assumption",
     "constraint_violated",
     "missing_prerequisite"
-  ],
-  "decision_recommendations": [
-    "proceed",
-    "proceed_with_scope_revision",
-    "hold_for_missing_evidence",
-    "do_not_proceed_as_scoped"
   ]
 }
