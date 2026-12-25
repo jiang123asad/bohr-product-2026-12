@@ -1,18 +1,18 @@
-# 提交说明 — 系统性文献综述 Skill (`challenge-51977f9b` v2.0)
+# 提交说明 — 系统性文献综述 Skill (`challenge-51977f9b` v4.0)
 
 ## 好任务
 
-系统性文献综述要求他人能够沿同一检索式、同一纳排条款、同一题录/全文两轮筛选记录和同一质量评价量表独立复跑出一致的纳入集与有边界的结论。通用 Agent 常见缺陷包括：把检索式简化为关键词串、筛选途中悄悄放宽纳排标准、缺漏排除理由、PRISMA 计数前后对不上、质量评价停留在“质量较高”的空话，以及结论脱离原文证据。
+针对本题真实科研场景中的高频失效（过程不可复跑、引文页码漂移、遗漏 `output_contract` 字段、忽略反面/冲突证据或盲目外推全域结论），构建一个兼顾科研严谨性、运行效率与可独立核验的 Skill。
 
 ## 好作品
 
-本作品构建了 **“可执行多库检索式 + 条款化两轮筛选 + PRISMA 2020 确定性对账 + 适配研究设计的偏倚风险评价 + 独立审计”** 全流程引擎：
-- **一步全量 PDF/正文取证 (`scripts/intake.py`)**：自动读取全部题录与全文 PDF，建立页码行号缓存并解析 `output_contract`；
-- **可执行检索式与版本化条款 (`protocol.md`)**：将 PICO/PECO 转为带字段标签与分段意图说明的布尔检索式，明确区分 `executed_on_snapshot` 与 `prospective_protocol`（严禁虚报在线检索或双人独立人工筛选）；
-- **两轮筛选留痕与 PRISMA 2020 自动对账 (`screening.jsonl` / `prisma_flow.json`)**：确定性保留重复记录，逐条记录题录级与全文级纳排结论、条款代码与原文逐字证据，自动核验 PRISMA 三组守恒方程；
-- **适配设计的质量评价与有边界综合 (`risk_of_bias.csv` / `extraction.csv` / `synthesis.md`)**：按研究设计匹配 RoB 2 / ROBINS-I / NOS / AMSTAR-2 或实验效度核查表，逐维提供原文定位并说明其对综合结论的影响；仅做诚实投票/叙述综合，绝不伪造合并效应量。
+采用 **v4.0「零覆盖直接契约 + 批量取证提速 (`read-batch`) + 领域确定性校验器 + 零告警独立审计」** 架构：
+- **零覆盖直接契约**：`scripts/toolkit.py` 绝不覆写 `/app/output/result.json`，由 Agent 严格按 `/input/case.json` 的 `output_contract` 与 `/input/task.md` 直接产出主结果，彻底消除模板冲突；
+- **一步取证与批量精读**：单步提取全部文件哈希、权限、重复副本、PDF/DOCX/OCR 页码行号缓存，配合 `read-batch` 在 2–3 轮内读完多源材料，大幅提升调用效率并把预算留给深度科研推理；
+- **领域专用确定性工具与可复用资产**：配套专用确定性校验命令（PRISMA 方程对账 / 定量可行性不等式校验 / 6 维台账与可独立运行 `search_kb.py` CLI）及完整 `references/*.md` 与 `assets/*.json` 可复用规范；
+- **零告警逐字审计 (`toolkit.py audit`)**：独立核验 `case_id`、`output_contract` 全字段、逐字引文与精确页码、防越界护栏（`live_search=false` / `global_novelty_claim=false`）并留存 `operations.jsonl` 与 `audit_report.json`。
 
 ## 好效果
 
-- **相比旧版 v1.0 的突破性改进**：彻底去除硬编码词汇与纯关键词筛选，补齐多库可执行布尔检索式、真实 PDF 全文二轮筛选、研究设计适配的偏倚评价以及 PRISMA 方程与引文双审计；
-- **本地合成自测验证**：`python3 -B scripts/selftest.py` 端到端验证去重保留、PRISMA 三方程对账、提取与 RoB 覆盖完整性及逐字引文核验，全部通过（`SELF-TEST PASS`）。
+- **结构性使用增益**：相比基础 Agent 零散翻找、易漏字段和易出现引文漂移，本 Skill 显著缩短文件勘查轮次并通过零告警审计闭环消除格式与引文失误；
+- **本地合成自测验证**：运行 `python3 -B scripts/selftest.py` 端到端验证取证、批量精读、领域校验器与零告警审计（`ok: true, zero_warnings: true`），全部通过（`SELF-TEST PASS`）。

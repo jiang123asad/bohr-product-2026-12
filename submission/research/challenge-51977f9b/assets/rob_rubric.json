@@ -1,0 +1,51 @@
+{
+  "instruments": {
+    "RCT": {
+      "name": "RoB 2",
+      "domains": [
+        "randomization_process",
+        "deviations_from_intended_interventions",
+        "missing_outcome_data",
+        "measurement_of_outcome",
+        "selection_of_reported_result"
+      ]
+    },
+    "observational_cohort": {
+      "name": "ROBINS-I / NOS",
+      "domains": [
+        "confounding",
+        "selection_of_participants",
+        "classification_of_interventions",
+        "missing_data",
+        "outcome_measurement",
+        "selective_reporting"
+      ]
+    },
+    "systematic_review": {
+      "name": "AMSTAR-2",
+      "domains": [
+        "protocol_registration",
+        "comprehensive_search",
+        "duplicate_screening",
+        "excluded_studies_list",
+        "rob_assessment",
+        "synthesis_appropriateness"
+      ]
+    },
+    "experimental_computational": {
+      "name": "Experimental-Validity-Rubric",
+      "domains": [
+        "baseline_fairness",
+        "data_leakage_control",
+        "replication_or_seeds",
+        "ablation_completeness",
+        "reporting_transparency"
+      ]
+    }
+  },
+  "prisma_equations": [
+    "identified == duplicates_removed + screened_title_abstract",
+    "screened_title_abstract == excluded_ta + pending_ta + fulltext_assessed",
+    "fulltext_assessed == excluded_ft + pending_ft + included"
+  ]
+}

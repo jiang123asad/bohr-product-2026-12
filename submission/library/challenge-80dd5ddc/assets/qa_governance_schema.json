@@ -1,0 +1,18 @@
+{
+  "six_dimensions": [
+    "file_type",
+    "metadata",
+    "directory_hierarchy",
+    "duplicates",
+    "version_lineage",
+    "permissions_and_provenance"
+  ],
+  "answer_statuses": [
+    "answered_verified",
+    "conflicting_evidence",
+    "partial_or_restricted",
+    "not_in_library"
+  ],
+  "locator_format": "<file_id>#<version>/p<page>/§<section>/¶<paragraph>/L<start>-L<end>",
+  "version_routing_policy": "Default to canonical active_latest version; cite superseded versions ONLY when explicitly queried or comparing versions, always disclosing superseded status."
+}

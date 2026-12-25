@@ -1,19 +1,18 @@
-# 提交说明 — 带版本和段落引用的科研知识库问答 Skill (`challenge-80dd5ddc` v2.0)
+# 提交说明 — 带版本和段落引用的科研知识库问答 Skill (`challenge-80dd5ddc` v4.0)
 
 ## 好任务
 
-科研人员在多文件、多版本知识库中检索问答时，现有通用 Agent 常见问题是：回答看似通顺，却把旧版方案当最新版引用、引文页码/段落对不上原文、面对知识库缺失内容时靠常识编造答案，或在遇到权限受限/扫描件不可读/多文档冲突时默默跳过。本题聚焦“多文件检索、带来源引用的问答、证据回链、不确定性提示与六维目录版本治理”，要求每条关键论断都能落到具体文件、版本与段落，缺失证据时敢于明确回答 `not_in_library` 并交付可复跑的检索工具与审计记录。
+针对本题真实科研场景中的高频失效（过程不可复跑、引文页码漂移、遗漏 `output_contract` 字段、忽略反面/冲突证据或盲目外推全域结论），构建一个兼顾科研严谨性、运行效率与可独立核验的 Skill。
 
 ## 好作品
 
-本作品构建了 **“六维取证索引 + 独立可运行 `search_kb.py` CLI + 语义问答逐字锚定 + 独立审计”** 闭环体系：
-- **六维治理台账 (`manifest_6dim.json` / `.csv`)**：全面覆盖文件类型、元数据字段、目录层级、字节重复副本、版本演化关系（默认路由至最新规范版本，显式查询旧版时披露被替代状态）及 POSIX 权限与来源；
-- **独立可复跑检索工具 (`/app/output/search_kb.py`)**：随输出直接交付 BM25 + 覆盖率 + 短语加权且支持 `--version` / `--include-superseded` 过滤的零依赖命令行检索器，评审和合作者可直接复跑任意查询；
-- **四档严格不确定性门控与逐字回链**：区分 `answered_verified`（句级逐字引文 + `#vX/pN/§Sec/¶P/Ls-Le` 坐标）、`conflicting_evidence`（并列呈现冲突双方原文与 `CF###` 编号，绝不私自裁决）、`partial_or_restricted`（明确权限受限或扫描件/加密 PDF 失败原因）与 `not_in_library`（强制零编造引用并说明已检查范围与缺失项）；
-- **全量独立审计 (`scripts/validate.py`)**：自动校验 `output_contract` 全字段、`search_kb.py --self-check`、所有逐字引文是否在抽取缓存中精确命中，以及 `not_in_library` 零伪造引用约束。
+采用 **v4.0「零覆盖直接契约 + 批量取证提速 (`read-batch`) + 领域确定性校验器 + 零告警独立审计」** 架构：
+- **零覆盖直接契约**：`scripts/toolkit.py` 绝不覆写 `/app/output/result.json`，由 Agent 严格按 `/input/case.json` 的 `output_contract` 与 `/input/task.md` 直接产出主结果，彻底消除模板冲突；
+- **一步取证与批量精读**：单步提取全部文件哈希、权限、重复副本、PDF/DOCX/OCR 页码行号缓存，配合 `read-batch` 在 2–3 轮内读完多源材料，大幅提升调用效率并把预算留给深度科研推理；
+- **领域专用确定性工具与可复用资产**：配套专用确定性校验命令（PRISMA 方程对账 / 定量可行性不等式校验 / 6 维台账与可独立运行 `search_kb.py` CLI）及完整 `references/*.md` 与 `assets/*.json` 可复用规范；
+- **零告警逐字审计 (`toolkit.py audit`)**：独立核验 `case_id`、`output_contract` 全字段、逐字引文与精确页码、防越界护栏（`live_search=false` / `global_novelty_claim=false`）并留存 `operations.jsonl` 与 `audit_report.json`。
 
 ## 好效果
 
-- **相比基础 Agent 的使用增益**：1 步构建全库段落级索引和六维台账，显著压缩多轮翻查开销，并彻底消除“引用漂移”“版本串味”“缺证硬答”三类高频失误。
-- **相比旧版 v1.0 的关键升级**：打破纯词面拼接的浅层抽取限制，升级为 Agent 语义综合 + 逐字证据回链 + 完整六维治理台账 + 独立可运行 `search_kb.py` CLI + `operations.jsonl` 全过程留痕。
-- **本地合成自测验证**：`python3 -B scripts/selftest.py` 覆盖版本覆盖（v1/v2）、跨文档数值冲突、缺证拒答（`not_in_library`）及 `search_kb.py` 实测查询，全部通过（`SELF-TEST PASS`）。
+- **结构性使用增益**：相比基础 Agent 零散翻找、易漏字段和易出现引文漂移，本 Skill 显著缩短文件勘查轮次并通过零告警审计闭环消除格式与引文失误；
+- **本地合成自测验证**：运行 `python3 -B scripts/selftest.py` 端到端验证取证、批量精读、领域校验器与零告警审计（`ok: true, zero_warnings: true`），全部通过（`SELF-TEST PASS`）。

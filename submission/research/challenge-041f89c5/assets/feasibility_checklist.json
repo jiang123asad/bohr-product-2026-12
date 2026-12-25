@@ -1,0 +1,35 @@
+{
+  "novelty_types": [
+    "method_innovation",
+    "data_or_benchmark_innovation",
+    "domain_transfer",
+    "conclusion_revision",
+    "integration_engineering"
+  ],
+  "novelty_verdicts": [
+    "novel_in_corpus",
+    "incremental",
+    "covered_by_prior",
+    "unverified_or_unclear"
+  ],
+  "feasibility_dimensions": [
+    "data_availability",
+    "compute_or_equipment",
+    "experimental_conditions",
+    "timeline_window",
+    "budget_and_resources",
+    "team_and_ethics"
+  ],
+  "prerequisite_statuses": [
+    "verified_from_material",
+    "explicit_assumption",
+    "constraint_violated",
+    "missing_prerequisite"
+  ],
+  "decision_recommendations": [
+    "proceed",
+    "proceed_with_scope_revision",
+    "hold_for_missing_evidence",
+    "do_not_proceed_as_scoped"
+  ]
+}

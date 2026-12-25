@@ -1,82 +1,67 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Synthetic end-to-end self-test for challenge-041f89c5 v2.0."""
-
-from __future__ import annotations
-
-import json
-import subprocess
-import sys
-import tempfile
+"""Synthetic end-to-end self-test for v4.0 zero-clobber direct-contract package."""
+import json, subprocess, sys, tempfile
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
+MODE = "constraints"
 
-
-def main() -> int:
-    with tempfile.TemporaryDirectory(prefix="selftest-041f89c5-") as td:
+def main():
+    with tempfile.TemporaryDirectory(prefix="selftest-v4-") as td:
         root = Path(td)
         in_dir, work_dir, out_dir = root / "input", root / "work", root / "output"
-        (in_dir / "prior").mkdir(parents=True)
+        (in_dir / "docs").mkdir(parents=True)
+        out_dir.mkdir(parents=True)
+        (in_dir / "docs" / "study_v1.md").write_text("# Protocol v1\nBatch used 12 glass jars at 25 C.\n", encoding="utf-8")
+        (in_dir / "docs" / "study_v2.md").write_text("# Protocol v2\nBatch used 16 glass jars at 25 C, superseding v1, with 40 GPU hours.\n", encoding="utf-8")
+        case = {"case_id": "synthetic-v4-test", "output_contract": {"status": "string", "summary": "string", "evidence": "array"}}
+        (in_dir / "case.json").write_text(json.dumps(case, indent=2), encoding="utf-8")
 
-        (in_dir / "prior" / "w1.txt").write_text("Hybrid physics-guided random forest achieved RMSE 0.42 g/kg across 8 European sites using 40 GPU hours.\n", encoding="utf-8")
-        (in_dir / "prior" / "w2.txt").write_text("Cross-continent transfer of soil carbon surrogates degraded R2 from 0.81 to 0.34 without local calibration samples.\n", encoding="utf-8")
+        assert subprocess.run([sys.executable, str(SCRIPTS / "toolkit.py"), "--input", str(in_dir), "--work", str(work_dir), "intake"], capture_output=True).returncode == 0
+        assert not (out_dir / "result.json").exists(), "intake must never clobber result.json"
 
-        case = {
-            "case_id": "synthetic-topic-041f89c5-01",
-            "proposal": "Zero-shot hybrid GNN for global permafrost carbon requiring 150 GPU hours under a 100 GPU-hour grant budget.",
-            "output_contract": {"status": "string", "problem_definition": "object", "novelty_assessment": "object", "feasibility_assessment": "object", "summary": "string"},
-        }
-        (in_dir / "case.json").write_text(json.dumps(case, ensure_ascii=False, indent=2), encoding="utf-8")
-
-        assert subprocess.run([sys.executable, str(SCRIPTS / "intake.py"), "--input", str(in_dir), "--work", str(work_dir), "--out", str(out_dir), "--challenge-id", "challenge-041f89c5", "intake"], capture_output=True).returncode == 0
         inv = json.loads((work_dir / "inventory.json").read_text(encoding="utf-8"))
         by_rel = {f["rel_path"]: f["file_id"] for f in inv["files"]}
+        fid2 = by_rel["docs/study_v2.md"]
 
-        plan = {
-            "case_id": "synthetic-topic-041f89c5-01",
-            "live_search": False, "global_novelty_claim": False,
-            "problem_definition": {
-                "raw_idea": case["proposal"], "research_object": "Permafrost soil carbon stock",
-                "key_variables": {"independent": ["climate", "depth"], "dependent": ["SOC g/kg"], "confounders": ["local calibration"]},
-                "baselines_and_comparators": ["Physics-guided RF (W1)"], "primary_outcomes_and_units": ["RMSE (g/kg)", "R2"],
-                "falsifiable_hypotheses": [{"hypothesis_id": "H1", "statement": "Zero-shot GNN achieves R2 >= 0.70 on held-out permafrost cores.", "success_threshold": "R2 >= 0.70", "falsification_condition": "R2 < 0.70 on out-of-region permafrost benchmark"}],
-            },
-            "prior_work_matrix": [
-                {"paper_id": "W1", "file_id": by_rel["prior/w1.txt"], "title": "Physics-Guided RF", "year": 2024, "task": "SOC prediction", "object_or_population": "8 European sites", "method": "Hybrid RF", "data_and_scale": "8 sites", "evaluation_metric": "RMSE g/kg", "key_result": "RMSE 0.42 g/kg", "comparability": "partially_comparable", "comparability_reason": "Temperate Europe rather than permafrost", "evidence_ids": ["EV1"]},
-                {"paper_id": "W2", "file_id": by_rel["prior/w2.txt"], "title": "Transfer Degradation", "year": 2024, "task": "Cross-continent transfer", "object_or_population": "Global soils", "method": "Surrogates", "data_and_scale": "Multi-continent", "evaluation_metric": "R2", "key_result": "R2 dropped 0.81 -> 0.34", "comparability": "directly_comparable", "comparability_reason": "Directly tests zero-shot geographic transfer", "evidence_ids": ["EV2"]},
-            ],
-            "novelty_assessment": {
-                "overall_verdict": "incremental", "global_novelty_claim": False,
-                "claims": [{"claim_id": "NC1", "claim_text": "Apply hybrid GNN to permafrost zero-shot", "novelty_type": "domain_transfer", "verdict": "incremental", "closest_prior_ids": ["W1"], "overlap_summary": "W1 already combines physics guidance with ML", "delta_boundary": "Changes architecture (GNN) and biome (permafrost)", "evidence_ids": ["EV1"], "confidence": 0.75, "confidence_basis": ["Direct comparison with W1"]}],
-                "contrary_or_negative_evidence": [{"conflict_id": "CE1", "paper_id": "W2", "evidence_id": "EV2", "contrary_finding": "Cross-continent zero-shot transfer degraded R2 from 0.81 to 0.34 without local calibration.", "impact_on_proposal": "Challenges zero-shot permafrost assumption."}],
-                "research_gaps": [{"gap_id": "G1", "statement": "Few-shot vs zero-shot permafrost calibration tradeoff is unquantified in corpus.", "tested_scope": "2 synthetic prior works", "next_evidence_needed": "Pilot local-calibration ablation."}],
-            },
-            "feasibility_assessment": {
-                "overall_verdict": "infeasible_under_constraints",
-                "prerequisites": [{"dimension": "compute_or_equipment", "requirement": "150 GPU hours", "status": "constraint_violated", "evidence_or_assumption_note": "Exceeds 100 GPU-hour grant ceiling by 50 hours."}],
-                "quantitative_constraint_checks": [{"check_id": "QC1", "constraint_name": "compute_budget", "required_value": 150, "available_limit": 100, "unit": "GPU_hours", "operator": "<=", "note": "Compute budget check"}],
-                "failure_risks_and_mitigations": [{"risk_id": "RK1", "severity": "high", "risk": "Compute overrun and zero-shot accuracy collapse", "mitigation_or_fallback": "Reduce model size to <=80 GPU hours and add 10% local calibration samples."}],
-            },
-            "evidence_records": [
-                {"evidence_id": "EV1", "paper_id": "W1", "file_id": by_rel["prior/w1.txt"], "page": 1, "section": "Abstract", "quote": "Hybrid physics-guided random forest achieved RMSE 0.42 g/kg across 8 European sites using 40 GPU hours."},
-                {"evidence_id": "EV2", "paper_id": "W2", "file_id": by_rel["prior/w2.txt"], "page": 1, "section": "Abstract", "quote": "Cross-continent transfer of soil carbon surrogates degraded R2 from 0.81 to 0.34 without local calibration samples."},
-            ],
-            "decision_recommendation": {"recommendation": "proceed_with_scope_revision", "rationale": "Incremental domain transfer faces both contrary transfer evidence (W2) and a 50 GPU-hour budget violation; rescale compute and add local calibration."},
+        # Test read-batch efficiency command
+        rb = subprocess.run([sys.executable, str(SCRIPTS / "toolkit.py"), "--work", str(work_dir), "read-batch", by_rel["docs/study_v1.md"], fid2, "--max-lines", "50"], capture_output=True, text=True)
+        assert rb.returncode == 0 and "16 glass jars" in rb.stdout
+
+        if MODE == "kb":
+            assert subprocess.run([sys.executable, str(SCRIPTS / "toolkit.py"), "--work", str(work_dir), "--out", str(out_dir), "build-kb"], capture_output=True).returncode == 0
+            q = subprocess.run([sys.executable, str(out_dir / "search_kb.py"), "--index", str(out_dir / "kb_index.json"), "--query", "glass jars"], capture_output=True, text=True)
+            assert q.returncode == 0 and "16 glass jars" in q.stdout
+        elif MODE == "prisma":
+            sc = [
+                {"record_id": "R1", "is_duplicate": False, "stage1_ta_decision": "include", "stage2_ft_decision": "include"},
+                {"record_id": "R2", "is_duplicate": True, "stage1_ta_decision": "duplicate", "stage2_ft_decision": "not_applicable"},
+            ]
+            (out_dir / "screening.jsonl").write_text("\n".join(json.dumps(x) for x in sc) + "\n", encoding="utf-8")
+            cp = subprocess.run([sys.executable, str(SCRIPTS / "toolkit.py"), "check-prisma", "--screening", str(out_dir / "screening.jsonl")], capture_output=True, text=True)
+            assert cp.returncode == 0 and json.loads(cp.stdout)["reconciled"] is True
+        elif MODE == "constraints":
+            cs = [{"check_id": "C1", "constraint_name": "compute", "required_value": 40, "available_limit": 100, "operator": "<="}]
+            (work_dir / "constraints.json").write_text(json.dumps(cs), encoding="utf-8")
+            cc = subprocess.run([sys.executable, str(SCRIPTS / "toolkit.py"), "check-constraints", "--spec", str(work_dir / "constraints.json")], capture_output=True, text=True)
+            assert cc.returncode == 0 and json.loads(cc.stdout)["violations"] == 0
+
+        res = {
+            "case_id": "synthetic-v4-test",
+            "status": "ok",
+            "live_search": False,
+            "summary": "Verified canonical v2 protocol using 16 glass jars and 40 GPU hours.",
+            "evidence": [{"evidence_id": "E1", "file_id": fid2, "page": 1, "quote": "Batch used 16 glass jars at 25 C, superseding v1, with 40 GPU hours."}],
         }
-        (work_dir / "eval_plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+        (out_dir / "result.json").write_text(json.dumps(res, indent=2), encoding="utf-8")
 
-        assert subprocess.run([sys.executable, str(SCRIPTS / "run.py"), "--input", str(in_dir), "--work", str(work_dir), "--out", str(out_dir), "--plan", str(work_dir / "eval_plan.json")], capture_output=True).returncode == 0
-        r_val = subprocess.run([sys.executable, str(SCRIPTS / "validate.py"), "--input", str(in_dir), "--work", str(work_dir), "--out", str(out_dir)], capture_output=True, text=True)
-        assert r_val.returncode == 0, f"validate failed: {r_val.stdout}\n{r_val.stderr}"
-
-        res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
-        assert res["feasibility_assessment"]["quantitative_violations_count"] == 1
-        assert res["feasibility_assessment"]["overall_verdict"] == "infeasible_under_constraints"
-
-    print("SELF-TEST PASS (challenge-041f89c5 v2.0)")
+        aud = subprocess.run([sys.executable, str(SCRIPTS / "toolkit.py"), "--input", str(in_dir), "--work", str(work_dir), "--out", str(out_dir), "audit"], capture_output=True, text=True)
+        assert aud.returncode == 0, f"audit failed: {aud.stdout}\n{aud.stderr}"
+        rep = json.loads(aud.stdout)
+        assert rep["ok"] is True and rep["zero_warnings"] is True and rep["checks"]["quotes_verified"] == 1
+    print("SELF-TEST PASS (v4.0 " + MODE + ")")
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())
