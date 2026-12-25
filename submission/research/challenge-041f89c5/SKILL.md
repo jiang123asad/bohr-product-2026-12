@@ -1,222 +1,169 @@
 ---
-name: scoped-topic-novelty-assessment
-description: Decompose a research proposal into claims, compare each claim with a supplied prior-work corpus, list shared terms and differences, and return claim-level and project-level novelty verdicts (novel, incremental, not_novel, unclear) with confidence, scope and missing-evidence notes. Novelty is relative to the supplied corpus; it never claims global novelty or runs a live search. Use for proposal novelty checks, related-work positioning and contribution audits. Triggers include 新颖性, 创新点, 选题评估, 与已有工作区别, 贡献度, novelty, prior art, contribution, positioning, incremental.
+name: topic-novelty-feasibility-auditor
+description: Deliver a complete, decision-ready research topic and novelty-feasibility assessment over a finite prior-work corpus: (1) decompose a research idea into falsifiable problem statements with object, variables, baselines, metrics, and falsification conditions; (2) build a multi-dimensional prior-work comparison matrix flagging incomparable benchmarks; (3) audit novelty boundaries by type (method, data, domain transfer, conclusion revision) against verbatim prior-work quotes while registering contrary evidence (global_novelty_claim=false); and (4) perform conditional feasibility and quantitative constraint arithmetic verification (data, compute/equipment, timeline, budget, ethics) separating verified prerequisites from explicit assumptions and ranked risks. Triggers include 科研选题, 创新性评估, 新颖性, 可行性判断, 已有工作比较, 问题定义, 冲突证据, 选题立项, topic evaluation, novelty audit, feasibility assessment, prior work matrix.
 ---
 
-# Scoped topic and novelty assessment
+# Research Topic Definition, Novelty Boundary & Conditional Feasibility Auditor
 
-Assesses a proposal against **a supplied prior-work corpus**. The output is a
-scoped verdict, not a global novelty certificate.
+An agent-assisted, forensic-grounded Skill that delivers ALL **four tightly coupled decision deliverables** required before grant submission, study registration, or manuscript positioning:
+1. **Falsifiable Problem Definition** (`problem_definition`)
+2. **Multi-Dimensional Prior-Work Comparison Matrix** (`prior_work_matrix`)
+3. **Typed Novelty Boundary Audit + Contrary Evidence Registry** (`novelty_assessment`)
+4. **Conditional Feasibility & Quantitative Constraint Audit** (`feasibility_assessment`)
 
-> **Boundary statement.** `global_novelty_claim` is always `false` and
-> `live_search` is always `false`. "Novel" means "no close prior was found in
-> this corpus", not "no one has done this". Missing evidence is reported, not
-> filled with confident prose.
-
-Evaluator entry points: `/skills/weekly-skill/scripts/run.py`, `/skills/weekly-skill/scripts/validate.py`, and `/skills/weekly-skill/scripts/selftest.py`.
-
-## When to use
-
-Use when the task supplies:
-
-- a proposal/manuscript with a title, abstract and claims/contributions;
-- a finite list of prior works with title/abstract and optionally claims;
-- a request to judge whether the contribution is new, incremental or already
-  covered, and to explain the difference.
-
-Typical requests: "check the novelty of this proposal", "position it against
-these papers", "which claims are incremental", "what is missing to support the
-novelty claim".
-
-Not for: live prior-art search, patentability, legal novelty, peer review, or a
-judgement of scientific quality/feasibility.
-
-## Inputs
-
-| Path | Required | Content |
-|---|---|---|
-| `/input/case.json` | yes | `proposal`, `prior_work[]`, optional `output_contract` |
-| `/input/task.md` | no | instructions |
-
-Proposal fields: `title`, `abstract`, `claims[]` (string or
-`{claim_id, text, type}`), `methods`, `data`, `context`, `evaluation_plan`,
-`evidence[]` (`{claim_id, locator, quote}`).
-
-Prior work fields: `paper_id`, `title`, `abstract`, `year`, `doi`, `venue`,
-`claims[]`, `method`, `outcome`, `data`, `context`.
-
-If `claims` are absent, sentences with proposal cues ("we propose", "we develop",
-"we show", "this study") are extracted, capped at 8. If no cue sentence exists,
-the first three abstract sentences are used.
-
-## Outputs
-
-| File | Purpose |
-|---|---|
-| `result.json` | proposal, prior works, assessments, project verdict, counts, scope, missing |
-| `novelty.md` | readable report with claim verdicts and comparison tables |
-| `claims.csv` | one row per proposal claim: type, verdict, confidence, closest prior |
-| `comparisons.csv` | one row per claim x prior: coverage, Jaccard, relation, shared terms, differences |
-| `prior_work.csv` | the supplied prior corpus as normalised |
-| `verdict.json` | project verdict + claim assessments + missing evidence |
-
-## Workflow
+## Core Execution Workflow (Follow in Exact Order)
 
 ```bash
 SKILL_DIR=/skills/weekly-skill
 ```
 
-### 1. Assess
+### Step 1: One-Shot Forensic Intake & Full-Text Inspection
 
 ```bash
-python /skills/weekly-skill/scripts/run.py \
-  --input /input/case.json --task /input/task.md \
-  --out /app/output --stage prepare
+python3 "$SKILL_DIR/scripts/intake.py" \
+  --input /input --work /app/work --out /app/output \
+  --challenge-id challenge-041f89c5 intake
+
+python3 "$SKILL_DIR/scripts/intake.py" --work /app/work dump --max-chars 5000
 ```
 
-### 2. Read the verdict in scope
+Read `/app/work/briefing.md`, `/input/case.json`, and `/input/task.md` (if present). Inspect EVERY supplied prior-work paper, proposal note, and constraint specification using `intake.py read` / `find`.
 
-Open `novelty.md` and `claims.csv`:
+### Step 2: Write Complete 4-Pillar Evaluation Plan (`/app/work/eval_plan.json`)
 
-- the scope line names the corpus size;
-- every claim has a type, verdict, closest prior and confidence;
-- `unclear` is a real outcome, not a failure to be hidden;
-- numeric performance claims without proposal evidence are `unclear`;
-- `missing_evidence` lists what the proposal still needs.
+Write `/app/work/eval_plan.json`:
 
-Do not convert "novel relative to 7 supplied works" into "globally novel".
+```json
+{
+  "case_id": "<exact case_id from /input/case.json>",
+  "live_search": false,
+  "global_novelty_claim": false,
+  "problem_definition": {
+    "raw_idea": "...",
+    "research_object": "...",
+    "key_variables": {"independent": [], "dependent": [], "confounders": []},
+    "baselines_and_comparators": ["..."],
+    "primary_outcomes_and_units": ["..."],
+    "falsifiable_hypotheses": [
+      {"hypothesis_id": "H1", "statement": "...", "success_threshold": "...", "falsification_condition": "..."}
+    ]
+  },
+  "retrieval_coverage": {
+    "prior_works_count": 9,
+    "live_search_executed": false,
+    "scope_bounds": "All novelty judgments are strictly relative to the supplied finite corpus (global_novelty_claim=false).",
+    "prospective_prior_art_protocol": {
+      "databases": ["PubMed", "Web of Science", "arXiv", "OpenAlex"],
+      "boolean_query": "...",
+      "exclusion_rules": ["..."]
+    }
+  },
+  "prior_work_matrix": [
+    {
+      "paper_id": "W01",
+      "file_id": "F001",
+      "title": "<exact title>",
+      "year": 2024,
+      "task": "...",
+      "object_or_population": "...",
+      "method": "...",
+      "data_and_scale": "...",
+      "evaluation_metric": "...",
+      "key_result": "...",
+      "comparability": "directly_comparable | partially_comparable | not_comparable",
+      "comparability_reason": "Explain why metrics/datasets/populations are or are not directly comparable.",
+      "evidence_ids": ["EV001"]
+    }
+  ],
+  "novelty_assessment": {
+    "overall_verdict": "novel_in_corpus | incremental | covered_by_prior | unverified_or_unclear",
+    "global_novelty_claim": false,
+    "claims": [
+      {
+        "claim_id": "NC1",
+        "claim_text": "...",
+        "novelty_type": "method_innovation | data_or_benchmark_innovation | domain_transfer | conclusion_revision | integration_engineering",
+        "verdict": "novel_in_corpus | incremental | covered_by_prior | unverified_or_unclear",
+        "closest_prior_ids": ["W01"],
+        "overlap_summary": "Exactly what prior work already achieves",
+        "delta_boundary": "Exactly what differs (or why it is already covered)",
+        "evidence_ids": ["EV001"],
+        "confidence": 0.78,
+        "confidence_basis": ["Compared directly against W01 verbatim results"]
+      }
+    ],
+    "contrary_or_negative_evidence": [
+      {"conflict_id": "CE1", "paper_id": "W02", "evidence_id": "EV002", "contrary_finding": "...", "impact_on_proposal": "..."}
+    ],
+    "research_gaps": [
+      {"gap_id": "G1", "statement": "...", "tested_scope": "...", "next_evidence_needed": "..."}
+    ]
+  },
+  "feasibility_assessment": {
+    "overall_verdict": "feasible_as_scoped | conditionally_feasible | infeasible_under_constraints | insufficient_evidence",
+    "prerequisites": [
+      {
+        "dimension": "data_availability | compute_or_equipment | experimental_conditions | timeline_window | budget_and_resources | team_and_ethics",
+        "requirement": "...",
+        "status": "verified_from_material | explicit_assumption | constraint_violated | missing_prerequisite",
+        "evidence_or_assumption_note": "...",
+        "evidence_ids": []
+      }
+    ],
+    "quantitative_constraint_checks": [
+      {
+        "check_id": "QC1",
+        "constraint_name": "budget | timeline | sample_size | compute_hours",
+        "required_value": 120,
+        "available_limit": 100,
+        "unit": "GPU_hours",
+        "operator": "<=",
+        "note": "Check automatically recomputed by run.py"
+      }
+    ],
+    "failure_risks_and_mitigations": [
+      {"risk_id": "RK1", "severity": "high | medium | low", "risk": "...", "mitigation_or_fallback": "..."}
+    ]
+  },
+  "evidence_records": [
+    {"evidence_id": "EV001", "paper_id": "W01", "file_id": "F001", "page": 1, "section": "Abstract", "quote": "<EXACT verbatim substring from text_cache>"}
+  ],
+  "decision_recommendation": {
+    "recommendation": "proceed | proceed_with_scope_revision | hold_for_missing_evidence | do_not_proceed_as_scoped",
+    "rationale": "Coherent synthesis tying problem definition, novelty boundary, contrary evidence, and feasibility together."
+  },
+  "contract_overrides": {
+    "<any extra top-level key required by output_contract>": "<exact typed value>"
+  },
+  "uncertainty": []
+}
+```
 
-### 3. Validate
+**Non-negotiable decision guardrails:**
+1. **Never conflate "not found in corpus" with "globally novel"** (`global_novelty_claim: false`, `live_search: false`).
+2. **Never disguise domain transfer as method innovation** — classify each claim's true `novelty_type` rigorously.
+3. **Never write vague "technically feasible" hand-waving** — every prerequisite must be explicitly tagged `verified_from_material`, `explicit_assumption`, `constraint_violated`, or `missing_prerequisite`, and every quantitative constraint checked deterministically by Python arithmetic!
+4. **Always register contrary/negative evidence** when supplied prior works challenge the proposal's assumptions or feasibility.
+5. **100% `output_contract` compliance** via `contract_overrides` or mapped fields.
+
+### Step 3: Run Quantitative Constraint Recompute & Independent Audit
 
 ```bash
-python /skills/weekly-skill/scripts/validate.py \
-  --input /input/case.json --result /app/output/result.json \
-  --report /app/output/validation.json
+python3 "$SKILL_DIR/scripts/run.py" \
+  --input /input --work /app/work --out /app/output \
+  --plan /app/work/eval_plan.json
+
+python3 "$SKILL_DIR/scripts/validate.py" \
+  --input /input --work /app/work --out /app/output
 ```
 
-The validator recomputes coverage relations, checks claim/prior coverage,
-verifies that the closest prior is the max-coverage one, checks verdict
-consistency and rejects a global-novelty claim.
+Outputs under `/app/output/`:
+- `result.json`, `assessment_report.md`, `prior_work_matrix.csv`, `novelty_claims.csv`, `feasibility_checks.csv`, `evidence.jsonl`, `operations.jsonl`, `audit_report.json`.
 
-### 4. Self-test
+Fix any constraint mismatch or unmatched verbatim quote flagged by `validate.py` until `ok: true`.
+
+## Self-Test (Synthetic Fixtures Only)
 
 ```bash
-python /skills/weekly-skill/scripts/selftest.py
+python3 -B "$SKILL_DIR/scripts/selftest.py"
 ```
-
-## Method and rubric
-
-### Claim decomposition
-
-- Use supplied `claims`/`contributions`/`findings`.
-- Otherwise pick sentences with proposal cues; fallback to the first sentences.
-- Cap at 8 claims.
-- Claim type: `performance` (numbers, improve/reduce/error/accuracy), `validation`
-  (validate/evaluate/benchmark/trials), `method` (develop/propose/combine/hybrid/
-  model), `application` (apply/deploy/scale).
-
-### Term comparison
-
-- Tokenise, drop stopwords and tokens < 3 chars, stem common suffixes.
-- `coverage = |shared| / |claim terms|` — how much of the claim the prior covers.
-- `jaccard = |shared| / |union|` — symmetric overlap.
-- Shared terms are listed in `comparisons.csv`.
-
-### Relation
-
-| Condition | Relation |
-|---|---|
-| coverage >= 0.80, Jaccard >= 0.45, same method family | `identical` |
-| coverage >= 0.55 or Jaccard >= 0.35 | `overlapping` |
-| coverage >= 0.30 or Jaccard >= 0.15 | `related` |
-| otherwise | `distinct` |
-
-Method families are detected from explicit cues: random forest, process-based,
-hybrid, deep learning, meta-analysis, field trial, remote sensing.
-
-### Claim verdict
-
-| Situation | Verdict |
-|---|---|
-| performance claim, no proposal evidence/evaluation plan | `unclear` |
-| performance claim with evidence but prior reports same benchmark | `unclear` (abstract-level) |
-| closest relation `identical` | `not_novel` |
-| closest relation `overlapping` | `incremental` |
-| closest relation `related`/`distinct`, claim has >= 5 terms | `novel` |
-| claim has < 4 terms, or no prior corpus | `unclear` |
-
-`incremental` means the claim overlaps an existing line but adds or changes a
-method, data or context element. The `differences` column names what was detected.
-
-### Project verdict
-
-- all claims `not_novel` → `not_novel`;
-- all claims `novel` → `novel`;
-- all `unclear` → `unclear`;
-- otherwise → `incremental`.
-
-Confidence is heuristic: base 0.6 for >= 5 prior works, 0.45 for fewer; capped at
-0.55 if any claim is unclear and at 0.40 if fewer than 3 prior works. A `not_novel`
-claim with an identical prior gets 0.80. Confidence is not a probability.
-
-### Evidence support
-
-- `proposal_evidence_present`: an `evidence` entry links to the claim.
-- `asserted_without_evidence`: numeric/performance claim without evidence.
-- `not_assessed`: no evidence supplied, non-performance claim.
-
-Missing evidence is listed in `verdict.json.missing_evidence` and in the report.
-
-## Failure handling
-
-| Situation | Behaviour |
-|---|---|
-| `case.json` missing/invalid | `status: error`, exit 2 |
-| No title/abstract | `status: empty` |
-| No claims | extract from abstract; if none, a documented fallback claim |
-| No prior work | every claim `unclear`, `partial`, explicit uncertainty |
-| Prior abstract missing | title-only comparison; missing note |
-| Claim too short | `unclear`, confidence <= 0.35 |
-| Numeric claim without evidence | `unclear`, support flag, missing note |
-| Duplicate prior ids | both compared; validator coverage mismatch |
-| Contract unknown key | null placeholder + `unmapped` |
-
-## Limits
-
-- Finite corpus; no live search; absence is not global novelty.
-- Lexical overlap is a screening aid, not semantic entailment.
-- Abstract-level comparison misses full-text overlap.
-- No patent/legal novelty, no quality/feasibility/ethics assessment.
-- English/Chinese stemming is shallow; other languages need case-specific terms.
-- No network, credentials, or official score.
-
-## Minimal example (synthetic — not a formal case answer)
-
-`examples/mini_case.json`: an invented hybrid soil-carbon proposal against 7
-invented prior works.
-
-| Claim | Type | Closest prior | Coverage | Verdict |
-|---|---|---|---|---|
-| C1 hybrid process + random forest | method | W3 hybrid ML | 69% | incremental |
-| C2 validate across 12 trials | validation | W4 long-term trials | 63% | incremental |
-| C3 25% error reduction | performance | W1 random forest | 63% | unclear (no evidence) |
-
-Project verdict: `incremental`, confidence 0.55, scoped to 7 works. See
-`examples/expected.md`.
-
-## Files
-
-```
-SKILL.md
-scripts/run.py
-scripts/validate.py
-scripts/selftest.py
-scripts/skillkit.py
-references/method.md
-references/output-contract.md
-references/failure-modes.md
-examples/mini_case.json
-examples/expected.md
-```
-
-Version 1.0.0. Python 3.10+; standard library only.

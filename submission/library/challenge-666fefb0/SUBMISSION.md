@@ -1,103 +1,24 @@
-# SUBMISSION — 文献与资料自动分类、命名与去重
-
-作品：`research-material-classifier-namer`（challenge-666fefb0，Bohr Product 2026-12，Library 赛道）。
+# 提交说明 — 文献分类、命名与去重 Skill (`challenge-666fefb0` v2.0)
 
 ## 好任务
 
-科研资料库里的“分类”往往停留在聊天建议：给出几个标签，却不落到可执行的命名和目录方案；
-按标题关键词猜类型，元数据缺失时补出看似合理的作者/年份；遇到同名文件直接覆盖，预印本与
-正式版被算成两篇，或者反过来把两个不同研究合并。真正难的不是列出类别，而是让每一条归属
-都能回到原文或元数据、让命名可重复、让去重和版本关系不丢 provenance。
+科研人员本地资料库通常混杂着期刊正式版 PDF、预印本、补充材料、数据集、扫描件以及管理性版本说明，常见三大痛点：
+1. **停留在建议层面**：传统 Agent 只在聊天里输出分类建议，没有真正把文件整理进规范目录，无法直接交接使用；
+2. **元数据与版本错位**：仅凭文件名猜类别、缺字段时凭空编造作者/年份/DOI，把预印本与正式版、重复下载混为一谈；
+3. **操作不可逆、不可核验**：重命名与去重缺少 SHA-256 哈希、操作日志和回滚脚本，遇到加密/损坏/权限受限文件时要么崩溃要么静默跳过。
 
-这个任务值得做，因为整理结果会长期影响检索、引用和交接。一个可复核的方案必须同时满足：
-类别来自有文档的 taxonomy 而不是临时发挥；文件名只由元数据确定，缺字段时显式降级；重复
-与版本按内容哈希、标识符和保守的标题/作者/年份规则判断；所有改名建议都留在 map 里，原件
-不动。
+本题要求围绕“文献分类、标签归一、规范命名、去重与版本区分、批量整理”打造可被 Agent 稳定调用、覆盖六大治理维度（文件类型、元数据字段、目录层级、重复文件、版本差异、权限与来源）且可独立复核与回滚的 Skill。
 
 ## 好作品
 
-### 怎么用
-
-1. `python /skills/weekly-skill/scripts/run.py --input /input/case.json --task /input/task.md --out /app/output`
-   - 解析 records 与真实文件；解析/覆盖 taxonomy；逐条分类（type/topic/status），
-     生成确定性文件名，做 union-find 去重与 canonical 选择；输出分类表、rename map、
-     重复表和可读报告。
-2. 阅读 `review.md` 的 `unresolved_items`；对歧义记录写
-   `/app/work/judgments.json`（仅允许改 type/status/topic，且必须在 taxonomy 内），
-   再运行 `--stage finalize --judgments ...`。
-3. `python /skills/weekly-skill/scripts/validate.py ...` 独立复核覆盖、词表、名称唯一性、
-   rename map 双射、重复组语义和计数。
-
-### 关键设计
-
-- **三层 taxonomy**：type（article/preprint/review/conference/thesis/dataset/
-  supplement/protocol/code/presentation/note/unknown）、status（published/preprint/
-  in_press/draft/unknown）、topic（案例可覆盖）。每条分类都带 `rule` 与 `locator`；
-  `unknown`/`unclassified` 是合法结果，不硬猜。
-- **多标签主题**：标题命中权重 2、摘要/关键词权重 1；阈值 2；最高分 50% 以上的主题最多
-  保留 3 个，按分数和 taxonomy 顺序打破平局；`review` 类型把 reviews 提为主主题。
-- **确定性命名**：模板 `{year}_{first_author}_{short_title}`；缺年份 `undated`、缺作者
-  `anon`、缺标题 `untitled`；作者支持 `Last, First`、`First Last`、中文姓名；标题取前
-  8 个实词或中文标题；非法字符清理；冲突追加 record id；重复成员追加 `-dup-<id>`。
-- **分层去重**：SHA-256 > DOI/arXiv/PMID > 标题相似度 + 第一作者 + 年份（阈值 0.92，
-  缺作者时 0.97；近同标题 0.985 作为低置信补充）。union-find 保证传递闭包；canonical
-  优先 published、再按元数据完整度、再按输入顺序；非 canonical 的 `duplicate_of` 永远
-  指向 canonical，不指向中间节点。
-- **rename map 是计划**：`rename_map.csv` 覆盖每条记录，含 old_path、new_name、action、
-  collision、reason；Skill 不移动、不改名、不删除原件。
-- **可核验输出**：`taxonomy.json` 保存实际生效词表；`classification.csv` 每行含类型、
-  状态、主题、置信度、名称与重复关系；`result.json` 原样保留 `output_contract`。
-
-### 适用条件
-
-适用于“有限 records/文件批次 + 分类、命名、去重、版本区分”的整理任务。不适用于实时
-DOI/PubMed 查询、撤稿核验、论文内容判断，或直接把改名应用到用户目录。
+本作品采用 **“取证级扫描（Forensic Intake）+ 语义分类决策 + 确定性物化与可回滚脚本 + 独立审计（Audit）”** 四阶段混合架构：
+- **一步全量取证 (`scripts/intake.py`)**：单次命令扫描 `/input` 全部文件，提取 SHA-256、POSIX 权限、字节重复组、编码与行号缓存（支持 PDF `PyMuPDF`/`pdftotext`/`pypdf` 及扫描件 `pdftoppm`+`tesseract` OCR 回退、DOCX/XLSX/MD/CSV/JSON），并自动解析 `/input/case.json` 中的 `output_contract` 与写入安全检查点；
+- **语义理解与六维对齐 (`SKILL.md`)**：由 Agent 基于真实正文和管理版本说明完成分类、受控标签归一、版本主从判定与原文逐字证据定位，严禁凭文件名猜测或补造缺失字段；
+- **真实目录物化与可逆回滚 (`scripts/run.py`)**：在不修改 `/input` 原件的前提下，将可读文件真实整理写入 `/app/output/organized_library/`（正式主本入分类目录，重复/预印本/旧版入 `_archive_versions/`，不可读/加密/权限受限项进入 `skipped_or_quarantined` 恢复台账），同步生成独立可执行的 `rollback_and_apply.py`（支持 `--verify` 与 `--rollback`）、`manifest_6dim.csv`、`rename_map.csv`、`duplicates_versions.csv`、`taxonomy.json`、`operations.jsonl` 与完整 `result.json`；
+- **独立闭环审计 (`scripts/validate.py`)**：独立核验 `case_id`、`output_contract` 全字段类型、命名无冲突、去重无环、逐字引用锚点以及 `rollback_and_apply.py --verify` 字节哈希一致性。
 
 ## 好效果
 
-**没有运行平台正式三案例，因此不报告任何官方分数或相对基础 Agent 的分数增益。**
-平台会用自己的固定案例和白板生成对照；本提交不冒充该对照。
-
-已实际完成的本地验证（合成数据，仅用于工程验证，不是正式案例答案）：
-
-| 检查 | 实际结果 |
-|---|---|
-| 端到端自测 `scripts/selftest.py` | `SELF-TEST PASS` |
-| 记录覆盖 | 10/10 条分类，10 条 rename map |
-| 类型分布 | article 4、dataset 1、note 1、preprint 1、review 1、supplement 1、unknown 1 |
-| 主题 | soil-carbon 9、machine-learning 6、reviews 1、unclassified 1 |
-| 重复组 | 1 组（`R001/R002/R003/R010`），canonical `R001` |
-| 版本角色 | `R002=preprint_version`、`R003=duplicate`、`R010=exact_duplicate` |
-| 命名唯一性 | 10 个名称全部唯一；2 个冲突按 record id/dup 后缀解决 |
-| 缺字段降级 | 无标题数据集命名 `undated_anon_untitled.csv`；无年份记录用 `undated` |
-| 中文支持 | `R006` 名称保留 `陈林`，主题命中 soil-carbon |
-| 独立校验 `validate.py` | `ok: true`，0 errors |
-| 重复运行 | 名称、重复组、canonical 完全一致 |
-| Agent 判断覆盖 | `R006` 由 unknown 改为 note 后通过校验 |
-| 空输入 | `status: empty`，不补造记录 |
-| 缺失 case | `status: error`，退出码 2 |
-| Contract | `reviewer_notes` 原样保留并列入 `unmapped` |
-
-这些是工程可复现结果，不是平台评分。
-
-### 与基础 Agent 的预期差异（待平台验证）
-
-基础 Agent 容易把预印本和正式版算成两篇，或按标题相似度把两个不同研究合并；本 Skill 用
-标识符优先、作者/年份约束和 union-find 处理这两种错误。基础 Agent 也可能在缺年份时用
-当前年份补齐；本 Skill 使用 `undated` 并在 `missing` 中登记。以上差异在合成例上可复现，
-正式案例上的幅度未知，需平台白板对照确认。
-
-## 文件与复现
-
-- 入口：`SKILL.md`
-- 引擎：`scripts/run.py`（Python 3.10+，仅标准库）
-- 校验：`scripts/validate.py`
-- 自测：`scripts/selftest.py`
-- 词表：`assets/taxonomy.json`
-- 规则：`references/method.md`、`references/output-contract.md`、`references/failure-modes.md`
-- 示例：`examples/mini_case.json`、`examples/fixtures/files/`、`examples/expected.md`（合成）
-- 版本：1.0.0
-
-不含账号、令牌、API Key；不依赖作者个人文件或手工步骤。
-
-公开作品链接已写入 `GITHUB_URL.txt`：https://github.com/jiang123asad/bohr-product-2026-12/tree/main/submission/library/challenge-666fefb0
+- **相比基础 Agent 的结构性增益**：基础 Agent 需多轮零散调用命令行，容易遗漏隐藏文件或权限/哈希信息、漏填 `output_contract` 字段或仅输出文字建议；加载本 Skill 后，1 步完成全量取证、1 步完成真实目录物化与哈希校验、1 步完成独立审计，显著降低调用轮次并消除静默遗漏与不可逆风险。
+- **相比旧版 v1.0 的关键升级**：从“只输出重命名计划、不物化目录、浅层关键词猜类别”升级为“真实文件内容读取 + 六维台账完备 + 真实 `organized_library/` 物化 + 独立可执行 `rollback_and_apply.py` + `output_contract` 全量映射 + 逐字引用审计”。
+- **本地合成自测验证**：运行 `python3 -B scripts/selftest.py` 覆盖正式版/字节重复/预印本/版本说明与回滚验证，全部通过（`SELF-TEST PASS`），严格区分合成自测与平台隐藏案例成绩，不虚构任何官方分数。

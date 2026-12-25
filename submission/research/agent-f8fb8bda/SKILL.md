@@ -1,262 +1,158 @@
 ---
-name: deep-research-evidence-synthesis
-description: Decompose a research question into sub-questions, map a finite evidence snapshot to each sub-question, separate quoted findings from explicitly labelled inference, report coverage, contradictions and corpus gaps, and attach a confidence with a stated basis to every claim. Use for deep-research reports, evidence syntheses, research briefs and gap analyses over a supplied paper set. Triggers include 深度研究, 证据综合, 子问题拆解, 证据表, 研究空白, 冲突证据, 置信度, deep research, evidence synthesis, sub-question decomposition, coverage matrix, research gaps.
+name: deep-research-orchestrator
+description: Orchestrate multi-step deep research and literature evidence synthesis over finite multi-source corpora: build dependency-aware sub-question DAGs, design batched non-redundant retrieval plans (clearly separating executed closed-corpus steps from prospective protocols), extract passage-level quantitative/qualitative evidence matrices with exact file/page/line verbatim anchors, decompose conflicting findings across 6 comparability dimensions (direct contradiction vs population/method/scale heterogeneity), verify bounded proposal/constraint arithmetic, tag every claim epistemically (observed | inferred | insufficient | proposed), and run independent provenance auditing. Triggers include 深度研究, 证据综合, 问题拆解, 检索规划, 多步工具调用, 证据矩阵, 冲突证据, 研究空白, 证据回链, deep research, evidence synthesis, subquestion DAG, conflict matrix, bounded proposal.
 ---
 
-# Deep research evidence synthesis
+# Deep Research & Multi-Source Evidence Synthesis Orchestrator
 
-A transparent synthesis over a **finite snapshot**. It decomposes the question,
-maps verified quotes to sub-questions, keeps findings and inference in separate
-buckets, shows contradictions instead of averaging them, and marks a gap as a
-corpus gap rather than a claim about the world. Every claim names its evidence
-and its confidence basis. No citation is invented.
+An agent-assisted, end-to-end deep research Skill built for Harbor's multi-source scientific cases. It gives the Agent a **one-shot forensic intake & text-cache layer** (`intake.py`), a **DAG sub-question + batched retrieval planning protocol**, a **passage-level evidence & 6-dimension conflict decomposition engine** (`run.py`), **explicit quantitative constraint verification** for bounded proposals, and an **independent verbatim-anchor auditor** (`validate.py`).
 
-Evaluator entry points: `/skills/weekly-skill/scripts/run.py`, `/skills/weekly-skill/scripts/validate.py`, and `/skills/weekly-skill/scripts/selftest.py`.
-
-## When to use
-
-Use when the task supplies a research question plus a set of papers/evidence and
-asks for:
-
-- a structured deep-research answer rather than a flat summary;
-- a sub-question decomposition with coverage per sub-question;
-- an evidence table that links each conclusion to a quote and locator;
-- explicit findings vs inferences vs gaps;
-- contradiction reporting and confidence per claim;
-- a defensible "what is missing from this snapshot" section.
-
-Do not use for: live literature search, systematic-review screening counts,
-full-text appraisal of study quality, or writing a publication-ready review.
-Those are separate tasks; this Skill uses the snapshot it is given.
-
-## Inputs
-
-| Path | Required | Content |
-|---|---|---|
-| `/input/case.json` | yes | `research_question`, `papers[]`/`evidence[]`, optional `sub_questions[]`, optional `output_contract` |
-| `/input/task.md` | no | instructions |
-| files under `/input/**` | optional | paper full text/abstract; a paper `path` is read if present |
-
-Paper fields: `paper_id`, `title`, `authors`, `year`, `doi`, `venue`, `design`,
-`abstract`/`text`, `path`, `findings[]`. A finding is
-`{quote, locator?, sub_question_id?, direction?, outcome?, kind?, value?}`.
-
-`direction` is one of `increase`, `decrease`, `no_effect`, `mixed`, `unclear`; if
-omitted it is inferred from the quote's cues. `kind` is `finding` or `inference`.
-A quote that is not verbatim in the supplied text is marked `verified: false` and
-excluded from claims.
-
-## Outputs
-
-| File | Purpose |
-|---|---|
-| `result.json` | question, sub-questions, papers, evidence items, claims, coverage, contradictions, gaps, counts, uncertainty, contract echo |
-| `synthesis.md` | readable report: decomposition, coverage, claims, contradictions, limits |
-| `evidence.csv` | every evidence item with paper, quote, locator, direction, mapping |
-| `claims.csv` | claim id, type, text, papers, evidence, confidence, basis |
-| `coverage.csv` | per-sub-question papers/evidence/status |
-| `decomposition.json` | the sub-question list and its source (`case` or `template`) |
-
-## Workflow
+## Core Execution Workflow (Follow in Exact Order)
 
 ```bash
 SKILL_DIR=/skills/weekly-skill
 ```
 
-### 1. Prepare the synthesis
+### Step 1: One-Shot Forensic Intake & Document Inspection
 
 ```bash
-python /skills/weekly-skill/scripts/run.py \
-  --input /input/case.json --task /input/task.md \
-  --out /app/output --stage prepare
+python3 "$SKILL_DIR/scripts/intake.py" \
+  --input /input --work /app/work --out /app/output \
+  --challenge-id agent-f8fb8bda intake
+
+python3 "$SKILL_DIR/scripts/intake.py" --work /app/work dump --max-chars 5000
 ```
 
-Reads papers, verifies quotes against the supplied text, builds the coverage
-matrix, claims, contradictions and gaps. A complete result exists after this
-command.
+Read `/app/work/briefing.md`, `/input/case.json`, and `/input/task.md` (if present). Use `intake.py read <file_id> --start N --end M` and `intake.py find "<phrase>"` to verify exact numeric values, sample sizes, units, populations, comparators, study designs, tables, and caveats directly from the real source files.
 
-### 2. Review coverage and claims
+### Step 2: Write Structured Synthesis Plan (`/app/work/synthesis_plan.json`)
 
-Read `/app/output/synthesis.md`:
-
-- `coverage.csv` shows `covered` / `partial` / `gap` per sub-question;
-- `claims.csv` distinguishes `finding`, `inference`, `gap`, `contradiction`;
-- every claim has `confidence_basis`;
-- `contradictions` are unresolved and name both papers.
-
-Optionally replace claims for a sub-question with agent-written claims in
-`/app/work/synthesis.json`:
+Write `/app/work/synthesis_plan.json` covering ALL 6 mandatory elements (`problem_decomposition`, `retrieval_plan_and_coverage`, `evidence_matrix`, `conflicts`, `claims`, `research_gaps`) plus optional `bounded_proposal_checks`:
 
 ```json
-{"claims": [
-  {"claim_id": "AC001", "sub_question_id": "SQ1", "type": "inference",
-   "text": "...", "evidence_ids": ["EV001", "EV002"],
-   "confidence": 0.7, "confidence_basis": ["two field reports"]}
-]}
+{
+  "case_id": "<exact case_id from /input/case.json>",
+  "research_question": "<exact question>",
+  "sub_questions": [
+    {
+      "sub_question_id": "SQ1",
+      "question": "<atomic testable sub-question>",
+      "depends_on": [],
+      "parallel_group": 1,
+      "target_evidence": "primary quantitative effect & comparator",
+      "stopping_condition": "All supplied primary sources screened and extracted"
+    }
+  ],
+  "retrieval_plan": {
+    "live_search_executed": false,
+    "corpus_records_total": 10,
+    "unique_works_total": 9,
+    "batches": [
+      {"batch_id": "B1", "sub_question_ids": ["SQ1", "SQ2"], "mode": "executed_closed_corpus | prospective_protocol | prohibited_or_failed", "query_or_scope": "...", "status": "completed | planned | failed", "yield_count": 9}
+    ],
+    "screening_summary": [
+      {"record_id": "R01", "file_id": "F001", "work_id": "W01", "decision": "include | exclude | background | duplicate_version | inaccessible", "reason": "..."}
+    ]
+  },
+  "evidence_matrix": [
+    {
+      "evidence_id": "EV001",
+      "sub_question_ids": ["SQ1"],
+      "record_id": "R01",
+      "work_id": "W01",
+      "file_id": "F001",
+      "page": 2,
+      "line_start": 18,
+      "line_end": 22,
+      "section_or_table": "Results / Table 1",
+      "basis": "full_text | abstract | table | supplement | metadata",
+      "study_design": "RCT | cohort | experiment | review | modeling | unknown",
+      "population_or_system": "...",
+      "intervention_or_method": "...",
+      "comparator": "...",
+      "outcome_and_units": "...",
+      "reported_value": "...",
+      "direction": "increase | decrease | no_effect | mixed | unclear",
+      "time_window": "...",
+      "quote": "<EXACT verbatim substring from text_cache>",
+      "limitations": "..."
+    }
+  ],
+  "conflicts": [
+    {
+      "conflict_id": "CF001",
+      "sub_question_id": "SQ1",
+      "evidence_ids_side_a": ["EV001"],
+      "evidence_ids_side_b": ["EV002"],
+      "comparability_check": {
+        "population_match": "same | different",
+        "method_match": "same | different",
+        "design_match": "same | different",
+        "comparator_match": "same | different",
+        "outcome_unit_match": "same | different",
+        "time_window_match": "same | different"
+      },
+      "conflict_type": "direct_contradiction | population_or_method_heterogeneity | scale_or_unit_mismatch",
+      "synthesis_explanation": "Explain both sides without silently dropping either or averaging incomparable metrics."
+    }
+  ],
+  "claims": [
+    {
+      "claim_id": "CL001",
+      "sub_question_ids": ["SQ1"],
+      "kind": "observed | inferred | insufficient | proposed",
+      "statement": "<concise decision-relevant conclusion>",
+      "evidence_ids": ["EV001", "EV002"],
+      "scope": "Supplied finite corpus (N unique works); field_wide=false",
+      "confidence": 0.82,
+      "confidence_basis": ["2 independent primary works verified verbatim"],
+      "caveats": "..."
+    }
+  ],
+  "research_gaps": [
+    {
+      "gap_id": "G001",
+      "sub_question_id": "SQ3",
+      "gap_type": "no_corpus_evidence | unresolved_contradiction | external_validity_gap | constraint_unverified",
+      "statement": "...",
+      "tested_bounds": "Exact files/queries checked in this snapshot",
+      "next_decisive_evidence": "What experiment or study would resolve this gap"
+    }
+  ],
+  "bounded_proposal_checks": [
+    {"constraint_name": "...", "inputs": "...", "arithmetic": "...", "status": "satisfied | violated | unverified_assumption"}
+  ],
+  "contract_overrides": {
+    "<any extra top-level key required by output_contract>": "<exact typed value>"
+  },
+  "uncertainty": []
+}
 ```
 
-Only existing `evidence_ids` are accepted. A claim citing an unknown id is
-rejected; baseline claims for that sub-question remain.
+**Mandatory Synthesis Guardrails:**
+- **DAG Acyclicity**: `sub_questions[].depends_on` must reference valid `sub_question_id`s with zero cycles.
+- **No Unanchored Claims**: Every `observed`, `inferred`, or `contradiction` claim MUST link to valid `evidence_id`s whose `quote` appears verbatim in `/app/work/text_cache/`. Only `insufficient` / `proposed` claims may have empty `evidence_ids` if explicitly justified.
+- **Count Independent Studies Once**: Deduplicate duplicate records/versions into `work_id` so one study with 2 exports is not double-counted.
+- **100% `output_contract` Compliance**: Populate every required key from `/input/case.json`'s `output_contract`.
 
-### 3. Finalize
+### Step 3: Build Verified Deliverables & Run Independent Audit
 
 ```bash
-python /skills/weekly-skill/scripts/run.py \
-  --input /input/case.json --task /input/task.md \
-  --out /app/output --stage finalize --claims /app/work/synthesis.json
+python3 "$SKILL_DIR/scripts/run.py" \
+  --input /input --work /app/work --out /app/output \
+  --plan /app/work/synthesis_plan.json
+
+python3 "$SKILL_DIR/scripts/validate.py" \
+  --input /input --work /app/work --out /app/output
 ```
 
-### 4. Validate
+Outputs under `/app/output/`:
+- `result.json`, `plan.md`, `synthesis.md`, `evidence.jsonl`, `claims.jsonl`, `screening.jsonl`, `evidence_matrix.csv`, `coverage.csv`, `operations.jsonl`, `audit_report.json`.
+
+Fix any errors or unmatched quotes flagged by `validate.py` and re-run until `ok: true`.
+
+## Self-Test (Synthetic Fixtures Only)
 
 ```bash
-python /skills/weekly-skill/scripts/validate.py \
-  --input /input/case.json --result /app/output/result.json \
-  --report /app/output/validation.json
+python3 -B "$SKILL_DIR/scripts/selftest.py"
 ```
-
-The validator re-reads every paper, re-segments it, checks every verified quote
-and locator, checks claim→evidence links, confidence ranges, coverage counts,
-contradiction directions, DOI provenance and the contract echo.
-
-### 5. Self-test
-
-```bash
-python /skills/weekly-skill/scripts/selftest.py
-```
-
-## Method and rubric
-
-### Decomposition
-
-If `sub_questions` is supplied, use it and preserve ids/dependencies. Otherwise
-generate five template sub-questions: reported effect, populations/contexts,
-methods/designs, agreement/contradiction, unresolved issues. Template questions
-are labelled `source: template`; they are a decomposition aid, not evidence.
-
-### Evidence extraction
-
-1. If a paper supplies `findings[]`, each entry is a candidate evidence item.
-2. Otherwise, collect result-like sentences from the abstract/results/findings
-   sections (cues: `p <`, `%`, increase/decrease, no significant, associated,
-   higher/lower, effect, Chinese equivalents).
-3. Locate the quote in the paper's real blocks. If no exact block contains it,
-   the item is `verified: false`, gets a reason, and is excluded from claims.
-4. Direction is explicit or classified by cue order: null cues first
-   (`no significant`, `no effect`, `no change`, `did not`, `无显著`), then mixed,
-   then increase, then decrease, else unclear.
-5. De-duplicate by locator within a paper.
-
-### Mapping
-
-- Explicit `sub_question_id` wins if it exists.
-- Otherwise lexical coverage of the sub-question terms in the quote + paper title;
-  best match is accepted at >= 0.16, else `unmapped`.
-- Unmapped evidence is reported and does not create a claim. It still appears in
-  `evidence.csv`.
-
-### Claim types
-
-| Type | Meaning | Must cite evidence? |
-|---|---|---|
-| `finding` | a result explicitly reported by one paper, quoted | yes |
-| `inference` | a cross-study statement derived from the evidence (direction counts, consistency) | yes |
-| `gap` | no verified evidence for a sub-question in this snapshot | no |
-| `contradiction` | two verified findings with opposite directions on the same outcome | yes |
-
-A finding's text is `"<paper title> reports: <verbatim quote>"`. An inference is
-explicitly a statement about the snapshot, not about the field. A gap says "the
-supplied snapshot contains no verified evidence", never "no one has studied this".
-
-### Contradictions
-
-Two evidence items conflict when they are from different papers, map to the same
-sub-question, have the same outcome (when both declare one), and their directions
-are `increase` vs `decrease`, `increase` vs `no_effect`, or `decrease` vs
-`no_effect`. Term overlap is reported but is not used to suppress a conflict.
-The resolution is `unresolved`; no paper is preferred by recency, venue or
-citation count.
-
-### Coverage
-
-| Status | Rule |
-|---|---|
-| `covered` | >= 2 distinct papers with verified evidence |
-| `partial` | exactly 1 paper |
-| `gap` | 0 verified evidence items |
-
-Coverage counts papers, not quotes, so one paper with three quotes cannot make a
-sub-question look well covered.
-
-### Confidence
-
-Every claim has `confidence` in [0,1] and a non-empty `confidence_basis` list.
-
-- Finding: `0.35 + 0.10 × min(n_evidence_for_SQ, 4) + 0.10` if the design is a
-  systematic review, meta-analysis or RCT; capped at 0.90.
-- Inference: `0.30 + 0.06 × min(n_evidence, 6) + 0.10` if all mapped directions
-  agree; capped at 0.85.
-- Gap: 0.20.
-- Contradiction: 0.85 (the existence of the disagreement is well evidenced).
-
-Confidence is an evidence-weight heuristic. It is not a probability that the
-claim is true, and it does not transfer outside the snapshot.
-
-## Failure handling
-
-| Situation | Action |
-|---|---|
-| `case.json` missing/invalid | `status: error`, exit 2 |
-| No question and no papers | `status: empty` |
-| Question but no papers | all sub-questions are gaps; `partial`; no fabricated evidence |
-| Quote not found verbatim | `verified: false`, excluded from claims, listed in uncertainty |
-| Paper path missing | metadata-only paper; no locator claims |
-| Paper has no findings and no result-like sentence | no evidence from that paper; coverage reflects it |
-| Sub-question unmapped | evidence listed as `unmapped`; no claim invented |
-| One paper only | coverage `partial`, not `covered` |
-| Conflicting results | `contradiction` claim, unresolved |
-| Agent claim cites unknown evidence | rejected; baseline kept |
-| Agent claim has no evidence | rejected |
-| Contract unknown key | null placeholder + `unmapped` |
-
-## Limits
-
-- Finite snapshot; no live search and no claim of field-wide recall.
-- Question decomposition is template-based when not supplied; it may miss a
-  domain-specific sub-question.
-- Extraction is sentence-level and lexical; it cannot read tables or figures.
-- Study-quality appraisal is shallow (design label only); risk of bias is a
-  separate review task.
-- Gap means "not in this snapshot", not "absent from the literature".
-- No network, credentials, or official score.
-
-## Minimal example (synthetic — not a formal case answer)
-
-`examples/mini_case.json` has 6 invented papers on biochar and soil organic
-carbon, with 5 sub-questions. Expected:
-
-- 9 verified evidence items, 0 unverified;
-- SQ1 covered (P1, P2, P3, P4, P6), SQ2 partial (P4), SQ3 partial (P5),
-  SQ4 gap (no long-term evidence), SQ5 partial (P5 inference);
-- 3 contradictions on the SOC outcome (P3 no-effect vs P1/P2/P4 increases);
-- claims include findings, inferences, one gap and contradiction claims, each
-  with a confidence basis.
-
-See `examples/expected.md`.
-
-## Files
-
-```
-SKILL.md
-scripts/run.py
-scripts/validate.py
-scripts/selftest.py
-scripts/skillkit.py
-references/method.md
-references/output-contract.md
-references/failure-modes.md
-examples/mini_case.json
-examples/fixtures/papers/
-examples/expected.md
-```
-
-Version 1.0.0. Python 3.10+; standard library only.

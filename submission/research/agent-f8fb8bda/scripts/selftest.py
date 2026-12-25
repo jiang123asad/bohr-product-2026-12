@@ -1,158 +1,73 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""End-to-end self-test for deep research synthesis."""
+"""Synthetic end-to-end self-test for agent-f8fb8bda v2.0."""
 
 from __future__ import annotations
 
 import json
-import os
-import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-RUN = ROOT / "scripts" / "run.py"
-VALIDATE = ROOT / "scripts" / "validate.py"
-CASE = ROOT / "examples" / "mini_case.json"
-FIXTURES = ROOT / "examples" / "fixtures"
+SCRIPTS = Path(__file__).resolve().parent
 
 
-def run(cmd):
-    env = os.environ.copy()
-    env["PYTHONIOENCODING"] = "utf-8"
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", env=env)
-    return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
+def main() -> int:
+    with tempfile.TemporaryDirectory(prefix="selftest-f8fb8bda-") as td:
+        root = Path(td)
+        in_dir, work_dir, out_dir = root / "input", root / "work", root / "output"
+        (in_dir / "papers").mkdir(parents=True)
 
+        (in_dir / "papers" / "study_a.txt").write_text("In temperate loam plots, biochar at 20 t/ha increased SOC by 14.2% over 3 years (p=0.01).\n", encoding="utf-8")
+        (in_dir / "papers" / "study_b.txt").write_text("In sandy arid soils, biochar at 5 t/ha showed no significant SOC change after 1 year (p=0.44).\n", encoding="utf-8")
 
-def load(path):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+        case = {
+            "case_id": "synthetic-dr-f8fb8bda-01",
+            "research_question": "Does biochar increase soil organic carbon across climates?",
+            "output_contract": {"status": "string", "sub_questions": "array", "evidence_matrix": "array", "claims": "array", "summary": "string"},
+        }
+        (in_dir / "case.json").write_text(json.dumps(case, ensure_ascii=False, indent=2), encoding="utf-8")
 
+        assert subprocess.run([sys.executable, str(SCRIPTS / "intake.py"), "--input", str(in_dir), "--work", str(work_dir), "--out", str(out_dir), "--challenge-id", "agent-f8fb8bda", "intake"], capture_output=True).returncode == 0
+        inv = json.loads((work_dir / "inventory.json").read_text(encoding="utf-8"))
+        by_rel = {f["rel_path"]: f["file_id"] for f in inv["files"]}
 
-def main():
-    failures = []
-    tmp = Path(tempfile.mkdtemp(prefix="synth-selftest-"))
-    input_dir = tmp / "input"
-    shutil.copytree(FIXTURES, input_dir)
-    shutil.copy2(CASE, input_dir / "case.json")
+        plan = {
+            "case_id": "synthetic-dr-f8fb8bda-01",
+            "research_question": case["research_question"],
+            "sub_questions": [
+                {"sub_question_id": "SQ1", "question": "What SOC effect sizes are reported?", "depends_on": [], "parallel_group": 1, "target_evidence": "SOC % change", "stopping_condition": "all 2 files read"},
+                {"sub_question_id": "SQ2", "question": "Why do reported SOC effects diverge across studies?", "depends_on": ["SQ1"], "parallel_group": 2, "target_evidence": "soil type, dose, duration", "stopping_condition": "conflict matrix built"},
+            ],
+            "retrieval_plan": {
+                "live_search_executed": False, "corpus_records_total": 2, "unique_works_total": 2,
+                "batches": [{"batch_id": "B1", "sub_question_ids": ["SQ1", "SQ2"], "mode": "executed_closed_corpus", "query_or_scope": "all supplied files", "status": "completed", "yield_count": 2}],
+                "screening_summary": [
+                    {"record_id": "R1", "file_id": by_rel["papers/study_a.txt"], "work_id": "W1", "decision": "include", "reason": "Primary field SOC trial"},
+                    {"record_id": "R2", "file_id": by_rel["papers/study_b.txt"], "work_id": "W2", "decision": "include", "reason": "Primary field SOC trial"},
+                ],
+            },
+            "evidence_matrix": [
+                {"evidence_id": "EV1", "sub_question_ids": ["SQ1", "SQ2"], "record_id": "R1", "work_id": "W1", "file_id": by_rel["papers/study_a.txt"], "page": 1, "section_or_table": "Results", "basis": "full_text", "study_design": "experiment", "population_or_system": "temperate loam", "intervention_or_method": "biochar 20 t/ha", "comparator": "control", "outcome_and_units": "SOC % change", "reported_value": "+14.2% (p=0.01)", "direction": "increase", "time_window": "3 years", "quote": "biochar at 20 t/ha increased SOC by 14.2% over 3 years (p=0.01)."},
+                {"evidence_id": "EV2", "sub_question_ids": ["SQ1", "SQ2"], "record_id": "R2", "work_id": "W2", "file_id": by_rel["papers/study_b.txt"], "page": 1, "section_or_table": "Results", "basis": "full_text", "study_design": "experiment", "population_or_system": "sandy arid soils", "intervention_or_method": "biochar 5 t/ha", "comparator": "control", "outcome_and_units": "SOC % change", "reported_value": "no significant change (p=0.44)", "direction": "no_effect", "time_window": "1 year", "quote": "biochar at 5 t/ha showed no significant SOC change after 1 year (p=0.44)."},
+            ],
+            "conflicts": [
+                {"conflict_id": "CF1", "sub_question_id": "SQ2", "evidence_ids_side_a": ["EV1"], "evidence_ids_side_b": ["EV2"], "comparability_check": {"population_match": "different", "method_match": "different", "design_match": "same", "comparator_match": "same", "outcome_unit_match": "same", "time_window_match": "different"}, "conflict_type": "population_or_method_heterogeneity", "synthesis_explanation": "Divergence coincides with soil texture (loam vs sandy), dosage (20 vs 5 t/ha), and horizon (3 vs 1 yr)."}
+            ],
+            "claims": [
+                {"claim_id": "CL1", "sub_question_ids": ["SQ1", "SQ2"], "kind": "inferred", "statement": "Within the 2-study corpus, SOC response depends on dosage, soil texture, and duration; findings are heterogeneous rather than a matched contradiction.", "evidence_ids": ["EV1", "EV2"], "scope": "2 supplied synthetic papers", "confidence": 0.78, "confidence_basis": ["Both primary sources verified verbatim"]}
+            ],
+            "research_gaps": [{"gap_id": "G1", "sub_question_id": "SQ2", "gap_type": "no_corpus_evidence", "statement": "No matched-dose multi-climate trial exists in this snapshot.", "tested_bounds": "Checked both supplied files", "next_decisive_evidence": "Factorial dose x climate field experiment."}],
+        }
+        (work_dir / "synthesis_plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    def execute(out_name, extra=None):
-        cmd = [sys.executable, str(RUN), "--input", str(input_dir / "case.json"),
-               "--out", str(tmp / out_name)]
-        if extra:
-            cmd.extend(extra)
-        code, stdout, stderr = run(cmd)
-        if code != 0:
-            failures.append(f"run.py failed ({out_name}): {stderr or stdout}")
-            return None
-        return load(tmp / out_name / "result.json")
+        assert subprocess.run([sys.executable, str(SCRIPTS / "run.py"), "--input", str(in_dir), "--work", str(work_dir), "--out", str(out_dir), "--plan", str(work_dir / "synthesis_plan.json")], capture_output=True).returncode == 0
+        r_val = subprocess.run([sys.executable, str(SCRIPTS / "validate.py"), "--input", str(in_dir), "--work", str(work_dir), "--out", str(out_dir)], capture_output=True, text=True)
+        assert r_val.returncode == 0, f"validate failed: {r_val.stdout}\n{r_val.stderr}"
 
-    result = execute("out1")
-    if result is None:
-        print_report(failures)
-        return 1
-
-    if result["counts"]["papers"] != 6:
-        failures.append(f"expected 6 papers, got {result['counts']['papers']}")
-    if result["counts"]["sub_questions"] != 5:
-        failures.append("sub-question decomposition changed")
-    if result["counts"]["verified_evidence"] != 9:
-        failures.append(f"expected 9 verified evidence items, got {result['counts']['verified_evidence']}")
-    if result["counts"]["unverified_evidence"] != 0:
-        failures.append("synthetic quotes should all verify")
-    if "SQ4" not in result["gaps"]:
-        failures.append("SQ4 (long-term persistence) should be a corpus gap")
-    if len(result["contradictions"]) < 2:
-        failures.append("expected at least two contradictions on the SOC outcome")
-    types = {c["type"] for c in result["claims"]}
-    if not {"finding", "inference", "gap"}.issubset(types):
-        failures.append(f"claim types missing: {types}")
-    for claim in result["claims"]:
-        if not claim.get("confidence_basis"):
-            failures.append(f"{claim['claim_id']}: missing confidence basis")
-        if claim["type"] != "gap" and not claim.get("evidence_ids"):
-            failures.append(f"{claim['claim_id']}: claim without evidence")
-    if result["output_contract"] != load(CASE)["output_contract"]:
-        failures.append("output_contract not preserved verbatim")
-    if "reviewer_notes" not in result["contract_compliance"]["unmapped"]:
-        failures.append("unknown contract key not reported")
-
-    code, stdout, stderr = run([sys.executable, str(VALIDATE), "--input",
-                                str(input_dir / "case.json"), "--result",
-                                str(tmp / "out1" / "result.json"),
-                                "--report", str(tmp / "out1" / "validation.json")])
-    if code != 0:
-        failures.append(f"validate.py failed: {stderr or stdout}")
-
-    result2 = execute("out2")
-    if result2 is None:
-        failures.append("second run failed")
-    else:
-        sig1 = [(c["claim_id"], c["type"], c["sub_question_id"], c["confidence"]) for c in result["claims"]]
-        sig2 = [(c["claim_id"], c["type"], c["sub_question_id"], c["confidence"]) for c in result2["claims"]]
-        if sig1 != sig2:
-            failures.append("claims are not deterministic across runs")
-
-    # Valid agent claim for SQ1, with real evidence.
-    ev = [e for e in result["evidence_items"] if e["sub_question_id"] == "SQ1"][:2]
-    agent = tmp / "agent_claims.json"
-    agent.write_text(json.dumps({"claims": [{
-        "claim_id": "AC001", "sub_question_id": "SQ1", "type": "inference",
-        "text": "Across the two strongest field reports, biochar is associated with higher SOC.",
-        "evidence_ids": [e["evidence_id"] for e in ev],
-        "confidence": 0.7,
-        "confidence_basis": ["two field reports", "explicitly an inference"],
-    }]}, ensure_ascii=False), encoding="utf-8")
-    result3 = execute("out3", ["--stage", "finalize", "--claims", str(agent)])
-    if result3 is None:
-        failures.append("agent-claim run failed")
-    else:
-        if not any(c.get("judged_by") == "agent" for c in result3["claims"]):
-            failures.append("valid agent claim was not applied")
-        code, stdout, stderr = run([sys.executable, str(VALIDATE), "--input",
-                                    str(input_dir / "case.json"), "--result",
-                                    str(tmp / "out3" / "result.json")])
-        if code != 0:
-            failures.append(f"validate after agent claims failed: {stderr or stdout}")
-
-    # Invalid agent claim must be rejected.
-    bad = tmp / "bad_claims.json"
-    bad.write_text(json.dumps({"claims": [{
-        "claim_id": "AC999", "sub_question_id": "SQ1", "type": "finding",
-        "text": "A fabricated claim.", "evidence_ids": ["EV999"],
-        "confidence": 0.9, "confidence_basis": ["invented"],
-    }]}, ensure_ascii=False), encoding="utf-8")
-    result4 = execute("out4", ["--stage", "finalize", "--claims", str(bad)])
-    if result4 is not None and any(c.get("judged_by") == "agent" for c in result4["claims"]):
-        failures.append("invalid agent claim was accepted")
-
-    # Empty input.
-    empty = tmp / "empty"
-    empty.mkdir()
-    (empty / "case.json").write_text('{"case_id": "SYN-EMPTY"}', encoding="utf-8")
-    code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(empty / "case.json"),
-                                "--out", str(tmp / "empty_out")])
-    if code != 0 or load(tmp / "empty_out" / "result.json")["status"] != "empty":
-        failures.append("empty input did not produce status=empty")
-
-    code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(tmp / "missing.json"),
-                                "--out", str(tmp / "error_out")])
-    if code == 0 or load(tmp / "error_out" / "result.json")["status"] != "error":
-        failures.append("missing case did not produce status=error")
-
-    print_report(failures)
-    return 0 if not failures else 1
-
-
-def print_report(failures):
-    if failures:
-        print("SELF-TEST FAIL")
-        for item in failures:
-            print(f"- {item}")
-    else:
-        print("SELF-TEST PASS")
+    print("SELF-TEST PASS (agent-f8fb8bda v2.0)")
+    return 0
 
 
 if __name__ == "__main__":

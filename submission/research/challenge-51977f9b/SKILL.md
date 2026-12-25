@@ -1,277 +1,161 @@
 ---
-name: snapshot-systematic-review
-description: Run a protocol-like systematic review over a finite supplied record snapshot — clause-level eligibility criteria, a supplied search log, deduplication, title/abstract and full-text screening with per-record reasons, reconciled PRISMA-like counts, an extraction table, risk-of-bias appraisal, and a vote-count synthesis. It never claims a live database search or dual human screening. Use for PRISMA-style reviews, evidence maps and screening audits on a fixed corpus. Triggers include 系统性文献综述, 纳排标准, 筛选记录, PRISMA, 质量评价, 偏倚风险, 证据表, systematic review, screening log, risk of bias, PRISMA flow.
+name: systematic-review-prisma
+description: Execute an auditable systematic literature review over a finite multi-source corpus: translate the research question into executable database-specific Boolean search strategies (clearly separating executed snapshot logs from prospective protocols), freeze versioned clause-level inclusion/exclusion criteria with precedence rules, run deterministic deduplication and two-stage screening (Title/Abstract then Full-Text PDF) with per-record reasons and locators, reconcile PRISMA 2020 flow counts automatically, extract structured data and perform design-appropriate quality/risk-of-bias appraisal (RoB 2, ROBINS-I/NOS, AMSTAR-2, or experimental rubric), synthesize evidence with conflict matrices and bounded research gaps, and verify every PRISMA equation and verbatim quote independently. Triggers include 系统性文献综述, 检索式, 纳排标准, 筛选记录, 质量评价, 偏倚风险, PRISMA, 证据回链, systematic review, Boolean query, screening log, risk of bias, RoB, PRISMA flow.
 ---
 
-# Snapshot systematic review
+# Reproducible Systematic Literature Review & PRISMA 2020 Engine
 
-A protocol-like workflow over **one finite snapshot**. It makes the review
-auditable: criteria are clauses, every exclusion has a reason and locator, the
-PRISMA-like counts reconcile, included studies get an extraction row and a
-risk-of-bias row, and the synthesis is a vote count — not a meta-analysis.
+An agent-assisted, protocol-governed systematic review Skill. It eliminates the classic LLM systematic-review failures (vague keyword strings instead of executable Boolean queries, silently relaxed eligibility rules, missing exclusion reasons, unreconciled PRISMA numbers, superficial "quality is high" appraisal, and unanchored review claims) by pairing **forensic full-text PDF intake** (`intake.py`), **DeepSeek semantic screening & design-specific RoB appraisal**, **deterministic PRISMA-equation reconciliation** (`run.py`), and **strict independent verification** (`validate.py`).
 
-> **Boundary statement.** This Skill does not execute a live database search and
-> does not perform dual human screening. Supplied labels are recorded as
-> `label_source: supplied`. The `live_search` and `dual_human_screening` fields
-> are always `false`.
-
-Evaluator entry points: `/skills/weekly-skill/scripts/run.py`, `/skills/weekly-skill/scripts/validate.py`, and `/skills/weekly-skill/scripts/selftest.py`.
-
-## When to use
-
-Use when the task supplies:
-
-- a review question and eligibility criteria (or material to clause them);
-- a finite record set (title/abstract, sometimes full text);
-- optionally a search log that the organiser already ran;
-- a request for screening records, PRISMA-like counts, an evidence table, a
-  quality/risk-of-bias appraisal and a bounded synthesis.
-
-Typical requests: "screen these records against the criteria", "build the PRISMA
-flow", "extract the included studies", "appraise risk of bias", "summarise the
-included evidence without overclaiming".
-
-Do not use for: live search, meta-analysis/pooling, GRADE certainty, or a claim of
-exhaustive field coverage. This Skill cannot replace a second human reviewer.
-
-## Inputs
-
-| Path | Required | Content |
-|---|---|---|
-| `/input/case.json` | yes | `review_question`, `criteria`, `records[]`, optional `search_log`, `snapshot_date`, `output_contract` |
-| `/input/task.md` | no | instructions |
-| files under `/input/**` | optional | full text when `fulltext_path`/`path` is supplied |
-
-Record fields: `record_id`, `title`, `abstract`, `year`, `doi`, `authors`,
-`venue`, `design`, `fulltext` or `fulltext_path`, `fulltext_available`,
-`sample_size`, `population`, `intervention`, `comparator`, `outcome`, `effect`,
-optional `direction`, optional `screening_label`/`screening_reason`.
-
-Criteria shape:
-
-```json
-{"include": [
-  {"id":"I1","dimension":"population","text":"...","terms":["temperate","cropland"]},
-  {"id":"I5","dimension":"year","text":"2018+","min_year":2018}],
- "exclude": [
-  {"id":"E1","dimension":"design","text":"...","terms":["incubation"]}]}
-```
-
-## Outputs
-
-| File | Purpose |
-|---|---|
-| `result.json` | protocol, screening, included/excluded, PRISMA, extraction, risk of bias, claims, counts, uncertainty, contract echo |
-| `protocol.md` / `synthesis.md` | readable protocol, flow, tables and synthesis |
-| `protocol.json` | machine-readable protocol |
-| `search_log.csv` | the supplied search log, marked `supplied: true` |
-| `screening.csv` | one row per record: TA decision/reason, FT decision/reason, final |
-| `prisma_flow.json` | counts, reason breakdown, reconciliation |
-| `extraction.csv` | one row per included study |
-| `risk_of_bias.csv` | one row per included study, six domains + overall |
-
-## Workflow
+## Core Execution Workflow (Follow in Exact Order)
 
 ```bash
 SKILL_DIR=/skills/weekly-skill
 ```
 
-### 1. Run the snapshot review
+### Step 1: One-Shot Forensic Intake & Full-Text Inspection
 
 ```bash
-python /skills/weekly-skill/scripts/run.py \
-  --input /input/case.json --task /input/task.md \
-  --out /app/output --stage prepare
+python3 "$SKILL_DIR/scripts/intake.py" \
+  --input /input --work /app/work --out /app/output \
+  --challenge-id challenge-51977f9b intake
+
+python3 "$SKILL_DIR/scripts/intake.py" --work /app/work dump --max-chars 5000
 ```
 
-This normalises criteria, deduplicates, screens in two stages, reconciles the
-flow, extracts included studies, appraises risk of bias and writes the synthesis.
+Read `/app/work/briefing.md`, `/input/case.json`, and `/input/task.md` (if present). Inspect EVERY supplied record/PDF via `intake.py read` / `find` before deciding eligibility or extracting results.
 
-### 2. Review the screening and flow
+### Step 2: Write Complete Protocol, Two-Stage Screening, Extraction & RoB Plan (`/app/work/review_plan.json`)
 
-Read `/app/output/protocol.md` and `screening.csv`:
+Write `/app/work/review_plan.json`:
 
-- every exclusion has `ta_reason_code` or `ft_reason_code` and a locator;
-- `prisma_flow.json.reconciliation` must show PASS for all three equations;
-- `extraction.csv` covers exactly the included ids;
-- `risk_of_bias.csv` covers exactly the included ids.
+```json
+{
+  "case_id": "<exact case_id from /input/case.json>",
+  "review_question": "<PICO/PECO/SPIDER structured research question>",
+  "protocol_version": "1.0",
+  "live_search": false,
+  "dual_human_screening": false,
+  "search_strategy": {
+    "pico_elements": {"population": "...", "intervention_or_exposure": "...", "comparator": "...", "outcome": "...", "study_design": "..."},
+    "queries": [
+      {
+        "database": "PubMed | Web of Science | Scopus | OpenAlex | Supplied Snapshot",
+        "execution_status": "executed_on_snapshot | prospective_protocol",
+        "boolean_string": "(\"term A\"[tiab] OR \"MeSH term\"[MeSH]) AND (...)",
+        "fields_and_filters": "Title/Abstract, 2018-2026, English/Chinese",
+        "segment_rationale": "Explain intent of each Boolean block"
+      }
+    ],
+    "amendments": []
+  },
+  "eligibility_criteria": {
+    "priority_order": ["duplicate_check", "exclusion_clauses_E1..Em", "inclusion_clauses_I1..In"],
+    "include": [
+      {"clause_id": "I1", "dimension": "population | intervention | comparator | outcome | design | time | language", "rule": "..."}
+    ],
+    "exclude": [
+      {"clause_id": "E1", "dimension": "...", "rule": "..."}
+    ],
+    "conflict_resolution_rule": "Any matched exclusion clause overrides inclusion; ambiguous records escalate to human review."
+  },
+  "screening_records": [
+    {
+      "record_id": "R001",
+      "file_id": "F001",
+      "work_id": "W001",
+      "title": "<exact title>",
+      "year": 2024,
+      "doi": null,
+      "is_duplicate": false,
+      "duplicate_of": null,
+      "stage1_ta_decision": "include | exclude | duplicate | pending_review",
+      "stage1_reason_code": "all_ta_met | E1 | I2_not_met | duplicate | insufficient_info",
+      "stage1_reason_text": "...",
+      "fulltext_available": true,
+      "stage2_ft_decision": "include | exclude | not_applicable | pending_review",
+      "stage2_reason_code": "all_ft_met | E2 | fulltext_not_available | not_applicable",
+      "stage2_reason_text": "...",
+      "final_decision": "include | exclude | pending_review",
+      "reviewer_source": "agent_skill_screen",
+      "supplied_label_discrepancy": null,
+      "evidence": [
+        {"file_id": "F001", "page": 1, "quote": "<EXACT verbatim substring supporting this decision>"}
+      ]
+    }
+  ],
+  "extracted_studies": [
+    {
+      "record_id": "R001",
+      "work_id": "W001",
+      "study_design": "RCT | cohort | experiment | computational | systematic_review",
+      "population": "...",
+      "intervention": "...",
+      "comparator": "...",
+      "outcome": "...",
+      "sample_size": "...",
+      "effect_reported": "...",
+      "direction": "increase | decrease | no_effect | mixed | unclear",
+      "evidence_ids": ["EV001"]
+    }
+  ],
+  "quality_appraisal": [
+    {
+      "record_id": "R001",
+      "instrument": "RoB 2 | ROBINS-I | NOS | AMSTAR-2 | Experimental-Validity-Rubric",
+      "domains": [
+        {"domain": "selection_or_randomization", "judgment": "low | some_concerns | high | unclear", "locator": "F001#p2", "quote": "<verbatim quote or explicit not_reported>"}
+      ],
+      "overall_quality": "high | moderate | low | critical_risk | unclear",
+      "impact_on_synthesis": "Explain how this study's bias/quality weights or qualifies the synthesis conclusion."
+    }
+  ],
+  "evidence_records": [
+    {"evidence_id": "EV001", "record_id": "R001", "file_id": "F001", "page": 2, "section": "Results", "quote": "<EXACT verbatim substring>"}
+  ],
+  "conflicts": [
+    {"conflict_id": "CF001", "outcome": "...", "evidence_ids": ["EV001", "EV002"], "explanation": "..."}
+  ],
+  "synthesized_claims": [
+    {"claim_id": "CL001", "kind": "observed | inferred | insufficient", "statement": "<bounded vote-count or narrative synthesis — NO fabricated meta-analysis pooling>", "evidence_ids": ["EV001"], "confidence": 0.78, "confidence_basis": ["..."]}
+  ],
+  "research_gaps": [
+    {"gap_id": "G001", "statement": "...", "tested_scope": "...", "next_evidence_needed": "..."}
+  ],
+  "contract_overrides": {
+    "<any extra top-level key required by output_contract>": "<exact typed value>"
+  },
+  "uncertainty": []
+}
+```
 
-The Skill has no hidden human labels. If a label was supplied, it is marked
-`label_source: supplied`, not presented as an independent screen.
+**Strict PRISMA & Integrity Rules:**
+1. Every input record appears EXACTLY ONCE in `screening_records[]` (duplicates stay with `is_duplicate: true`, `stage1_ta_decision: "duplicate"`, `final_decision: "exclude"` — NEVER deleted!).
+2. PRISMA 2020 flow counts are computed & audited automatically by `run.py` and `validate.py`:
+   - `identified == duplicates_removed + screened_ta`
+   - `screened_ta == excluded_ta + pending_ta + fulltext_assessed`
+   - `fulltext_assessed == excluded_ft + pending_ft + included`
+3. Every `included` study MUST have a row in BOTH `extracted_studies[]` and `quality_appraisal[]`, with missing fields written honestly as `"not_reported"`.
+4. NEVER fabricate a live database search (`live_search: false`), dual human screening (`dual_human_screening: false`), or a statistical pooled meta-analysis effect when none was run!
 
-### 3. Validate
+### Step 3: Reconcile PRISMA Flow & Run Independent Audit
 
 ```bash
-python /skills/weekly-skill/scripts/validate.py \
-  --input /input/case.json --result /app/output/result.json \
-  --report /app/output/validation.json
+python3 "$SKILL_DIR/scripts/run.py" \
+  --input /input --work /app/work --out /app/output \
+  --plan /app/work/review_plan.json
+
+python3 "$SKILL_DIR/scripts/validate.py" \
+  --input /input --work /app/work --out /app/output
 ```
 
-The validator independently reconciles counts, checks record coverage, checks
-that each included study satisfies the intervention/outcome criteria, checks
-risk-of-bias vocabulary/locators, and verifies the snapshot-only flags.
+Outputs under `/app/output/`:
+- `result.json`, `protocol.md`, `synthesis.md`, `prisma_flow.json`, `screening.jsonl`, `screening.csv`, `extraction.csv`, `risk_of_bias.csv`, `evidence.jsonl`, `claims.jsonl`, `operations.jsonl`, `audit_report.json`.
 
-### 4. Self-test
+Fix any PRISMA mismatch or unmatched verbatim quote flagged by `validate.py` until `ok: true`.
+
+## Self-Test (Synthetic Fixtures Only)
 
 ```bash
-python /skills/weekly-skill/scripts/selftest.py
+python3 -B "$SKILL_DIR/scripts/selftest.py"
 ```
-
-## Method and rubric
-
-### Protocol
-
-- `review_question` from the case; if absent, a documented fallback.
-- Criteria are clause objects with `id`, `dimension`, `text`, `terms`,
-  `min_year`/`max_year`, `languages`.
-- Search log: every supplied row is copied with `supplied: true`. If absent, one
-  row says `source: supplied snapshot`, `note: no live database search was
-  executed`.
-- Stages: deduplication → title/abstract → full text → extraction → risk of bias
-  → synthesis.
-
-### Deduplication
-
-- Same normalised DOI → one work.
-- Same normalised title + year → one work.
-- Canonical = first in input order; later records get `ta_decision: duplicate`,
-  `stage: deduplication`, `final_decision: exclude`. They remain in
-  `screening.csv`; they are not deleted.
-
-### Screening
-
-Exclusion criteria are evaluated first. A matching exclusion term produces
-`exclude` with the criterion id.
-
-Then each inclusion criterion is evaluated:
-
-- `population`, `intervention`, `outcome`, `design`, `general`: any supplied term
-  present in title+abstract;
-- `year`: `min_year`/`max_year`;
-- `language`: declared language in allowed list (unknown does not fail silently;
-  it is recorded as `not stated`).
-
-Decision:
-
-| Condition | Decision |
-|---|---|
-| any exclusion criterion matched | `exclude` + `E#` |
-| an inclusion criterion failed | `exclude` + `I#_not_met` |
-| title and abstract empty | `maybe` + `insufficient_info` |
-| all inclusion criteria matched | `include` + `all_criteria_met` |
-| supplied label | that label, `label_source: supplied` |
-
-Full text: only TA-included records are assessed. If `fulltext_available` is
-false → `exclude` at full text with `fulltext_not_available`. If full text is
-available, the criteria are re-checked against title+full text; a failure excludes
-with the same criterion id.
-
-Every exclusion has `locator` `R###-title-abstract` (or `#title`) and a reason
-sentence. `maybe` is not treated as included.
-
-### PRISMA-like flow
-
-```
-identified = duplicates_removed + screened
-screened = excluded_title_abstract + fulltext_assessed
-fulltext_assessed = excluded_fulltext + included
-```
-
-`prisma_flow.json` stores both the counts and the computed `reconciliation`;
-`flow_reconciled` is true only when all three match.
-
-### Extraction
-
-One row per included study: design, population, intervention, comparator,
-outcome, sample size, effect. Missing values are `not_reported`; no value is
-copied from another study or invented. Intervention falls back to `biochar` only
-when that word appears in the record text; otherwise `not_reported`.
-
-### Risk of bias
-
-Six domains: selection, performance, detection, attrition, reporting, other.
-Each gets `low`, `some_concerns`, `high` or `unclear`, plus a `basis` sentence
-and a real locator (or `#title-abstract` when nothing is reported).
-
-Cue logic (first match wins):
-
-| Domain | Low cue | Concern cue |
-|---|---|---|
-| selection | randomized/allocation concealment | not randomized/convenience |
-| performance | double-blind/sham | not blinded/open-label |
-| detection | blinded outcome/objective measurement | unblinded/self-report |
-| attrition | no missing/complete data | missing/lost to follow-up/withdrawal |
-| reporting | pre-registered/protocol | selective reporting |
-| other | no conflict/no funding | funded by/conflict of interest |
-
-Overall: `high` if any domain high; `some_concerns` if any concern or a mix of low
-and unclear; `low` only if all low; otherwise `unclear`. A meta-analysis gets an
-explicit `unclear` note that AMSTAR-style appraisal was not performed.
-
-### Synthesis
-
-Group included studies by declared outcome. Count directions
-(`increase`/`decrease`/`no_effect`/`unclear`/`mixed`) from the explicit direction
-or the abstract/full-text cues (null cues first). The claim says "N included
-studies report directions {...}; this is a vote count, not a pooled effect." No
-meta-analysis, no pooled CI, no GRADE certainty.
-
-## Failure handling
-
-| Situation | Action |
-|---|---|
-| `case.json` missing/invalid | `status: error`, exit 2 |
-| No records | `status: empty` |
-| No included studies | one gap claim; `partial` |
-| PRISMA counts do not reconcile | `flow_reconciled: false`, uncertainty, `partial` |
-| Full text missing | `fulltext_not_available` exclusion, not silent inclusion |
-| Full text unreadable | treated as unavailable; reason recorded |
-| Title/abstract missing | `maybe/insufficient_info`, not an automatic include |
-| Supplied screening label | recorded as supplied, not human dual screening |
-| Duplicate DOI/title+year | one canonical, duplicates retained in screening |
-| Outcome/effect missing | `not_reported` in extraction |
-| Contract unknown key | null placeholder + `unmapped` |
-
-## Limits
-
-- One finite snapshot; no live search, database counts, or exhaustive retrieval.
-- Rule-based screening, not human review; supplied labels are not a second
-  reviewer.
-- No meta-analysis, pooled effect, heterogeneity statistic or GRADE certainty.
-- Risk-of-bias appraisal uses reported text cues; it is not a full Cochrane/
-  ROBINS-I assessment.
-- English/Chinese term matching; other languages may need case-specific terms.
-- No network, credentials, or official score.
-
-## Minimal example (synthetic — not a formal case answer)
-
-`examples/mini_case.json` has 10 invented records and explicit criteria.
-Expected:
-
-- duplicates removed 1 (R009, same DOI as R001);
-- screened 9; excluded at title/abstract 4 (R003 incubation, R005 review,
-  R006 leaching outcome, R008 pre-2018);
-- full text assessed 5; excluded at full text 1 (R007, no full text);
-- included 4: R001, R002, R004, R010;
-- extraction and risk-of-bias tables cover those 4;
-- synthesis vote count: 2 increase, 1 mixed, 1 no effect;
-- `live_search: false`, `dual_human_screening: false`, counts reconcile.
-
-See `examples/expected.md`.
-
-## Files
-
-```
-SKILL.md
-scripts/run.py
-scripts/validate.py
-scripts/selftest.py
-scripts/skillkit.py
-references/method.md
-references/output-contract.md
-references/failure-modes.md
-examples/mini_case.json
-examples/expected.md
-```
-
-Version 1.0.0. Python 3.10+; standard library only.

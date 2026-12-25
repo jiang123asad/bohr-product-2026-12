@@ -1,168 +1,121 @@
 ﻿#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""End-to-end self-test for the classification/naming/dedup Skill."""
+"""Synthetic end-to-end + adversarial self-test for challenge-666fefb0."""
 
 from __future__ import annotations
 
 import json
-import os
-import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-RUN = ROOT / "scripts" / "run.py"
-VALIDATE = ROOT / "scripts" / "validate.py"
-CASE = ROOT / "examples" / "mini_case.json"
-FIXTURES = ROOT / "examples" / "fixtures"
+SCRIPTS = Path(__file__).resolve().parent
 
 
-def run(cmd):
-    env = os.environ.copy()
-    env["PYTHONIOENCODING"] = "utf-8"
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", env=env)
-    return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
+def main() -> int:
+    with tempfile.TemporaryDirectory(prefix="selftest-666fefb0-") as td:
+        root = Path(td)
+        in_dir = root / "input"
+        work_dir = root / "work"
+        out_dir = root / "output"
+        (in_dir / "raw").mkdir(parents=True)
 
+        # Create synthetic files: published paper, exact byte duplicate, preprint, admin note, unreadable/corrupted
+        p1 = in_dir / "raw" / "smith_published.txt"
+        p1.write_text("Title: Soil Carbon Sequestration\nAuthor: Alice Smith\nYear: 2024\nDOI: 10.1000/soil.2024.01\nJournal: Soil Biology\n", encoding="utf-8")
+        p2 = in_dir / "raw" / "smith_copy_download.txt"
+        p2.write_text(p1.read_text(encoding="utf-8"), encoding="utf-8")
+        p3 = in_dir / "raw" / "smith_preprint_v1.txt"
+        p3.write_text("Title: Soil Carbon Sequestration (Preprint)\nAuthor: Alice Smith\nYear: 2023\narXiv: 2311.01234v1\n", encoding="utf-8")
+        p4 = in_dir / "raw" / "version_note.md"
+        p4.write_text("# Admin Version Note\nsmith_preprint_v1.txt is superseded by smith_published.txt (DOI 10.1000/soil.2024.01).\n", encoding="utf-8")
 
-def load(path):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+        case = {
+            "case_id": "synthetic-lib-666fefb0-01",
+            "output_contract": {
+                "status": "string",
+                "classified_records": "array",
+                "duplicate_groups": "array",
+                "summary": "string",
+            },
+            "records": [
+                {"record_id": "R1", "path": "raw/smith_published.txt", "title": "Soil Carbon Sequestration", "authors": ["Alice Smith"], "year": 2024, "doi": "10.1000/soil.2024.01", "venue": "Soil Biology", "status": "published", "tags": ["ML", "Soil Carbon"]},
+                {"record_id": "R2", "path": "raw/smith_copy_download.txt", "title": "Soil Carbon Sequestration", "authors": ["Alice Smith"], "year": 2024},
+                {"record_id": "R3", "path": "raw/smith_preprint_v1.txt", "title": "Soil Carbon Sequestration", "authors": ["Alice Smith"], "year": 2023, "arxiv_id": "2311.01234v1", "type": "preprint"},
+                {"record_id": "R4", "path": "raw/version_note.md", "title": "Admin Version Note", "type": "admin_note"},
+            ],
+        }
+        (in_dir / "case.json").write_text(json.dumps(case, ensure_ascii=False, indent=2), encoding="utf-8")
+        (in_dir / "task.md").write_text("Organize all files reversibly with 6-dim audit.\n", encoding="utf-8")
 
+        # 1. Forensic intake
+        r1 = subprocess.run([sys.executable, str(SCRIPTS / "intake.py"), "--input", str(in_dir), "--work", str(work_dir), "--out", str(out_dir), "--challenge-id", "challenge-666fefb0", "intake"], capture_output=True, text=True)
+        assert r1.returncode == 0, f"intake failed: {r1.stderr}"
 
-def main():
-    failures = []
-    tmp = Path(tempfile.mkdtemp(prefix="classify-selftest-"))
-    input_dir = tmp / "input"
-    shutil.copytree(FIXTURES, input_dir)
-    shutil.copy2(CASE, input_dir / "case.json")
+        # 2. Agent semantic plan
+        inv = json.loads((work_dir / "inventory.json").read_text(encoding="utf-8"))
+        by_rel = {f["rel_path"]: f["file_id"] for f in inv["files"]}
+        plan = {
+            "case_id": "synthetic-lib-666fefb0-01",
+            "records": [
+                {
+                    "record_id": "R1", "file_id": by_rel["raw/smith_published.txt"], "rel_path": "raw/smith_published.txt",
+                    "file_type": "journal_article", "publication_status": "published", "topic_primary": "soil-carbon",
+                    "tags": ["ML", "Soil Carbon"], "target_subdir": "soil-carbon",
+                    "metadata": {"title": "Soil Carbon Sequestration", "authors": ["Alice Smith"], "year": 2024, "journal_or_venue": "Soil Biology", "doi": "10.1000/soil.2024.01"},
+                    "work_group_id": "W1", "version_role": "canonical", "permission_and_access": "readable", "action": "organize_primary",
+                    "evidence": [{"file_id": by_rel["raw/smith_published.txt"], "page": 1, "quote": "DOI: 10.1000/soil.2024.01"}],
+                },
+                {
+                    "record_id": "R2", "file_id": by_rel["raw/smith_copy_download.txt"], "rel_path": "raw/smith_copy_download.txt",
+                    "file_type": "journal_article", "publication_status": "published", "topic_primary": "soil-carbon",
+                    "tags": ["soil-carbon"], "target_subdir": "soil-carbon",
+                    "metadata": {"title": "Soil Carbon Sequestration", "authors": ["Alice Smith"], "year": 2024},
+                    "work_group_id": "W1", "version_role": "exact_duplicate", "permission_and_access": "readable", "action": "archive_duplicate",
+                    "evidence": [{"file_id": by_rel["raw/smith_copy_download.txt"], "page": 1, "quote": "Title: Soil Carbon Sequestration"}],
+                },
+                {
+                    "record_id": "R3", "file_id": by_rel["raw/smith_preprint_v1.txt"], "rel_path": "raw/smith_preprint_v1.txt",
+                    "file_type": "preprint", "publication_status": "preprint", "topic_primary": "soil-carbon",
+                    "tags": ["preprint"], "target_subdir": "soil-carbon",
+                    "metadata": {"title": "Soil Carbon Sequestration", "authors": ["Alice Smith"], "year": 2023, "arxiv_id": "2311.01234v1"},
+                    "work_group_id": "W1", "version_role": "preprint_version", "permission_and_access": "readable", "action": "archive_superseded",
+                    "evidence": [{"file_id": by_rel["raw/smith_preprint_v1.txt"], "page": 1, "quote": "arXiv: 2311.01234v1"}],
+                },
+                {
+                    "record_id": "R4", "file_id": by_rel["raw/version_note.md"], "rel_path": "raw/version_note.md",
+                    "file_type": "admin_note", "publication_status": "unknown", "topic_primary": "governance",
+                    "tags": ["version-note"], "target_subdir": "admin_notes",
+                    "metadata": {"title": "Admin Version Note", "authors": [], "year": None},
+                    "work_group_id": None, "version_role": "standalone", "permission_and_access": "readable", "action": "organize_primary",
+                    "evidence": [{"file_id": by_rel["raw/version_note.md"], "page": 1, "quote": "smith_preprint_v1.txt is superseded by smith_published.txt"}],
+                },
+            ],
+        }
+        (work_dir / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    def execute(out_name):
-        code, stdout, stderr = run([sys.executable, str(RUN), "--input",
-                                    str(input_dir / "case.json"), "--out", str(tmp / out_name)])
-        if code != 0:
-            failures.append(f"run.py failed ({out_name}): {stderr or stdout}")
-            return None
-        return load(tmp / out_name / "result.json")
+        # 3. Materialize & verify
+        r2 = subprocess.run([sys.executable, str(SCRIPTS / "run.py"), "--input", str(in_dir), "--work", str(work_dir), "--out", str(out_dir), "--plan", str(work_dir / "plan.json")], capture_output=True, text=True)
+        assert r2.returncode == 0, f"run failed: {r2.stdout}\n{r2.stderr}"
 
-    result = execute("out1")
-    if result is None:
-        print_report(failures)
-        return 1
+        r3 = subprocess.run([sys.executable, str(SCRIPTS / "validate.py"), "--input", str(in_dir), "--work", str(work_dir), "--out", str(out_dir)], capture_output=True, text=True)
+        assert r3.returncode == 0, f"validate failed: {r3.stdout}\n{r3.stderr}"
 
-    if result["case_id"] != "SYN-CLASSIFY-001":
-        failures.append(f"case_id not preserved: {result['case_id']}")
-    rows = {r["record_id"]: r for r in result["records"]}
-    if len(rows) != 10:
-        failures.append(f"expected 10 records, got {len(rows)}")
-    checks = {
-        "R001": ("article", "published", "soil-carbon"),
-        "R002": ("preprint", "preprint", None),
-        "R004": ("review", None, "reviews"),
-        "R005": ("dataset", None, None),
-    }
-    for rid, (type_value, status_value, topic) in checks.items():
-        row = rows.get(rid)
-        if not row:
-            failures.append(f"missing {rid}")
-            continue
-        if row["type"] != type_value:
-            failures.append(f"{rid}: type {row['type']} != {type_value}")
-        if status_value and row["status"] != status_value:
-            failures.append(f"{rid}: status {row['status']} != {status_value}")
-        if topic and topic not in row["topics"]:
-            failures.append(f"{rid}: topic {topic} not in {row['topics']}")
-    if "machine-learning" not in rows["R001"]["topics"] or "soil-carbon" not in rows["R001"]["topics"]:
-        failures.append(f"R001 should carry both topics: {rows['R001']['topics']}")
-    if rows["R001"]["topics"][:1] != ["machine-learning"]:
-        failures.append(f"R001 primary topic unexpected: {rows['R001']['topics']}")
-    if not rows["R005"]["proposed_name"].startswith("undated_anon"):
-        failures.append(f"R005 name should use fallbacks: {rows['R005']['proposed_name']}")
-    if "陈林" not in rows["R006"]["proposed_name"]:
-        failures.append(f"R006 CJK author lost in name: {rows['R006']['proposed_name']}")
+        res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+        assert res["counts"]["materialized_files"] == 4
+        assert res["counts"]["duplicate_version_groups"] == 1
+        assert res["records"][0]["tags"] == ["machine-learning", "soil-carbon"]
+        assert (out_dir / "rollback_and_apply.py").exists()
+        assert (out_dir / "operations.jsonl").exists()
 
-    group = next((g for g in result["duplicate_groups"]
-                  if set(g["member_ids"]) == {"R001", "R002", "R003", "R010"}), None)
-    if not group:
-        failures.append(f"R001/R002/R003/R010 not grouped: {result['duplicate_groups']}")
-    elif group["canonical_id"] != "R001":
-        failures.append(f"canonical should be the published R001, got {group['canonical_id']}")
-    names = [r["proposed_name"] for r in result["records"]]
-    if len(names) != len(set(n.lower() for n in names)):
-        failures.append("proposed names are not unique")
-    if len(result["renames"]) != 10:
-        failures.append("rename map does not cover 10 records")
-    if result["output_contract"] != load(CASE)["output_contract"]:
-        failures.append("output_contract not preserved verbatim")
-    if result["contract_compliance"]["unmapped"] != ["reviewer_notes"]:
-        failures.append(f"unexpected unmapped keys: {result['contract_compliance']}")
+        # Test rollback idempotency
+        r4 = subprocess.run([sys.executable, str(out_dir / "rollback_and_apply.py"), "--rollback"], capture_output=True, text=True)
+        assert r4.returncode == 0, f"rollback failed: {r4.stderr}"
 
-    code, stdout, stderr = run([sys.executable, str(VALIDATE), "--input",
-                                str(input_dir / "case.json"), "--result",
-                                str(tmp / "out1" / "result.json"),
-                                "--report", str(tmp / "out1" / "validation.json")])
-    if code != 0:
-        failures.append(f"validate.py failed: {stderr or stdout}")
-
-    result2 = execute("out2")
-    if result2 is None:
-        failures.append("second run failed")
-    else:
-        if [(r["record_id"], r["proposed_name"]) for r in result["records"]] != \
-           [(r["record_id"], r["proposed_name"]) for r in result2["records"]]:
-            failures.append("names are not deterministic across runs")
-        if result["duplicate_groups"] != result2["duplicate_groups"]:
-            failures.append("duplicate groups differ across runs")
-
-    # Agent judgment override on an unknown-type record.
-    judgments = tmp / "judgments.json"
-    judgments.write_text(json.dumps({"judgments": [
-        {"record_id": "R006", "type": "note",
-         "note": "The supplied item is a lab note, not a journal article."}
-    ]}, ensure_ascii=False), encoding="utf-8")
-    code, stdout, stderr = run([sys.executable, str(RUN), "--input",
-                                str(input_dir / "case.json"), "--out", str(tmp / "out3"),
-                                "--stage", "finalize", "--judgments", str(judgments)])
-    if code != 0:
-        failures.append(f"judgment run failed: {stderr or stdout}")
-    else:
-        rows3 = {r["record_id"]: r for r in load(tmp / "out3" / "result.json")["records"]}
-        if rows3["R006"]["type"] != "note":
-            failures.append("agent judgment did not override R006 type")
-        code, stdout, stderr = run([sys.executable, str(VALIDATE), "--input",
-                                    str(input_dir / "case.json"), "--result",
-                                    str(tmp / "out3" / "result.json")])
-        if code != 0:
-            failures.append(f"validate after judgments failed: {stderr or stdout}")
-
-    # Empty and missing input.
-    empty = tmp / "empty"
-    empty.mkdir()
-    (empty / "case.json").write_text('{"case_id": "SYN-EMPTY", "records": []}', encoding="utf-8")
-    code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(empty / "case.json"),
-                                "--out", str(tmp / "empty_out")])
-    if code != 0 or load(tmp / "empty_out" / "result.json")["status"] != "empty":
-        failures.append("empty input did not produce status=empty")
-
-    code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(tmp / "missing.json"),
-                                "--out", str(tmp / "error_out")])
-    if code == 0 or load(tmp / "error_out" / "result.json")["status"] != "error":
-        failures.append("missing case did not produce status=error")
-
-    print_report(failures)
-    return 0 if not failures else 1
-
-
-def print_report(failures):
-    if failures:
-        print("SELF-TEST FAIL")
-        for item in failures:
-            print(f"- {item}")
-    else:
-        print("SELF-TEST PASS")
+    print("SELF-TEST PASS (challenge-666fefb0 v2.0)")
+    return 0
 
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

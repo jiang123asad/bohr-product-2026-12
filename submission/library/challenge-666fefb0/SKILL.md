@@ -1,265 +1,154 @@
 ---
-name: research-material-classifier-namer
-description: Classify a finite set of research materials by type, topic and publication status using a documented, inspectable taxonomy; generate deterministic filenames from metadata with explicit fallbacks; deduplicate and separate versions by content hash, DOI/arXiv/PMID and title/author/year; and preserve a complete rename map without touching the originals. Use for literature-library cleanup, batch renaming plans, preprint-versus-published reconciliation and tag normalisation. Triggers include 文献自动分类, 批量重命名, 命名模板, 去重, 预印本与正式版, 标签归一, 文献归档, classify papers, deterministic filenames, rename map, duplicate detection, preprint version.
+name: research-library-organizer
+description: Forensically inspect a research file library across all 6 required dimensions (file types, metadata, directory hierarchy, byte/identifier/title duplicates, version lineage & administrative notes, POSIX permissions & provenance), classify and tag every item from actual file contents, generate deterministic collision-free filenames, materialize a clean reversible organized_library/ directory tree with an executable rollback script and operations log, and independently audit every hash, mapping, and output_contract field. Triggers include 文献分类, 自动分类, 批量重命名, 命名模板, 去重, 预印本与正式版, 版本差异, 资料管理, 标签归一, 目录整理, 文献归档, 回滚, classify papers, file organization, deterministic naming, duplicate detection, version lineage, library cleanup.
 ---
 
-# Research material classification, naming and deduplication
+# Research Library Classification, Naming, Deduplication & Reversible Materialization
 
-Turns a messy finite batch of research materials into a reviewable plan:
-each item gets a taxonomy-backed type/topic/status, a deterministic proposed
-filename, a duplicate/version relationship, and a row in a rename map. The
-originals are never renamed, moved or deleted by this Skill.
+An agent-assisted, forensic-grade library organizer for finite research repositories. Unlike advice-only prompts or shallow filename heuristics, this Skill reads the **actual contents** of every readable file (PDF via PyMuPDF/pdftotext/pypdf + OCR fallback, DOCX/XLSX, Markdown, JSON, CSV, BibTeX/RIS, administrative version notes), covers all **6 mandatory governance dimensions**, **actually materializes** the organized directory hierarchy under `/app/output/organized_library/` (never mutating `/input/`), emits a runnable reversible `rollback_and_apply.py` + `operations_log.jsonl`, and independently audits every SHA-256 hash, quote, and `output_contract` field.
 
-Evaluator entry points: `/skills/weekly-skill/scripts/run.py`, `/skills/weekly-skill/scripts/validate.py`, and `/skills/weekly-skill/scripts/selftest.py`.
-
-## When to use
-
-Use when the task supplies records and/or files and asks to:
-
-- put literature, datasets, supplements and notes into a documented scheme;
-- generate consistent names from author/year/title instead of ad-hoc filenames;
-- find duplicate downloads and distinguish a preprint from the published version;
-- normalise free-text tags/topics to a controlled vocabulary;
-- produce a rollback-able rename plan for a batch.
-
-Do not use for: reading a paper's scientific content, judging whether a result is
-correct, live library sync, or applying renames to the user's files. This Skill
-writes a plan and a machine-readable map; applying it is a separate, explicit
-operation.
-
-## Inputs
-
-| Path | Required | Content |
-|---|---|---|
-| `/input/case.json` | yes | `case_id`, records under `records`/`papers`/`files`/`items`, optional `taxonomy`/`topics`, optional `naming`, optional `output_contract` |
-| `/input/task.md` | no | task instructions |
-| files under `/input/**` | optional | if a record has a `path`, the actual file is read to fill a missing title/abstract |
-
-Supported record fields: `id`, `path`, `title`, `authors`, `year`, `doi`,
-`arxiv_id`, `pmid`, `venue`, `type`/`publication_type`, `status`, `abstract`,
-`keywords`/`topics`, `sha256`. Aliases are resolved in `scripts/run.py`; a
-missing value stays `null`, never guessed.
-
-A case-level `taxonomy` may replace `dimensions.type`/`topic`/`status` and
-`topic_definitions`; a `topics` list is accepted as the topic vocabulary. The
-effective taxonomy is written to `/app/output/taxonomy.json`.
-
-## Outputs
-
-| File | Purpose |
-|---|---|
-| `result.json` | records, classification evidence, names, duplicate groups, counts, sources, uncertainty, contract echo |
-| `classification.csv` | one row per record: type, status, topics, confidence, name, duplicate link |
-| `rename_map.csv` | `old_path -> new_name`, action, collision reason |
-| `duplicates.csv` | duplicate group, canonical id, members, basis, confidence, roles |
-| `taxonomy.json` | the exact taxonomy used (including case overrides) |
-| `review.md` | human-readable tables and limits |
-
-`result.json` keeps `case_id`, `status`, `output_contract` verbatim and the
-standard `sources`/`change_records`/`validation` fields.
-
-## Workflow
+## Core Execution Workflow (Follow in Exact Order)
 
 ```bash
 SKILL_DIR=/skills/weekly-skill
 ```
 
-### 1. Prepare the classification and naming plan
+### Step 1: One-Shot Forensic Intake (Reads ALL Files + Parses `output_contract`)
 
 ```bash
-python /skills/weekly-skill/scripts/run.py \
-  --input /input/case.json --task /input/task.md \
-  --out /app/output --stage prepare
+python3 "$SKILL_DIR/scripts/intake.py" \
+  --input /input --work /app/work --out /app/output \
+  --challenge-id challenge-666fefb0 intake
 ```
 
-The deterministic baseline always writes a complete result. It classifies every
-record, assigns a name, groups duplicates and writes the tables.
+Immediately read `/app/work/briefing.md` and `/input/case.json` (and `/input/task.md` if present). Then inspect the actual extracted text of all readable documents in one batch:
 
-### 2. Review ambiguous records
+```bash
+python3 "$SKILL_DIR/scripts/intake.py" --work /app/work dump --max-chars 5000
+```
 
-Read `/app/output/review.md` and `result.json.unresolved_items`. Typical
-ambiguities: an explicit type outside the taxonomy, a topic with no keyword
-above threshold, a missing title/year, or two records whose titles are similar
-but whose authors/years disagree.
+For longer documents or specific metadata/version notes, use:
+```bash
+python3 "$SKILL_DIR/scripts/intake.py" --work /app/work read F001 --start 1 --end 180
+python3 "$SKILL_DIR/scripts/intake.py" --work /app/work find "version" --limit 20
+```
 
-Write optional judgments to `/app/work/judgments.json`:
+**Mandatory forensic rules:**
+- NEVER guess author, year, DOI, journal, or version status from a filename alone — verify from extracted text or administrative version notes. Leave genuinely missing fields as `null` and log them under `missing_metadata`.
+- Explicitly inspect **permissions, symlinks, unreadable/encrypted PDFs, garbled encodings, aliases, and administrative version notes** (`v1`/`v2`, preprint vs published, erratum/supplement, superseded drafts).
+
+### Step 2: Semantic Classification & Version-Lineage Plan (`/app/work/plan.json`)
+
+Write `/app/work/plan.json` combining your semantic reading of the actual documents with the deterministic inventory from `/app/work/inventory.json`. Include:
 
 ```json
-{"judgments": [
-  {"record_id": "R006", "type": "note", "topic_primary": "soil-carbon",
-   "note": "Lab notebook, not a journal article; topic from the incubation note."}
-]}
+{
+  "case_id": "<exact case_id from /input/case.json>",
+  "naming_template": "{year}_{first_author}_{short_title}",
+  "taxonomy": {
+    "types": ["journal_article", "preprint", "conference_paper", "review", "thesis", "dataset", "supplement", "protocol", "admin_note", "code", "note", "unknown"],
+    "statuses": ["published", "preprint", "in_press", "superseded", "draft", "restricted", "corrupted", "unknown"],
+    "topics": ["<domain topics derived from case/materials>"]
+  },
+  "records": [
+    {
+      "record_id": "R001",
+      "file_id": "F001",
+      "rel_path": "raw/paper_a.pdf",
+      "file_type": "journal_article",
+      "publication_status": "published",
+      "topic_primary": "<controlled topic>",
+      "tags": ["<normalized-tag-1>", "<normalized-tag-2>"],
+      "target_subdir": "<category/subdir>",
+      "metadata": {
+        "title": "<exact title from file or null>",
+        "authors": ["<Author 1>"],
+        "first_author": "<surname or CJK full name or null>",
+        "year": 2024,
+        "journal_or_venue": "<venue or null>",
+        "doi": "<normalized doi or null>",
+        "arxiv_id": null,
+        "version_label": "published_v2"
+      },
+      "work_group_id": "W001",
+      "version_role": "canonical | preprint_version | superseded_version | exact_duplicate | supplement | standalone",
+      "duplicate_of": null,
+      "classification_basis": "Why this type/topic/version was chosen",
+      "evidence": [
+        {"file_id": "F001", "page": 1, "line_start": 1, "line_end": 5, "quote": "<exact verbatim substring from text_cache>"}
+      ],
+      "permission_and_access": "readable | restricted | encrypted | corrupted | missing_text_layer",
+      "action": "organize_primary | archive_duplicate | archive_superseded | quarantine_unreadable | skip_restricted",
+      "notes": ""
+    }
+  ],
+  "contract_overrides": {
+    "<any extra top-level key required by output_contract>": "<exact typed value>"
+  },
+  "uncertainty": [
+    {"record_id": "...", "kind": "missing_metadata | version_ambiguity | ocr_caveat | permission_restricted | unreadable", "detail": "..."}
+  ]
+}
 ```
 
-Only `type`, `status` and `topic_primary` can be overridden, and only with a
-value present in the effective taxonomy. Names and hashes are not overridable.
+**Critical classification & deduplication rules:**
+1. **All 6 Governance Dimensions MUST be complete**: (1) File type (`file_type`, MIME/ext), (2) Metadata fields (verbatim or `null`, never fabricated), (3) Directory hierarchy (`source_dir` -> `target_subdir`), (4) Duplicate files (exact SHA-256 + DOI/arXiv/PMID + near-identical title/author/year), (5) Version lineage (canonical published > in_press > preprint > draft; administrative version notes explicitly linked), (6) Permissions & provenance (`permissions_octal`, `readable`, `source_origin`, aliases).
+2. **Version vs Duplicate Integrity**: NEVER delete duplicates or superseded versions. Put the canonical version under `organized_library/<target_subdir>/<std_name>`, put duplicates/superseded versions under `organized_library/_archive_versions/<std_name>-<role>-<id>.<ext>` with `duplicate_of` pointing directly to the canonical `record_id`, and put unreadable/restricted/corrupted items in the `skipped_or_quarantined` ledger (never marking failed items as completed!).
+3. **Controlled Tag Normalization**: Lowercase/NFKC, merge synonyms (e.g., `ML`/`machine learning`/`机器学习` -> `machine-learning`), keep <= 8 concise tags per record, and preserve a raw->normalized tag table.
+4. **Honest `output_contract` Completion**: Check `/app/work/briefing.md` for every key declared in `/input/case.json`'s `output_contract`. Populate EVERY required key via `contract_overrides` (or standard fields mapped by `run.py`) with exact, non-placeholder, verified values!
 
-### 3. Finalize
+### Step 3: Materialize Organized Library, Rollback Script & Deliverables
 
 ```bash
-python /skills/weekly-skill/scripts/run.py \
-  --input /input/case.json --task /input/task.md \
-  --out /app/output --stage finalize --judgments /app/work/judgments.json
+python3 "$SKILL_DIR/scripts/run.py" \
+  --input /input --work /app/work --out /app/output \
+  --plan /app/work/plan.json
 ```
 
-This reclassifies with the judgments, then regenerates names, duplicate groups
-and tables. A judgment change is recorded in `change_records`.
+(If running on a JSON-only case without a prior agent `plan.json`, `run.py` automatically falls back to a deterministic metadata/hash/file-content organizer so a valid deliverable is always produced, marked `status: "partial"`.)
 
-### 4. Validate
+What `run.py` deterministically builds and verifies under `/app/output/`:
+- `organized_library/` — **actually materialized** directory hierarchy with standardized, collision-free filenames (copied from `/input/` without modifying `/input/`, verified byte-for-byte via SHA-256!)
+- `rollback_and_apply.py` — standalone, idempotent, zero-dependency Python script supporting `--verify`, `--rollback`, and `--apply-plan` using SHA-256 checksums!
+- `result.json` — complete machine-readable result containing `case_id`, all `output_contract` fields at top level, 6-dim manifest, duplicate/version groups, rename map, skipped/failed recovery ledger, sources, uncertainty, and change records
+- `manifest_6dim.csv` — complete 6-dimension table for every input file/record
+- `rename_map.csv` — exact `old_path -> new_path`, `action`, `source_sha256`, `dest_sha256`, `collision_resolved`
+- `duplicates_versions.csv` — canonical vs duplicate/superseded version lineage table
+- `taxonomy.json` — effective controlled taxonomy & naming template
+- `review.md` — concise human-readable audit report covering all 6 dimensions, exceptions, and rollback usage
+
+### Step 4: Independent Forensic Audit (MUST Pass Before Finishing)
 
 ```bash
-python /skills/weekly-skill/scripts/validate.py \
-  --input /input/case.json --result /app/output/result.json \
-  --report /app/output/validation.json
+python3 "$SKILL_DIR/scripts/validate.py" \
+  --input /input --work /app/work --out /app/output
 ```
 
-Exit 0 means no structural error. The validator checks record coverage, taxonomy
-vocabulary, name uniqueness/safety, rename-map bijection, duplicate semantics and
-counts independently of `run.py`.
+`validate.py` independently verifies:
+- `case_id` and 100% of `output_contract` keys & types;
+- 100% input file/record coverage (every item either materialized with matching pre/post SHA-256 or explicitly recorded in `skipped_or_quarantined`);
+- Collision-free, OS-safe filenames and bijective `rename_map.csv`;
+- Disjoint, acyclic duplicate/version groups with canonical pointers;
+- Verbatim quotes against `/app/work/text_cache/`;
+- `rollback_and_apply.py --verify` passes with 0 hash mismatches;
+- Copies `/app/work/operations.jsonl` to `/app/output/operations.jsonl` and writes `/app/output/audit_report.json`.
 
-### 5. Self-test
+If `validate.py` reports any error or warning, fix `/app/work/plan.json`, rerun `run.py` and `validate.py` until `ok: true` with 0 errors.
 
-```bash
-python /skills/weekly-skill/scripts/selftest.py
-```
+## Failure Modes & Recovery Guarantees
 
-Synthetic fixtures only; see `examples/expected.md`.
-
-## Method and rubric
-
-### Taxonomy
-
-Three dimensions, all documented in `assets/taxonomy.json`:
-
-- **type**: article, preprint, review, conference, thesis, dataset, supplement,
-  protocol, code, presentation, note, unknown.
-- **status**: published, preprint, in_press, draft, unknown.
-- **topic**: a controlled list. The default has soil-carbon, machine-learning,
-  methods, reviews, other; a case may supply its own `topics`.
-
-Rules:
-
-1. An explicit type/status that matches the taxonomy (or a documented synonym)
-   wins, with `evidence: explicit/synonym`.
-2. Otherwise type cues are applied in this order: preprint identifier/venue →
-   review phrase → supplement phrase → conference venue → thesis phrase → data
-   extension → protocol phrase → code extension → DOI+venue article → unknown.
-3. Status is explicit first; a preprint type gives `preprint`; DOI+venue gives
-   `published`; otherwise `unknown`.
-4. Topics are explicit ids first; otherwise keyword scoring over title ×2 and
-   abstract/keywords ×1. A topic needs score >= 2. Up to three topics can be
-   returned when each reaches 50% of the top score; ties follow taxonomy order.
-   No candidate above threshold → `unclassified`, not a guess.
-5. A review type promotes the `reviews` topic to primary when present.
-
-`unknown` and `unclassified` are valid, honest outputs. They set the run to
-`partial`, not `ok`.
-
-### Deterministic naming
-
-Default template: `{year}_{first_author}_{short_title}`.
-
-- `year`: four-digit year or the configured `undated`.
-- `first_author`: surname from `Last, First`, the last token of `First Last`, or
-  the full CJK name; slugified. Missing → `anon`.
-- `short_title`: first 8 significant Latin words, or the CJK title slug;
-  stopwords removed; max 70 chars; missing → `untitled`.
-- Template fields available: `year`, `first_author`, `short_title`, `type`,
-  `topic`, `record_id`, `doi`.
-- The original extension is preserved when the record has a path with a safe
-  extension. Unsafe characters `\/:*?"<>|` and control characters are removed.
-- Collisions: append `-<record_id>`, then `-2`, `-3`, ... deterministic by record
-  order.
-- Duplicate records get `-dup-<record_id>` and `action: archive_duplicate`; the
-  canonical record keeps `keep_primary`.
-
-The rename map is a **plan**. The Skill never applies it.
-
-### Deduplication hierarchy
-
-1. **Exact content**: identical 64-hex SHA-256.
-2. **Identifier**: normalised DOI (URL/`doi:` stripped, lower-case), arXiv id
-   (prefix and `vN` stripped), PMID digits.
-3. **Title/author/year**: title similarity >= 0.92, years within 1 (or one
-   missing), and the first-author surname matches. If either author is missing,
-   title similarity must be >= 0.97. A title similarity >= 0.985 with close
-   years is also accepted, at lower confidence.
-
-Grouping is transitive (union-find). A record appears in at most one group.
-Canonical choice: published > in_press > preprint > other; then the more complete
-metadata (title, authors, year, DOI, venue, abstract); then earlier record order.
-Non-canonical records keep their id, get `duplicate_of` pointing to the
-canonical id (never an intermediate), and a `version_role`:
-`preprint_version`, `exact_duplicate`, `duplicate`, or `canonical`.
-
-Two different studies that merely share a topic are not merged. Same study with
-different reports is merged only by identifier or the conservative title rule.
-
-### Confidence
-
-- Identifier/hash match: 0.99.
-- Title/author/year: 0.80 + 0.18 × similarity, capped at 0.98.
-- Topic: 0.55 + 0.40 × (top − second)/top, capped at 0.95; `unclassified` 0.30.
-
-Confidence describes the rule's certainty, not the truth of the paper.
-
-## Failure handling
-
-| Situation | Action |
+| Anomaly | Guaranteed Handling |
 |---|---|
-| `case.json` missing/invalid | `status: error`, exit 2, no records invented |
-| No records and no files | `status: empty` |
-| Record has no title | name uses `untitled`; listed in `unresolved_items`; `partial` |
-| Record has no year | name uses `undated`; listed in `missing` |
-| Explicit type/topic outside taxonomy | map via synonyms; otherwise `unknown`/`unclassified` + uncertainty |
-| File path missing | metadata-only classification; no invented abstract |
-| Unreadable PDF/DOCX | record still classified from metadata; extraction warning recorded |
-| Duplicate ids in input | suffix `#2`, both retained |
-| Two names collide after sanitisation | deterministic record-id suffix; `collision` recorded |
-| Judgment value outside taxonomy | rejected and reported in `uncertainty` |
-| Contract unknown key | null placeholder + `unmapped` |
+| Missing `title` / `author` / `year` | Leave field `null`; filename degrades cleanly to `undated` / `anon` / `untitled`; flagged in `missing_metadata` |
+| Encrypted / corrupted PDF or unreadable file | Never crash or fabricate; logged in `skipped_or_quarantined` with exact reason & recovery step; `status: "partial"` |
+| Scanned PDF without text layer | Automatic `pdftoppm` + `tesseract` OCR fallback when installed; otherwise quarantined with `missing_text_layer` |
+| Permission-restricted file | Detected via `os.stat`/`os.access` and metadata flags; preserved in 6-dim manifest under `permissions_and_access`, not silently copied |
+| Filename collision or illegal characters | Strip `\/:*?"<>|` and control chars; deterministic `-<record_id>` suffix; logged in `rename_map.csv` |
+| Empty input directory / zero records | Emit valid `status: "empty"` result and empty CSV headers without inventing items |
+| Re-running on same output directory | Fully idempotent; existing checksummed outputs are reconciled without data loss |
 
-## Limits
+## Self-Test (Synthetic Fixtures Only)
 
-- Rule-based over the supplied snapshot; no live metadata lookup, no DOI
-  resolution, no web verification.
-- Similar titles can still be different works; the conservative rule may leave a
-  duplicate unmerged rather than merge two studies.
-- Topic scoring is lexical; synonymy beyond the supplied keywords is not
-  inferred. `unclassified` is not a failure.
-- The rename map is not applied; filesystem changes need an explicit external
-  step and a backup.
-- It does not judge scientific quality, retraction status, or copyright.
-- No network, credentials, or hidden benchmark score.
-
-## Minimal example (synthetic — not a formal case answer)
-
-`examples/mini_case.json` has 10 invented records: a published article, its
-preprint, an extended DOI-linked version, an exact hash duplicate, a review, a
-CSV dataset without metadata, a Chinese-language paper, a benchmark paper, a
-supplement and a lab note.
-
-Expected: 10 classified records; `R001/R002/R003/R010` form one duplicate group
-with canonical `R001`; `R002` is `preprint_version`, `R010` is
-`exact_duplicate`; the dataset becomes `undated_anon_untitled.csv`; the Chinese
-paper keeps `陈林` in its name; 10 unique names; `status: partial` because one
-record has no title and one type is unknown. See `examples/expected.md`.
-
-## Files
-
+```bash
+python3 -B "$SKILL_DIR/scripts/selftest.py"
 ```
-SKILL.md
-scripts/run.py
-scripts/validate.py
-scripts/selftest.py
-scripts/skillkit.py
-assets/taxonomy.json
-references/method.md
-references/output-contract.md
-references/failure-modes.md
-examples/mini_case.json
-examples/fixtures/files/
-examples/expected.md
-```
-
-Version 1.0.0. Python 3.10+; standard library only.

@@ -1,132 +1,64 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""End-to-end self-test for the systematic review package."""
+"""Synthetic end-to-end self-test for challenge-51977f9b v2.0."""
 
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-RUN = ROOT / "scripts" / "run.py"
-VALIDATE = ROOT / "scripts" / "validate.py"
-CASE = ROOT / "examples" / "mini_case.json"
+SCRIPTS = Path(__file__).resolve().parent
 
 
-def run(cmd):
-    env = os.environ.copy()
-    env["PYTHONIOENCODING"] = "utf-8"
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", env=env)
-    return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
+def main() -> int:
+    with tempfile.TemporaryDirectory(prefix="selftest-51977f9b-") as td:
+        root = Path(td)
+        in_dir, work_dir, out_dir = root / "input", root / "work", root / "output"
+        (in_dir / "papers").mkdir(parents=True)
 
+        (in_dir / "papers" / "r1.txt").write_text("Randomized controlled field trial (n=48 plots): drip irrigation increased wheat yield by 11% (p=0.02). Allocation was randomized with blinded yield weighing.\n", encoding="utf-8")
+        (in_dir / "papers" / "r2.txt").write_text("Narrative review of historical irrigation practices without primary experimental data.\n", encoding="utf-8")
 
-def load(path):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+        case = {
+            "case_id": "synthetic-sr-51977f9b-01",
+            "review_question": "Does drip irrigation increase wheat yield in randomized field trials?",
+            "output_contract": {"status": "string", "prisma_flow": "object", "extracted_studies": "array", "quality_appraisal": "array", "summary": "string"},
+        }
+        (in_dir / "case.json").write_text(json.dumps(case, ensure_ascii=False, indent=2), encoding="utf-8")
 
+        assert subprocess.run([sys.executable, str(SCRIPTS / "intake.py"), "--input", str(in_dir), "--work", str(work_dir), "--out", str(out_dir), "--challenge-id", "challenge-51977f9b", "intake"], capture_output=True).returncode == 0
+        inv = json.loads((work_dir / "inventory.json").read_text(encoding="utf-8"))
+        by_rel = {f["rel_path"]: f["file_id"] for f in inv["files"]}
 
-def main():
-    failures = []
-    tmp = Path(tempfile.mkdtemp(prefix="sr-selftest-"))
-    input_dir = tmp / "input"
-    input_dir.mkdir()
-    import shutil
-    shutil.copy2(CASE, input_dir / "case.json")
+        plan = {
+            "case_id": "synthetic-sr-51977f9b-01",
+            "review_question": case["review_question"],
+            "live_search": False, "dual_human_screening": False,
+            "search_strategy": {"queries": [{"database": "PubMed", "execution_status": "prospective_protocol", "boolean_string": "(\"drip irrigation\"[tiab]) AND (wheat[tiab]) AND (randomized[tiab])", "fields_and_filters": "Title/Abstract, 2018-2026", "segment_rationale": "Combines intervention, crop, and RCT design"}]},
+            "eligibility_criteria": {"include": [{"clause_id": "I1", "dimension": "design", "rule": "Randomized field trial"}], "exclude": [{"clause_id": "E1", "dimension": "design", "rule": "Narrative review without primary data"}]},
+            "screening_records": [
+                {"record_id": "R1", "file_id": by_rel["papers/r1.txt"], "work_id": "W1", "title": "Wheat Drip RCT", "year": 2024, "is_duplicate": False, "duplicate_of": None, "stage1_ta_decision": "include", "stage1_reason_code": "all_ta_met", "fulltext_available": True, "stage2_ft_decision": "include", "stage2_reason_code": "all_ft_met", "final_decision": "include", "reviewer_source": "agent_skill_screen", "evidence": [{"file_id": by_rel["papers/r1.txt"], "page": 1, "quote": "Randomized controlled field trial (n=48 plots): drip irrigation increased wheat yield by 11% (p=0.02)."}]},
+                {"record_id": "R2", "file_id": by_rel["papers/r2.txt"], "work_id": "W2", "title": "Narrative Review", "year": 2022, "is_duplicate": False, "duplicate_of": None, "stage1_ta_decision": "exclude", "stage1_reason_code": "E1", "fulltext_available": True, "stage2_ft_decision": "not_applicable", "stage2_reason_code": "not_applicable", "final_decision": "exclude", "reviewer_source": "agent_skill_screen", "evidence": [{"file_id": by_rel["papers/r2.txt"], "page": 1, "quote": "Narrative review of historical irrigation practices without primary experimental data."}]},
+                {"record_id": "R3", "file_id": by_rel["papers/r1.txt"], "work_id": "W1", "title": "Wheat Drip RCT (dup)", "year": 2024, "is_duplicate": True, "duplicate_of": "R1", "stage1_ta_decision": "duplicate", "stage1_reason_code": "duplicate", "fulltext_available": False, "stage2_ft_decision": "not_applicable", "stage2_reason_code": "not_applicable", "final_decision": "exclude", "reviewer_source": "agent_skill_screen", "evidence": []},
+            ],
+            "extracted_studies": [{"record_id": "R1", "work_id": "W1", "study_design": "RCT", "population": "wheat field plots", "intervention": "drip irrigation", "comparator": "control", "outcome": "wheat yield", "sample_size": "48 plots", "effect_reported": "+11% (p=0.02)", "direction": "increase", "evidence_ids": ["EV1"]}],
+            "quality_appraisal": [{"record_id": "R1", "instrument": "RoB 2", "domains": [{"domain": "randomization_and_detection", "judgment": "low", "locator": f"{by_rel['papers/r1.txt']}#p1", "quote": "Allocation was randomized with blinded yield weighing."}], "overall_quality": "high", "impact_on_synthesis": "Low bias supports directional yield finding within this single-study snapshot."}],
+            "evidence_records": [{"evidence_id": "EV1", "record_id": "R1", "file_id": by_rel["papers/r1.txt"], "page": 1, "section": "Results", "quote": "drip irrigation increased wheat yield by 11% (p=0.02)."}],
+            "conflicts": [],
+            "synthesized_claims": [{"claim_id": "CL1", "kind": "observed", "statement": "1 included RCT reports an 11% wheat yield increase (p=0.02); vote-count only, no meta-analysis pooling.", "evidence_ids": ["EV1"], "confidence": 0.72, "confidence_basis": ["Single low-risk RCT verified verbatim"]}],
+            "research_gaps": [{"gap_id": "G1", "statement": "Multi-site replication beyond 1 RCT is absent from this snapshot.", "tested_scope": "3 supplied records (2 unique works)", "next_evidence_needed": "Multi-region RCT synthesis."}],
+        }
+        (work_dir / "review_plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    def execute(out_name):
-        code, stdout, stderr = run([sys.executable, str(RUN), "--input",
-                                    str(input_dir / "case.json"), "--out", str(tmp / out_name)])
-        if code != 0:
-            failures.append(f"run.py failed ({out_name}): {stderr or stdout}")
-            return None
-        return load(tmp / out_name / "result.json")
+        assert subprocess.run([sys.executable, str(SCRIPTS / "run.py"), "--input", str(in_dir), "--work", str(work_dir), "--out", str(out_dir), "--plan", str(work_dir / "review_plan.json")], capture_output=True).returncode == 0
+        r_val = subprocess.run([sys.executable, str(SCRIPTS / "validate.py"), "--input", str(in_dir), "--work", str(work_dir), "--out", str(out_dir)], capture_output=True, text=True)
+        assert r_val.returncode == 0, f"validate failed: {r_val.stdout}\n{r_val.stderr}"
 
-    result = execute("out1")
-    if result is None:
-        print_report(failures)
-        return 1
-
-    p = result["prisma"]
-    expected = {
-        "identified": 10, "duplicates_removed": 1, "screened": 9,
-        "excluded_title_abstract": 4, "fulltext_assessed": 5,
-        "excluded_fulltext": 1, "included": 4,
-    }
-    for key, value in expected.items():
-        if p.get(key) != value:
-            failures.append(f"prisma.{key}={p.get(key)} != {value}")
-    for key in ("identified", "screened", "fulltext_assessed"):
-        if p["reconciliation"].get(key) != p.get(key):
-            failures.append(f"prisma reconciliation failed for {key}")
-    by_id = {r["record_id"]: r for r in result["screening"]}
-    if by_id["R009"]["ta_decision"] != "duplicate":
-        failures.append("R009 duplicate was not removed")
-    if by_id["R007"]["ft_reason_code"] != "fulltext_not_available":
-        failures.append("R007 should be excluded for missing full text")
-    if by_id["R003"]["ta_reason_code"] != "E1":
-        failures.append("R003 should be excluded by incubation criterion")
-    if by_id["R008"]["ta_reason_code"] != "I5_not_met":
-        failures.append("R008 should fail the year criterion")
-    included = sorted(result["included"])
-    if included != ["R001", "R002", "R004", "R010"]:
-        failures.append(f"included set wrong: {included}")
-    if len(result["extraction"]) != 4 or len(result["risk_of_bias"]) != 4:
-        failures.append("extraction/risk-of-bias rows do not cover 4 included studies")
-    if result["live_search"] is not False or result["dual_human_screening"] is not False \
-            or result["snapshot_only"] is not True:
-        failures.append("snapshot/live-search/dual-screening flags are wrong")
-    if not result["claims"]:
-        failures.append("no synthesis claim")
-    if result["output_contract"] != load(CASE)["output_contract"]:
-        failures.append("output_contract not preserved verbatim")
-    if result["contract_compliance"]["unmapped"] != ["reviewer_notes"]:
-        failures.append(f"unexpected unmapped keys: {result['contract_compliance']}")
-
-    code, stdout, stderr = run([sys.executable, str(VALIDATE), "--input",
-                                str(input_dir / "case.json"), "--result",
-                                str(tmp / "out1" / "result.json"),
-                                "--report", str(tmp / "out1" / "validation.json")])
-    if code != 0:
-        failures.append(f"validate.py failed: {stderr or stdout}")
-
-    result2 = execute("out2")
-    if result2 is None:
-        failures.append("second run failed")
-    else:
-        sig1 = [(r["record_id"], r["final_decision"], r["ta_reason_code"]) for r in result["screening"]]
-        sig2 = [(r["record_id"], r["final_decision"], r["ta_reason_code"]) for r in result2["screening"]]
-        if sig1 != sig2:
-            failures.append("screening is not deterministic")
-
-    # Empty input.
-    empty = tmp / "empty"
-    empty.mkdir()
-    (empty / "case.json").write_text('{"case_id": "SYN-EMPTY", "records": []}', encoding="utf-8")
-    code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(empty / "case.json"),
-                                "--out", str(tmp / "empty_out")])
-    if code != 0 or load(tmp / "empty_out" / "result.json")["status"] != "empty":
-        failures.append("empty input did not produce status=empty")
-
-    code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(tmp / "missing.json"),
-                                "--out", str(tmp / "error_out")])
-    if code == 0 or load(tmp / "error_out" / "result.json")["status"] != "error":
-        failures.append("missing case did not produce status=error")
-
-    print_report(failures)
-    return 0 if not failures else 1
-
-
-def print_report(failures):
-    if failures:
-        print("SELF-TEST FAIL")
-        for item in failures:
-            print(f"- {item}")
-    else:
-        print("SELF-TEST PASS")
+    print("SELF-TEST PASS (challenge-51977f9b v2.0)")
+    return 0
 
 
 if __name__ == "__main__":

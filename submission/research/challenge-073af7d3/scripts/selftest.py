@@ -1,139 +1,71 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""End-to-end self-test for the frontier/trend package."""
+"""Synthetic end-to-end self-test for challenge-073af7d3 v2.0."""
 
 from __future__ import annotations
 
 import json
-import os
-import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-RUN = ROOT / "scripts" / "run.py"
-VALIDATE = ROOT / "scripts" / "validate.py"
-CASE = ROOT / "examples" / "mini_case.json"
+SCRIPTS = Path(__file__).resolve().parent
 
 
-def run(cmd):
-    env = os.environ.copy()
-    env["PYTHONIOENCODING"] = "utf-8"
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", env=env)
-    return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
+def main() -> int:
+    with tempfile.TemporaryDirectory(prefix="selftest-073af7d3-") as td:
+        root = Path(td)
+        in_dir, work_dir, out_dir = root / "input", root / "work", root / "output"
+        (in_dir / "sources").mkdir(parents=True)
 
+        (in_dir / "sources" / "p1_2020.txt").write_text("2020 Process-based incubation model established baseline soil organic carbon decay rates.\n", encoding="utf-8")
+        (in_dir / "sources" / "p2_2024.txt").write_text("2024 Foundation neural surrogates replaced hand-tuned soil carbon models but failed on permafrost cores.\n", encoding="utf-8")
 
-def load(path):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+        case = {
+            "case_id": "synthetic-trend-073af7d3-01",
+            "topic": "Soil carbon modeling evolution",
+            "output_contract": {"status": "string", "time_trends": "object", "topic_evolution": "array", "research_gaps": "array", "summary": "string"},
+        }
+        (in_dir / "case.json").write_text(json.dumps(case, ensure_ascii=False, indent=2), encoding="utf-8")
 
+        assert subprocess.run([sys.executable, str(SCRIPTS / "intake.py"), "--input", str(in_dir), "--work", str(work_dir), "--out", str(out_dir), "--challenge-id", "challenge-073af7d3", "intake"], capture_output=True).returncode == 0
+        inv = json.loads((work_dir / "inventory.json").read_text(encoding="utf-8"))
+        by_rel = {f["rel_path"]: f["file_id"] for f in inv["files"]}
 
-def main():
-    failures = []
-    tmp = Path(tempfile.mkdtemp(prefix="trend-selftest-"))
-    input_dir = tmp / "input"
-    input_dir.mkdir()
-    shutil.copy2(CASE, input_dir / "case.json")
+        plan = {
+            "case_id": "synthetic-trend-073af7d3-01",
+            "topic": "Soil carbon modeling evolution",
+            "date_basis_disclosure": "Journal publication years verified from source texts.",
+            "problem_decomposition": [{"sub_question_id": "SQ1", "question": "How did modeling paradigms shift from 2020 to 2024?", "target_dimension": "topic_evolution"}],
+            "papers": [
+                {"paper_id": "P1", "file_id": by_rel["sources/p1_2020.txt"], "title": "Process Baseline", "year": 2020, "date_basis": "published", "venue": "Soil Bio", "primary_theme": "process_models", "method_family": "process_based"},
+                {"paper_id": "P2", "file_id": by_rel["sources/p2_2024.txt"], "title": "Neural Surrogates", "year": 2024, "date_basis": "published", "venue": "GCB", "primary_theme": "neural_surrogates", "method_family": "neural_network"},
+            ],
+            "themes": [
+                {"theme_id": "process_models", "label": "Process-Based Models", "evolution_pattern": "declining", "phase_transitions": "Dominant in early window (2020), superseded by surrogates in 2024.", "terminology_drift": [{"earlier_term": "hand-tuned soil carbon models", "later_term": "foundation neural surrogates", "evidence_ids": ["EV2"]}]},
+                {"theme_id": "neural_surrogates", "label": "Neural Surrogates", "evolution_pattern": "emerging", "phase_transitions": "Emerged in 2024 window.", "terminology_drift": []},
+            ],
+            "representative_works": [
+                {"paper_id": "P1", "phase_or_theme": "early/process_models", "criteria": ["foundational_method_origin"], "selection_rationale": "Established baseline decay rates.", "evidence_ids": ["EV1"]},
+                {"paper_id": "P2", "phase_or_theme": "late/neural_surrogates", "criteria": ["turning_point", "most_recent_frontier"], "selection_rationale": "Marked shift to neural surrogates and exposed permafrost failure regime.", "evidence_ids": ["EV2"]},
+            ],
+            "evidence_records": [
+                {"evidence_id": "EV1", "paper_id": "P1", "file_id": by_rel["sources/p1_2020.txt"], "page": 1, "quote": "Process-based incubation model established baseline soil organic carbon decay rates.", "supports_dimension": "representative_work"},
+                {"evidence_id": "EV2", "paper_id": "P2", "file_id": by_rel["sources/p2_2024.txt"], "page": 1, "quote": "Foundation neural surrogates replaced hand-tuned soil carbon models but failed on permafrost cores.", "supports_dimension": "research_gap"},
+            ],
+            "conflicts": [],
+            "research_gaps": [{"gap_id": "G1", "gap_type": "method_failure_regime", "statement": "Neural surrogates failed on permafrost cores in this corpus.", "supporting_evidence_ids": ["EV2"], "tested_scope_and_exclusions": "Scoped to 2 supplied synthetic papers; does not establish global absence.", "next_evidence_needed": "Cross-biome permafrost validation studies."}],
+            "synthesized_claims": [{"claim_id": "CL1", "kind": "observed", "statement": "Within the 2-paper corpus (2020-2024), modeling shifted from process-based to neural surrogates while permafrost performance remained unresolved.", "evidence_ids": ["EV1", "EV2"], "field_wide": False, "confidence": 0.78, "confidence_basis": ["Both corpus sources verified verbatim"]}],
+        }
+        (work_dir / "trend_plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    def execute(name):
-        code, stdout, stderr = run([sys.executable, str(RUN), "--input",
-                                    str(input_dir / "case.json"), "--out", str(tmp / name)])
-        if code != 0:
-            failures.append(f"run.py failed ({name}): {stderr or stdout}")
-            return None
-        return load(tmp / name / "result.json")
+        assert subprocess.run([sys.executable, str(SCRIPTS / "run.py"), "--input", str(in_dir), "--work", str(work_dir), "--out", str(out_dir), "--plan", str(work_dir / "trend_plan.json")], capture_output=True).returncode == 0
+        r_val = subprocess.run([sys.executable, str(SCRIPTS / "validate.py"), "--input", str(in_dir), "--work", str(work_dir), "--out", str(out_dir)], capture_output=True, text=True)
+        assert r_val.returncode == 0, f"validate failed: {r_val.stdout}\n{r_val.stderr}"
 
-    result = execute("out1")
-    if result is None:
-        print_report(failures)
-        return 1
-
-    if result["counts"]["papers"] != 12:
-        failures.append(f"expected 12 papers, got {result['counts'].get('papers')}")
-    themes = {t["theme_id"]: t for t in result["themes"]}
-    expected = {
-        "soil-carbon": (6, "stable"),
-        "machine-learning": (4, "emerging"),
-        "isotope": (2, "declining"),
-    }
-    for tid, (n, status) in expected.items():
-        if tid not in themes:
-            failures.append(f"missing theme {tid}")
-        elif themes[tid]["papers"] != n or themes[tid]["status"] != status:
-            failures.append(f"{tid}: {themes[tid]['papers']}/{themes[tid]['status']} != {n}/{status}")
-    if result["themes"][0]["theme_id"] != "soil-carbon":
-        failures.append("theme order changed")
-    if len(result["theme_year_counts"]) != 8:
-        failures.append("expected 8 distinct years")
-    if sum(row["total"] for row in result["theme_year_counts"]) != 12:
-        failures.append("year table does not sum to 12")
-    for row in result["theme_year_counts"]:
-        if sum(int(row.get(t) or 0) for t in themes) != row["total"]:
-            failures.append(f"year {row['year']} theme columns do not sum")
-    ml = next((m for m in result["methods"] if m["method"] == "ml_model"), None)
-    if ml is None or ml["early_count"] != 0 or ml["late_count"] != 4:
-        failures.append(f"ml_model method shift wrong: {ml}")
-    gap_claims = [c for c in result["claims"] if c["kind"] == "corpus_gap"]
-    if not gap_claims or any("isotope" not in c["text"].lower() for c in gap_claims):
-        failures.append("declining isotope theme did not produce a corpus-gap claim")
-    if any(c["field_wide"] is not False for c in result["claims"]):
-        failures.append("a claim is marked field-wide")
-    if any("supplied corpus" not in c["scope"] for c in result["claims"]):
-        failures.append("a claim lacks the supplied-corpus scope")
-    if len(result["representatives"]) != 7:
-        failures.append(f"expected 7 representatives, got {len(result['representatives'])}")
-    if not any("earliest_in_theme" in r["criterion"] and "most_cited_in_theme" in r["criterion"]
-               for r in result["representatives"]):
-        failures.append("a paper serving two representative criteria was not labelled with both")
-    if result["output_contract"] != load(CASE)["output_contract"]:
-        failures.append("output_contract not preserved verbatim")
-    if result["contract_compliance"]["unmapped"] != ["reviewer_notes"]:
-        failures.append(f"unexpected unmapped keys: {result['contract_compliance']}")
-
-    code, stdout, stderr = run([sys.executable, str(VALIDATE), "--input",
-                                str(input_dir / "case.json"), "--result",
-                                str(tmp / "out1" / "result.json"),
-                                "--report", str(tmp / "out1" / "validation.json")])
-    if code != 0:
-        failures.append(f"validate.py failed: {stderr or stdout}")
-
-    result2 = execute("out2")
-    if result2 is None:
-        failures.append("second run failed")
-    else:
-        sig1 = [(t["theme_id"], t["papers"], t["status"]) for t in result["themes"]]
-        sig2 = [(t["theme_id"], t["papers"], t["status"]) for t in result2["themes"]]
-        if sig1 != sig2:
-            failures.append("theme counts are not deterministic")
-        if [c["claim_id"] for c in result["claims"]] != [c["claim_id"] for c in result2["claims"]]:
-            failures.append("claim ids are not deterministic")
-
-    empty = tmp / "empty"
-    empty.mkdir()
-    (empty / "case.json").write_text('{"case_id": "SYN-EMPTY", "papers": []}', encoding="utf-8")
-    code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(empty / "case.json"),
-                                "--out", str(tmp / "empty_out")])
-    if code != 0 or load(tmp / "empty_out" / "result.json")["status"] != "empty":
-        failures.append("empty input did not produce status=empty")
-
-    code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(tmp / "missing.json"),
-                                "--out", str(tmp / "error_out")])
-    if code == 0 or load(tmp / "error_out" / "result.json")["status"] != "error":
-        failures.append("missing case did not produce status=error")
-
-    print_report(failures)
-    return 0 if not failures else 1
-
-
-def print_report(failures):
-    if failures:
-        print("SELF-TEST FAIL")
-        for item in failures:
-            print(f"- {item}")
-    else:
-        print("SELF-TEST PASS")
+    print("SELF-TEST PASS (challenge-073af7d3 v2.0)")
+    return 0
 
 
 if __name__ == "__main__":

@@ -1,943 +1,620 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Organise reading annotations: parse, normalise tags, deduplicate, index and
-retrieve by tag, text, concept or page while preserving page anchors.
-
-Reads ``/input/case.json`` plus any supplied annotation CSV/JSON.  Writes
-``/app/output/result.json`` and queryable artifacts.
-
-Usage:
-    python run.py --input /input/case.json --task /input/task.md --out /app/output
-"""
+"""Multi-Carrier Annotation Extractor, Structured Note Distiller & Indexer (challenge-c050aaed)."""
 
 from __future__ import annotations
 
 import argparse
 import csv
-import difflib
+import hashlib
 import json
-import math
 import re
+import shutil
 import sys
 import unicodedata
 from collections import Counter, defaultdict
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import skillkit as K  # noqa: E402
+import intake as INTAKE  # noqa: E402
+import query_annotations as QA  # noqa: E402
 
 CHALLENGE_ID = "challenge-c050aaed"
-PKG = Path(__file__).resolve().parent.parent
+VERSION = "2.0.0"
 
-QUOTE_KEYS = ("quote", "text", "highlight", "selected_text", "excerpt", "content",
-              "annotationText")
-NOTE_KEYS = ("note", "comment", "annotation", "body", "remark", "annotationComment")
-TAG_KEYS = ("tags", "tag", "labels", "keywords")
-TYPE_KEYS = ("type", "annotation_type", "kind", "style", "annotationType")
-PAGE_KEYS = ("page", "page_number", "pageno", "p", "annotationPageLabel", "pageLabel")
-DOC_KEYS = ("document_id", "document", "doc_id", "file", "source", "paper_id",
-            "parentItem", "parent_item", "attachment_id")
-ID_KEYS = ("annotation_id", "id", "aid", "key")
-COLOR_KEYS = ("color", "colour", "highlight_color", "annotationColor")
+TYPE_SYNONYMS = {
+    "highlight": "highlight", "高亮": "highlight", "highlighted": "highlight",
+    "underline": "underline", "划线": "underline", "squiggly": "underline", "strikeout": "underline",
+    "margin_note": "margin_note", "页边批注": "margin_note", "批注": "margin_note", "text": "margin_note", "freetext": "margin_note", "comment": "margin_note",
+    "handwritten": "handwritten", "手写": "handwritten", "手写标记": "handwritten", "ink": "handwritten",
+    "note": "note", "笔记": "note",
+    "image": "image", "截图": "image",
+}
+
+TAG_SYNONYMS = {
+    "ml": "machine-learning", "machine learning": "machine-learning", "机器学习": "machine-learning",
+    "dl": "deep-learning", "deep learning": "deep-learning", "深度学习": "deep-learning",
+    "soc": "soil-carbon", "soil organic carbon": "soil-carbon", "土壤有机碳": "soil-carbon",
+    "stats": "statistics", "statistics": "statistics", "统计": "statistics",
+}
 
 
-def load_synonyms():
-    path = PKG / "assets" / "tag-synonyms.json"
-    if path.exists():
+def now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def norm_ws(s: str) -> str:
+    return re.sub(r"\s+", " ", str(s or "")).strip()
+
+
+def norm_tag(raw, extra_syn: dict | None = None) -> str:
+    if isinstance(raw, dict):
+        raw = raw.get("tag") or raw.get("name") or ""
+    s = unicodedata.normalize("NFKC", str(raw or "")).strip().lower().lstrip("#")
+    syn = {**TAG_SYNONYMS, **(extra_syn or {})}
+    if s in syn:
+        return syn[s]
+    s = re.sub(r"[\s_/]+", "-", s)
+    s = re.sub(r"[^0-9a-z\u4e00-\u9fff-]+", "", s)
+    s = re.sub(r"-{2,}", "-", s).strip("-")
+    if s in syn:
+        return syn[s]
+    return s
+
+
+def norm_type(raw) -> str:
+    s = unicodedata.normalize("NFKC", str(raw or "")).strip().lower()
+    return TYPE_SYNONYMS.get(s, "unknown" if s else "unknown")
+
+
+def parse_page(raw_page, raw_pos) -> tuple[int | None, str | None, str]:
+    page_label = str(raw_page).strip() if raw_page not in (None, "") else None
+    if raw_page not in (None, ""):
+        m = re.search(r"(\d+)", str(raw_page))
+        if m:
+            return int(m.group(1)), page_label, "located"
+    if isinstance(raw_pos, str):
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            return data.get("synonyms", {}), data.get("type_synonyms", {})
-        except json.JSONDecodeError:
+            raw_pos = json.loads(raw_pos)
+        except Exception:
+            raw_pos = None
+    if isinstance(raw_pos, dict) and raw_pos.get("pageIndex") is not None:
+        try:
+            return int(raw_pos["pageIndex"]) + 1, page_label, "page_from_index"
+        except Exception:
             pass
-    return {}, {}
+    return None, page_label, "unlocated"
 
 
-def _clean_tag(raw):
-    """Mechanical tag cleanup without applying semantic mappings."""
-    if raw is None:
-        return None
-    text = unicodedata.normalize("NFKC", str(raw)).strip().lower()
-    text = re.sub(r"^#+", "", text)
-    text = re.sub(r"[\s_/]+", "-", text)
-    text = re.sub(r"[^0-9a-z\u4e00-\u9fff\-]", "", text)
-    text = re.sub(r"-{2,}", "-", text).strip("-")
-    return text or None
+def write_csv(path: Path, rows: list[dict], cols: list[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=cols, extrasaction="ignore")
+        w.writeheader()
+        for r in rows:
+            out = {}
+            for c in cols:
+                v = r.get(c)
+                if isinstance(v, list):
+                    out[c] = "; ".join(str(x) for x in v)
+                elif isinstance(v, dict):
+                    out[c] = json.dumps(v, ensure_ascii=False)
+                elif v is None:
+                    out[c] = ""
+                else:
+                    out[c] = v
+            w.writerow(out)
 
 
-def normalize_tag(raw, synonyms):
-    text = _clean_tag(raw)
-    if not text:
-        return None
-    # Look up the complete form first: singularising ``statistics`` before the
-    # lookup would incorrectly bypass an explicit ``statistics`` mapping.
-    for candidate in (text, text.replace("-", " ")):
-        if candidate in synonyms:
-            return _clean_tag(synonyms[candidate])
-    singular = text[:-1] if text.endswith("s") and not text.endswith("ss") \
-        and len(text) > 3 else text
-    for candidate in (singular, singular.replace("-", " ")):
-        if candidate in synonyms:
-            return _clean_tag(synonyms[candidate])
-    return singular
-
-
-def normalize_tags(value, synonyms):
-    if value is None:
-        return [], []
-    if isinstance(value, (list, tuple)):
-        raw_values = list(value)
-    else:
-        raw_values = [p.strip() for p in re.split(r"[;,，；|]", str(value)) if p.strip()]
-    raw_out, norm_out = [], []
-    for item in raw_values:
-        # Zotero API tags are objects ({"tag": "..."}), not plain strings.
-        if isinstance(item, dict):
-            item = K.first_value(item, ("tag", "name", "label", "value"))
-        if item is None:
+def load_page_texts(inventory: dict) -> tuple[dict[str, dict[int, str]], dict[str, str]]:
+    by_page: dict[str, dict[int, str]] = {}
+    by_full: dict[str, str] = {}
+    for f in inventory.get("files", []):
+        cpath = f.get("cache_path")
+        if not cpath or not Path(cpath).exists():
             continue
-        raw = str(item)
-        norm = normalize_tag(raw, synonyms)
-        if norm:
-            raw_out.append(raw)
-            if norm not in norm_out:
-                norm_out.append(norm)
-    return raw_out, norm_out[:12]
+        pbuf: dict[int, list[str]] = defaultdict(list)
+        all_lines = []
+        for ln in Path(cpath).read_text(encoding="utf-8").splitlines():
+            m = re.match(r"^\[P(\d+):L\d+\]\s?(.*)$", ln)
+            pno = int(m.group(1)) if m else 1
+            body = m.group(2) if m else ln
+            pbuf[pno].append(body)
+            all_lines.append(body)
+        pmap = {p: norm_ws(" ".join(ls)).lower() for p, ls in pbuf.items()}
+        ftxt = norm_ws(" ".join(all_lines)).lower()
+        for key in (f["file_id"], f["rel_path"], f["filename"]):
+            by_page[key] = pmap
+            by_full[key] = ftxt
+    return by_page, by_full
 
 
-def _annotation_record(record):
-    """Unwrap a Pyzotero/Zotero API item while retaining its stable key."""
-    if not isinstance(record, dict) or not isinstance(record.get("data"), dict):
-        return record
-    merged = {k: v for k, v in record.items() if k not in ("data", "version")}
-    merged.update(record["data"])
-    if "version" in record:
-        merged["api_version"] = record["version"]
-    return merged
-
-
-def load_annotations(case, input_dir):
-    records = []
-    value = case.get("annotations")
-    if isinstance(value, list):
-        records = [r for r in value if isinstance(r, dict)]
-    elif isinstance(value, dict):
-        records = [dict(v, id=k) for k, v in value.items() if isinstance(v, dict)]
-    if not records:
-        # Try a supplied annotations.json / annotations.csv.
-        for name in ("annotations.json", "annotations.csv"):
-            path = input_dir / name
-            if not path.exists():
-                continue
-            if name.endswith(".json"):
-                try:
-                    data = json.loads(path.read_text(encoding="utf-8-sig"))
-                    if isinstance(data, list):
-                        records = [r for r in data if isinstance(r, dict)]
-                    elif isinstance(data, dict):
-                        inner = data.get("annotations") or data.get("records")
-                        if isinstance(inner, list):
-                            records = [r for r in inner if isinstance(r, dict)]
-                except (json.JSONDecodeError, UnicodeDecodeError):
-                    pass
-            else:
-                with open(path, encoding="utf-8-sig", newline="") as fh:
-                    records = [dict(row) for row in csv.DictReader(fh)]
-            if records:
-                break
-    return [_annotation_record(r) for r in records]
-
-
-def load_documents(case, input_dir, annotations):
-    docs = {}
-    conflicts = []
-    records = K.as_records(case, ("documents", "papers", "sources", "files", "library"))
-    for i, rec in enumerate(records):
-        doc_id = str(K.first_value(rec, ("document_id", "doc_id", "id", "paper_id"))
-                     or f"DOC{i + 1:03d}")
-        path_value = K.first_value(rec, ("path", "file", "source_path"))
-        text = K.first_value(rec, ("text", "content"))
-        text_method = "inline" if text else None
-        text_error = None
-        sha = K.first_value(rec, ("sha256", "hash", "content_hash"))
-        resolved = None
-        if path_value:
-            candidate = Path(str(path_value))
-            if not candidate.is_absolute():
-                relative = str(path_value).replace("\\", "/")
-                candidate = input_dir / relative
-                fixture_candidate = input_dir / "fixtures" / relative
-                if not candidate.exists() and fixture_candidate.exists():
-                    candidate = fixture_candidate
-            if candidate.exists():
-                resolved = K.relative_posix(candidate, input_dir)
-                extracted = K.extract_text(candidate)
-                text = extracted["text"]
-                text_method = extracted["method"]
-                text_error = extracted["error"]
-                sha = sha or K.sha256_bytes(candidate.read_bytes())
-        document = {
-            "document_id": doc_id,
-            "title": K.first_value(rec, ("title", "name", "document_title")) or doc_id,
-            "path": resolved or (str(path_value) if path_value else None),
-            "version": K.first_value(rec, ("version", "version_label", "revision")),
-            "sha256": str(sha) if sha else (K.sha256_text(text) if text else None),
-            "declared": True,
-            "text": text or "",
-            "text_method": text_method,
-            "text_error": text_error,
-        }
-        if doc_id in docs:
-            previous = docs[doc_id]
-            conflicts.append({
-                "document_id": doc_id,
-                "reason": "repeated document_id cannot encode multiple versions unambiguously",
-                "overridden_declaration": {k: previous.get(k) for k in ("title", "path", "version", "sha256")},
-                "kept_declaration": {k: document.get(k) for k in ("title", "path", "version", "sha256")},
-                "recovery": "assign a distinct document_id to each version and re-run",
-            })
-        docs[doc_id] = document
-    # Documents referenced only by annotations.
-    for rec in annotations:
-        doc_id = str(K.first_value(rec, DOC_KEYS) or "unknown-document")
-        if doc_id not in docs:
-            path_value = K.first_value(rec, ("document_path", "file_path"))
-            docs[doc_id] = {
-                "document_id": doc_id, "title": doc_id,
-                "path": path_value, "version": K.first_value(rec, ("version", "document_version")),
-                "sha256": None, "declared": False, "text": "",
-            }
-    # Version groups per document_id.
-    groups = {}
-    for doc in docs.values():
-        groups.setdefault(doc["document_id"], []).append(doc)
-    for key, members in groups.items():
-        if len(members) < 2:
-            continue
-        ordered = sorted(members, key=lambda d: (str(d.get("version") or ""), d["document_id"]))
-        for idx, doc in enumerate(ordered):
-            doc["version_rank"] = idx + 1
-            doc["is_latest"] = idx == len(ordered) - 1
-    # Canonical physical copy: identical bytes are the same downloaded document.
-    by_sha = {}
-    for doc in docs.values():
-        if doc.get("sha256"):
-            by_sha.setdefault(doc["sha256"], []).append(doc)
-    for members in by_sha.values():
-        members.sort(key=lambda d: (len(d.get("path") or ""), d.get("path") or "", d["document_id"]))
-        canonical = members[0]["document_id"]
-        for doc in members:
-            doc["canonical_copy_id"] = canonical
-    # Same logical document + version without a hash: use the declared identity.
-    by_copy = {}
-    for doc in docs.values():
-        if doc.get("canonical_copy_id"):
-            continue
-        key = (doc["document_id"], str(doc.get("version")), doc.get("sha256"))
-        by_copy.setdefault(key, []).append(doc)
-    for members in by_copy.values():
-        members.sort(key=lambda d: (len(d.get("path") or ""), d.get("path") or "", d["document_id"]))
-        canonical = members[0]["document_id"]
-        for doc in members:
-            doc["canonical_copy_id"] = canonical
-    return docs, conflicts
-
-
-def page_number(value):
-    if value is None:
-        return None
-    m = re.search(r"\d+", str(value))
-    return int(m.group(0)) if m else None
-
-
-def _position_value(value):
-    if isinstance(value, str):
+def load_raw_annotations(input_dir: Path, work_dir: Path, case: dict) -> list[dict]:
+    raw = []
+    # 1. Inline case.json annotations
+    for k in ("annotations", "highlights", "notes", "items", "records"):
+        if isinstance(case.get(k), list) and case[k]:
+            raw.extend(x for x in case[k] if isinstance(x, dict))
+            break
+    # 2. External annotations.json / .csv in /input
+    for fname in ("annotations.json", "highlights.json", "zotero_annotations.json"):
+        p = input_dir / fname
+        if p.exists():
+            try:
+                data = json.loads(p.read_text(encoding="utf-8-sig"))
+                if isinstance(data, list):
+                    raw.extend(x for x in data if isinstance(x, dict))
+                elif isinstance(data, dict) and isinstance(data.get("annotations"), list):
+                    raw.extend(x for x in data["annotations"] if isinstance(x, dict))
+            except Exception:
+                pass
+    for fname in ("annotations.csv", "highlights.csv"):
+        p = input_dir / fname
+        if p.exists():
+            try:
+                with open(p, encoding="utf-8-sig", newline="") as fh:
+                    raw.extend(dict(r) for r in csv.DictReader(fh))
+            except Exception:
+                pass
+    # 3. Embedded PDF/DOCX annotations extracted by intake.py
+    ext_p = work_dir / "extracted_annotations.json"
+    if ext_p.exists():
         try:
-            return json.loads(value), None
-        except json.JSONDecodeError:
-            return value, "position_not_json"
-    return value, None
+            ext_data = json.loads(ext_p.read_text(encoding="utf-8"))
+            if isinstance(ext_data, list):
+                raw.extend(ext_data)
+        except Exception:
+            pass
+    return raw
 
 
-def _page_index(raw, position):
-    value = K.first_value(raw, ("page_index", "pageIndex"))
-    if value is None and isinstance(position, dict):
-        value = position.get("pageIndex")
-    try:
-        index = int(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    return index if index >= 0 and str(value).strip() == str(index) else None
+def process_annotations(input_dir: Path, work_dir: Path, case: dict, inventory: dict):
+    # Build 6-dim document map + canonical copy map by SHA-256
+    inv_files = [f for f in inventory.get("files", []) if f["rel_path"] not in ("case.json", "task.md")]
+    docs = []
+    doc_by_key: dict[str, dict] = {}
+    doc_conflicts = []
 
-
-def _matching_excerpt(text, quote):
-    """Return the actual source substring, allowing whitespace/case differences only."""
-    if not quote:
-        return None
-    if quote in text:
-        return quote
-    parts = re.split(r"\s+", quote.strip())
-    if not parts:
-        return None
-    match = re.search(r"\s+".join(re.escape(p) for p in parts), text, flags=re.I)
-    return match.group(0) if match else None
-
-
-def _source_evidence(doc, quote_original, quote, page):
-    evidence = {
-        "status": "no_quote",
-        "supplied_quote": quote_original,
-        "source_excerpt": None,
-        "source_path": doc.get("path"),
-        "source_sha256": doc.get("sha256"),
-        "page_check": "not_available",
-    }
-    if not quote:
-        return evidence
-    text = doc.get("text") or ""
-    if not text:
-        evidence["status"] = "source_unavailable"
-        return evidence
-    excerpt = _matching_excerpt(text, quote)
-    if excerpt is None:
-        evidence["status"] = "not_found"
-        return evidence
-    evidence["source_excerpt"] = excerpt
-    evidence["status"] = "matched_document"
-    has_page_map = "\f" in text or any(
-        pat.match(line) for line in K.normalize_newlines(text).split("\n")
-        for pat in K.PAGE_PATTERNS)
-    if page is not None and has_page_map:
-        blocks = K.segment_document(text, doc.get("document_id", "document"))
-        page_text = " ".join(b["text"] for b in blocks if b.get("page") == page)
-        if K.norm_key(quote) in K.norm_key(page_text):
-            evidence["status"] = "matched_page"
-            evidence["page_check"] = "matched"
-        else:
-            evidence["status"] = "matched_document_page_mismatch"
-            evidence["page_check"] = "mismatch"
-    return evidence
-
-
-def parse_annotation(raw, idx, docs, synonyms, type_synonyms):
-    aid = str(K.first_value(raw, ID_KEYS) or f"A{idx + 1:03d}")
-    doc_raw = K.first_value(raw, DOC_KEYS)
-    doc_id = str(doc_raw) if doc_raw not in (None, "") else "unknown-document"
-    # A path may be supplied instead of an id.
-    if doc_id not in docs:
-        for candidate in docs.values():
-            if candidate.get("path") and str(doc_raw) == candidate["path"]:
-                doc_id = candidate["document_id"]
-                break
-    doc = docs.get(doc_id, {"document_id": doc_id, "canonical_copy_id": doc_id,
-                            "version": None, "title": doc_id, "declared": False})
-    page_raw = K.first_value(raw, PAGE_KEYS)
-    position, position_error = _position_value(K.first_value(
-        raw, ("annotationPosition", "position")))
-    page_index = _page_index(raw, position)
-    page = page_number(page_raw)
-    page_basis = "page_label" if page is not None else None
-    flags = []
-    if page is None and page_index is not None:
-        # Zotero pageIndex is zero-based; this conversion is deterministic and
-        # keeps the display label separate instead of guessing from the quote.
-        page = page_index + 1
-        page_basis = "page_index+1"
-        flags.append("page_from_index")
-    if page is None:
-        flags.append("page_missing")
-    if position_error:
-        flags.append(position_error)
-    quote_value = K.first_value(raw, QUOTE_KEYS)
-    note_value = K.first_value(raw, NOTE_KEYS)
-    quote_original = "" if quote_value is None else str(quote_value)
-    note_original = "" if note_value is None else str(note_value)
-    quote = K.norm_ws(quote_original)
-    note = K.norm_ws(note_original)
-    if not quote and not note:
-        flags.append("empty_content")
-    raw_tags, tags = normalize_tags(K.first_value(raw, TAG_KEYS), synonyms)
-    type_raw = unicodedata.normalize("NFKC", str(K.first_value(raw, TYPE_KEYS) or "unknown")).strip().lower()
-    type_value = type_synonyms.get(type_raw)
-    if not type_value:
-        type_value = type_raw.replace(" ", "_") if type_raw else "unknown"
-    if type_value not in ("highlight", "underline", "margin_note", "handwritten",
-                          "note", "image", "unknown"):
-        type_value = "unknown"
-    evidence = _source_evidence(doc, quote_original, quote, page)
-    if evidence["status"] == "not_found":
-        flags.append("quote_not_found")
-    elif evidence["status"] == "matched_document_page_mismatch":
-        flags.append("page_quote_mismatch")
-    canonical_id = doc.get("canonical_copy_id", doc_id)
-    return {
-        "annotation_id": aid,
-        "document_id": doc_id,
-        "canonical_document_id": canonical_id,
-        "document_version": doc.get("version"),
-        "document_title": doc.get("title"),
-        "page": page,
-        "page_label": page_raw,
-        "page_basis": page_basis,
-        "anchor": {
-            "page": page,
-            "page_label": page_raw,
-            "page_index": page_index,
-            "paragraph": K.first_value(raw, ("paragraph", "para", "block")),
-            "char_start": K.first_value(raw, ("char_start", "offset", "start")),
-            "bbox": K.first_value(raw, ("bbox", "rect", "coordinates")),
-            "position": position,
-            "sort_index": K.first_value(raw, ("annotationSortIndex", "sortIndex", "sort_index")),
-        },
-        "anchor_status": "page" if page is not None else "unlocated",
-        "quote": quote,
-        "quote_original": quote_original,
-        "note": note,
-        "note_original": note_original,
-        "evidence": evidence,
-        "source_uri": K.first_value(raw, ("source_uri", "uri", "zotero_uri", "deep_link", "url")),
-        "tags": tags,
-        "tags_raw": raw_tags,
-        "type": type_value,
-        "type_raw": type_raw,
-        "color": K.first_value(raw, COLOR_KEYS),
-        "created_at": K.first_value(raw, ("created_at", "date", "time", "dateAdded")),
-        "author": K.first_value(raw, ("author", "user", "annotator", "annotationAuthorName")),
-        "orig_id": K.first_value(raw, ID_KEYS),
-        "quote_sha256": K.sha256_text(quote) if quote else None,
-        "locator": f"{canonical_id}#p{page}/a{aid}" if page is not None
-        else f"{canonical_id}#p?/a{aid}",
-        "flags": flags,
-    }
-
-
-class UnionFind:
-    def __init__(self, ids):
-        self.parent = {i: i for i in ids}
-        self.edges = defaultdict(list)
-
-    def find(self, x):
-        while self.parent[x] != x:
-            self.parent[x] = self.parent[self.parent[x]]
-            x = self.parent[x]
-        return x
-
-    def union(self, a, b, basis):
-        ra, rb = self.find(a), self.find(b)
-        if ra != rb:
-            self.parent[rb] = ra
-        self.edges[a].append({"other": b, "basis": basis})
-        self.edges[b].append({"other": a, "basis": basis})
-
-
-def deduplicate(annotations):
-    by_id = {a["annotation_id"]: a for a in annotations}
-    uf = UnionFind(list(by_id))
-    groups = defaultdict(list)
-    for ann in annotations:
-        # Without a page or content there is no defensible identity evidence.
-        if ann["page"] is None or not (ann["quote"] or ann["note"]):
+    for d in (case.get("documents") or case.get("files") or []):
+        if not isinstance(d, dict):
             continue
-        key = (ann["canonical_document_id"], ann["page"], ann["type"],
-               ann["quote_sha256"] if ann["quote"] else K.sha256_text(ann["note"]))
-        groups[key].append(ann["annotation_id"])
-    for ids in groups.values():
-        if len(ids) > 1:
-            for other in ids[1:]:
-                uf.union(ids[0], other, "exact:doc+page+type+text")
-    # Near duplicates within the same doc/page/type.
-    ordered = [a for a in annotations if a["page"] is not None and (a["quote"] or a["note"])]
-    for i in range(len(ordered)):
-        for j in range(i + 1, len(ordered)):
-            a, b = ordered[i], ordered[j]
-            if a["canonical_document_id"] != b["canonical_document_id"]:
-                continue
-            if a["page"] != b["page"] or a["type"] != b["type"]:
-                continue
-            if uf.find(a["annotation_id"]) == uf.find(b["annotation_id"]):
-                continue
-            ta = a["quote"] or a["note"]
-            tb = b["quote"] or b["note"]
-            if not ta or not tb:
-                continue
-            ratio = difflib.SequenceMatcher(None, K.norm_key(ta), K.norm_key(tb)).ratio()
-            if ratio >= 0.97:
-                uf.union(a["annotation_id"], b["annotation_id"], f"near_text:{ratio:.3f}")
-    components = defaultdict(list)
-    for aid in by_id:
-        components[uf.find(aid)].append(aid)
-    out_groups = []
-    for members in components.values():
-        if len(members) < 2:
-            continue
-        members = sorted(members)
-        gid = f"AG{len(out_groups) + 1:03d}"
-        canonical = members[0]
-        out_groups.append({
-            "annotation_group": gid,
-            "canonical_id": canonical,
-            "member_ids": members,
-            "basis": sorted({e["basis"].split(":")[0] for m in members
-                             for e in uf.edges.get(m, []) if e["other"] in members}),
-            "reason": "same document copy, page, type and text (or >= 0.97 similarity)",
-        })
-        for member in members:
-            by_id[member]["annotation_group"] = gid
-            by_id[member]["duplicate_of"] = None if member == canonical else canonical
-            by_id[member]["dedup_basis"] = "canonical" if member == canonical else \
-                next((e["basis"] for e in uf.edges.get(member, [])
-                      if e["other"] in members), "duplicate")
-    for ann in annotations:
-        ann.setdefault("annotation_group", None)
-        ann.setdefault("duplicate_of", None)
-        ann.setdefault("dedup_basis", None)
-    return out_groups
+        did = str(d.get("document_id") or d.get("id") or "")
+        rel = str(d.get("path") or d.get("rel_path") or "").replace("\\", "/").lstrip("./")
+        inv_f = next((f for f in inv_files if f["rel_path"] == rel or f["filename"] == Path(rel).name), None) if rel else None
+        entry = {
+            "document_id": did or (inv_f["file_id"] if inv_f else f"DOC{len(docs)+1:03d}"),
+            "file_id": inv_f["file_id"] if inv_f else None,
+            "rel_path": inv_f["rel_path"] if inv_f else rel,
+            "file_type": inv_f["ext"] if inv_f else Path(rel).suffix.lower(),
+            "title": d.get("title") or (inv_f["filename"] if inv_f else did),
+            "version": str(d.get("version") or "v1"),
+            "sha256": (inv_f["sha256"] if inv_f else d.get("sha256")),
+            "permissions_octal": inv_f["permissions_octal"] if inv_f else None,
+            "readable": inv_f["readable"] if inv_f else True,
+            "extraction_method": inv_f["extraction_method"] if inv_f else "metadata_only",
+            "source_origin": d.get("source") or "case_json",
+            "canonical_document_id": None,
+        }
+        if entry["document_id"] in doc_by_key:
+            doc_conflicts.append({"document_id": entry["document_id"], "detail": "Repeated document_id declaration in input; distinct versions should use distinct IDs."})
+        docs.append(entry)
+        doc_by_key[entry["document_id"]] = entry
+        if entry["file_id"]:
+            doc_by_key[entry["file_id"]] = entry
+        if entry["rel_path"]:
+            doc_by_key[entry["rel_path"]] = entry
 
+    for f in inv_files:
+        if f["file_id"] not in doc_by_key and f["rel_path"] not in doc_by_key:
+            entry = {
+                "document_id": f["file_id"],
+                "file_id": f["file_id"],
+                "rel_path": f["rel_path"],
+                "file_type": f["ext"],
+                "title": f.get("preview_line") or f["filename"],
+                "version": "v1",
+                "sha256": f["sha256"],
+                "permissions_octal": f["permissions_octal"],
+                "readable": f["readable"],
+                "extraction_method": f["extraction_method"],
+                "source_origin": "input_filesystem",
+                "canonical_document_id": None,
+            }
+            docs.append(entry)
+            doc_by_key[entry["document_id"]] = entry
+            doc_by_key[entry["rel_path"]] = entry
 
-def build_index(annotations, docs):
-    canon = [a for a in annotations if not a.get("duplicate_of")]
-    by_tag, by_doc, by_page, by_type = defaultdict(list), defaultdict(list), defaultdict(list), defaultdict(list)
-    tokens = defaultdict(set)
-    for ann in canon:
-        for tag in ann["tags"]:
-            by_tag[tag].append(ann["annotation_id"])
-        by_doc[ann["canonical_document_id"]].append(ann["annotation_id"])
-        if ann["page"] is not None:
-            by_page[f"{ann['canonical_document_id']}#p{ann['page']}"].append(ann["annotation_id"])
-        by_type[ann["type"]].append(ann["annotation_id"])
-        for token in set(K.tokenize(ann["quote"] + " " + ann["note"])):
-            tokens[token].add(ann["annotation_id"])
+    # Canonicalize byte-identical duplicate downloads ONLY (same SHA-256)
+    sha_groups = defaultdict(list)
+    for d in docs:
+        if d.get("sha256"):
+            sha_groups[d["sha256"]].append(d)
+    for sha, grp in sha_groups.items():
+        canon = sorted(grp, key=lambda x: (len(x["document_id"]), x["document_id"]))[0]
+        for d in grp:
+            d["canonical_document_id"] = canon["document_id"]
+    for d in docs:
+        if not d["canonical_document_id"]:
+            d["canonical_document_id"] = d["document_id"]
 
-    # Concept clusters from tag co-occurrence on the same annotation.
-    tag_counts = Counter(t for a in canon for t in a["tags"])
-    co = defaultdict(int)
-    for ann in canon:
-        tags = sorted(set(ann["tags"]))
-        for i in range(len(tags)):
-            for j in range(i + 1, len(tags)):
-                co[(tags[i], tags[j])] += 1
-    parent = {t: t for t in tag_counts}
+    by_page, by_full = load_page_texts(inventory)
+    extra_syn = case.get("tag_synonyms") if isinstance(case.get("tag_synonyms"), dict) else {}
+    raw_anns = load_raw_annotations(input_dir, work_dir, case)
 
-    def find(x):
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
+    normalized = []
+    tag_map_rows = []
+    seen_ids = Counter()
 
-    for (a, b), count in co.items():
-        union_size = tag_counts[a] + tag_counts[b] - count
-        jaccard = count / union_size if union_size else 0
-        if count >= 1 and jaccard >= 0.34:
-            ra, rb = find(a), find(b)
-            if ra != rb:
-                parent[rb] = ra
-    comps = defaultdict(list)
-    for tag in tag_counts:
-        comps[find(tag)].append(tag)
-    concepts = []
-    for tags in comps.values():
-        if len(tags) < 2:
-            continue
-        tags = sorted(tags, key=lambda t: (-tag_counts[t], t))
-        relations = []
-        for i, left in enumerate(tags):
-            for right in tags[i + 1:]:
-                pair = tuple(sorted((left, right)))
-                count = co.get(pair, 0)
-                if not count:
-                    continue
-                union_size = tag_counts[left] + tag_counts[right] - count
-                jaccard = count / union_size if union_size else 0
-                if jaccard >= 0.34:
-                    relations.append({"tags": list(pair), "cooccurrence": count,
-                                      "jaccard": round(jaccard, 3)})
-        concepts.append({
-            "concept_id": f"C{len(concepts) + 1:03d}",
-            "label": tags[0],
-            "tags": tags,
-            "annotation_ids": sorted({aid for tag in tags for aid in by_tag.get(tag, [])}),
-            "relation_basis": sorted(relations, key=lambda r: r["tags"]),
-            "reason": "connected component of tag pairs with cooccurrence >= 1 and Jaccard >= 0.34",
-        })
-    return {
-        "by_tag": {k: sorted(v) for k, v in sorted(by_tag.items())},
-        "by_document": {k: sorted(v) for k, v in sorted(by_doc.items())},
-        "by_page": {k: sorted(v) for k, v in sorted(by_page.items())},
-        "by_type": {k: sorted(v) for k, v in sorted(by_type.items())},
-        "tokens": {k: sorted(v) for k, v in sorted(tokens.items())},
-        "concepts": concepts,
-        "tag_counts": dict(sorted(tag_counts.items(), key=lambda kv: (-kv[1], kv[0]))),
-    }
+    for idx, item in enumerate(raw_anns, 1):
+        # Support Zotero/Pyzotero API wrapper {"key": ..., "data": {...}}
+        src = dict(item.get("data")) if isinstance(item.get("data"), dict) else dict(item)
+        if "key" in item and "key" not in src:
+            src["key"] = item["key"]
+        if "file_id" in item and "file_id" not in src:
+            src["file_id"] = item["file_id"]
+        if "rel_path" in item and "rel_path" not in src:
+            src["rel_path"] = item["rel_path"]
 
+        base_id = str(src.get("annotation_id") or src.get("id") or src.get("key") or f"A{idx:03d}")
+        seen_ids[base_id] += 1
+        aid = base_id if seen_ids[base_id] == 1 else f"{base_id}#{seen_ids[base_id]}"
 
-def query_terms(text):
-    return set(K.tokenize(text))
+        doc_ref = str(src.get("document_id") or src.get("document") or src.get("file_id") or src.get("rel_path") or src.get("parentItem") or src.get("file") or "unknown")
+        doc_obj = doc_by_key.get(doc_ref) or doc_by_key.get(doc_ref.replace("\\", "/").lstrip("./"))
+        canon_doc_id = doc_obj["canonical_document_id"] if doc_obj else doc_ref
+        doc_ver = doc_obj["version"] if doc_obj else str(src.get("version") or "unknown")
 
+        raw_page = src.get("page") if src.get("page") not in (None, "") else src.get("annotationPageLabel")
+        page_num, page_label, anchor_status = parse_page(raw_page, src.get("annotationPosition") or src.get("position"))
 
-def search(query, annotations, index, synonyms, top_k=10, type_synonyms=None):
-    if isinstance(query, str):
-        record = {"query": query}
-    else:
-        record = dict(query)
-    qid = str(K.first_value(record, ("query_id", "id", "qid")) or "")
-    text = str(K.first_value(record, ("query", "text", "q", "question")) or "")
-    mode = str(record.get("mode") or "hybrid").lower()
-    filters = record.get("filters") if isinstance(record.get("filters"), dict) else {}
-    doc_filter = filters.get("document_id") or record.get("document_id")
-    raw_page_filter = filters.get("page") if filters.get("page") is not None else record.get("page")
-    page_filter = page_number(raw_page_filter)
-    type_filter = filters.get("type") or record.get("type")
-    type_synonyms = type_synonyms or {}
-    if type_filter:
-        type_key = unicodedata.normalize("NFKC", str(type_filter)).strip().lower()
-        type_filter = type_synonyms.get(type_key, type_key.replace(" ", "_"))
-    tag_values = []
-    for value in (filters.get("tag"), filters.get("tags"), record.get("tag"), record.get("tags")):
-        if value not in (None, ""):
-            tag_values.extend(value if isinstance(value, (list, tuple)) else [value])
-    _, required_tags = normalize_tags(tag_values, synonyms)
-    q_terms = query_terms(text)
-    q_norm = normalize_tag(text, synonyms) if text else None
-    concept_tags = set()
-    if mode in ("concept", "hybrid") and q_norm:
-        concept_tags.add(q_norm)
-        for concept in index["concepts"]:
-            if q_norm == concept["label"] or q_norm in concept["tags"]:
-                concept_tags.update(concept["tags"])
-    hits = []
-    by_id = {a["annotation_id"]: a for a in annotations}
-    canon = [a for a in annotations if not a.get("duplicate_of")]
-    for ann in canon:
-        if doc_filter and str(doc_filter) not in (ann["canonical_document_id"], ann["document_id"]):
-            continue
-        if page_filter is not None and ann["page"] != page_filter:
-            continue
-        if type_filter and ann["type"] != type_filter:
-            continue
-        if required_tags and not set(required_tags).issubset(set(ann["tags"])):
-            continue
-        score = 0.0
-        reasons = []
-        if mode in ("tag", "hybrid"):
-            if q_norm and q_norm in ann["tags"]:
-                score += 3.0
-                reasons.append(f"tag:{q_norm}")
+        quote = str(src.get("quote") or src.get("text") or src.get("highlight") or src.get("annotationText") or "")
+        note = str(src.get("note") or src.get("comment") or src.get("annotationComment") or "")
+        atype = norm_type(src.get("type") or src.get("kind") or src.get("annotationType"))
+        color = src.get("color") or src.get("annotationColor")
+        bbox = src.get("bbox")
+
+        raw_tags = src.get("tags") or []
+        if isinstance(raw_tags, str):
+            raw_tags = [x.strip() for x in re.split(r"[,;，；]", raw_tags) if x.strip()]
+        norm_tags = []
+        for rt in raw_tags:
+            nt = norm_tag(rt, extra_syn)
+            raw_str = rt.get("tag") if isinstance(rt, dict) else str(rt)
+            tag_map_rows.append({"annotation_id": aid, "raw_tag": raw_str, "normalized_tag": nt})
+            if nt and nt not in norm_tags:
+                norm_tags.append(nt)
+
+        # Verify quote anchor against extracted source text (without mutating supplied page!)
+        ev_status = "no_quote_to_verify"
+        matched_page = None
+        if quote.strip():
+            q_cmp = norm_ws(quote).lower()
+            lookup_keys = [k for k in (doc_obj["file_id"] if doc_obj else None, doc_obj["rel_path"] if doc_obj else None, doc_ref) if k]
+            pmap = next((by_page[k] for k in lookup_keys if k in by_page), None)
+            ftxt = next((by_full[k] for k in lookup_keys if k in by_full), None)
+            if pmap is None and ftxt is None:
+                ev_status = "source_unavailable"
+            elif page_num is not None and pmap and page_num in pmap and q_cmp in pmap[page_num]:
+                ev_status = "ocr_verified_caveat" if (doc_obj and doc_obj.get("extraction_method") == "ocr_tesseract") else "verified_same_page"
+                matched_page = page_num
+            elif pmap:
+                hit_p = next((p for p, txt in pmap.items() if q_cmp in txt), None)
+                if hit_p is not None:
+                    ev_status = "page_quote_mismatch" if page_num is not None else "matched_unlocated_page"
+                    matched_page = hit_p
+                else:
+                    ev_status = "quote_not_found"
+            elif ftxt and q_cmp in ftxt:
+                ev_status = "verified_doc_level"
             else:
-                for tag in ann["tags"]:
-                    if q_norm and (q_norm in tag or tag in q_norm):
-                        score += 1.5
-                        reasons.append(f"tag_partial:{tag}")
-                        break
-        if mode in ("concept", "hybrid") and concept_tags:
-            matched = concept_tags & set(ann["tags"])
-            if matched:
-                score += 2.5
-                reasons.append("concept:" + ",".join(sorted(matched)))
-        if mode in ("text", "hybrid") and q_terms:
-            body = set(K.tokenize(ann["quote"] + " " + ann["note"]))
-            matched = q_terms & body
-            coverage = len(matched) / len(q_terms) if q_terms else 0
-            if matched:
-                score += (0.8 + 1.8 * coverage) * (1 + 0.15 * len(matched))
-                reasons.append("text:" + ",".join(sorted(matched)))
-                # Exact adjacent evidence outranks scattered co-occurrence when
-                # both candidates otherwise cover the same query terms.
-                phrase = K.norm_key(text)
-                if len(q_terms) >= 2 and phrase and phrase in K.norm_key(ann["quote"] + " " + ann["note"]):
-                    score += 1.5
-                    reasons.append("phrase:exact")
-        if score > 0:
-            hits.append((round(score, 3), ann, reasons))
-    hits.sort(key=lambda x: (-x[0], x[1]["annotation_id"]))
-    top_k = max(1, int(top_k))
-    hits = hits[:top_k]
-    results = [{
-        "annotation_id": ann["annotation_id"],
-        "document_id": ann["document_id"],
-        "canonical_document_id": ann["canonical_document_id"],
-        "document_version": ann["document_version"],
-        "page": ann["page"],
-        "page_label": ann.get("page_label"),
-        "locator": ann["locator"],
-        "anchor": ann["anchor"],
-        "quote": ann["quote"],
-        "quote_original": ann["quote_original"],
-        "note": ann["note"],
-        "note_original": ann["note_original"],
-        "evidence": ann["evidence"],
-        "source_uri": ann.get("source_uri"),
-        "tags": ann["tags"],
-        "type": ann["type"],
-        "score": score,
-        "match_reason": reasons,
-    } for score, ann, reasons in hits]
-    matched_terms = sorted(q_terms & set(index["tokens"])) if q_terms else []
-    has_filters = bool(doc_filter or raw_page_filter is not None or type_filter or required_tags)
-    if results:
-        no_match_reason = None
-    elif not text:
-        no_match_reason = "Empty query."
-    elif mode not in ("tag", "text", "concept", "hybrid"):
-        no_match_reason = f"Unsupported retrieval mode: {mode}."
-    elif has_filters:
-        no_match_reason = "No canonical annotation satisfies all query terms and filters; tag lists use AND."
-    else:
-        no_match_reason = "No annotation carries the requested tag/concept or shares a query term."
-    return {
-        "query_id": qid,
-        "query": text,
-        "mode": mode,
-        "filters": filters,
-        "required_tags": required_tags,
-        "query_terms": sorted(q_terms),
-        "matched_terms": matched_terms,
-        "hits": results,
-        "hit_count": len(results),
-        "no_match": len(results) == 0,
-        "no_match_reason": no_match_reason,
-    }
+                ev_status = "quote_not_found"
 
+        flags = []
+        if page_num is None:
+            flags.append("page_missing")
+        if not quote.strip() and not note.strip():
+            flags.append("empty_content")
+        if ev_status in ("page_quote_mismatch", "quote_not_found", "source_unavailable", "ocr_verified_caveat"):
+            flags.append(ev_status)
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description="Organise and retrieve reading annotations")
-    parser.add_argument("--input", default="/input/case.json")
-    parser.add_argument("--task", default="/input/task.md")
-    parser.add_argument("--out", default="/app/output")
-    parser.add_argument("--stage", default="prepare", choices=("prepare", "finalize"))
-    args = parser.parse_args(argv)
-
-    case_path = Path(args.input)
-    out_dir = Path(args.out)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    case, err = K.load_case(case_path)
-    case_id = K.get_case_id(case) if case else "unknown"
-    if err:
-        K.error_result(out_dir, case, case_id, CHALLENGE_ID, err)
-        print(err)
-        return 2
-    input_dir = case_path.parent
-    synonyms, type_synonyms = load_synonyms()
-    if isinstance(case.get("tag_synonyms"), dict):
-        synonyms = {K.norm_key(k): v for k, v in case["tag_synonyms"].items()}
-    raw_annotations = load_annotations(case, input_dir)
-    result = K.result_skeleton(case_id, CHALLENGE_ID, K.get_contract(case))
-
-    docs, document_conflicts = load_documents(case, input_dir, raw_annotations)
-    annotations = [parse_annotation(raw, i, docs, synonyms, type_synonyms)
-                   for i, raw in enumerate(raw_annotations)]
-    # Disambiguate duplicate ids.
-    seen = Counter()
-    for ann in annotations:
-        seen[ann["annotation_id"]] += 1
-        if seen[ann["annotation_id"]] > 1:
-            ann["annotation_id"] = f"{ann['annotation_id']}#{seen[ann['annotation_id']]}"
-            ann["locator"] = ann["locator"].replace(f"/a{ann['orig_id']}",
-                                                    f"/a{ann['annotation_id']}")
-    groups = deduplicate(annotations)
-    index = build_index(annotations, docs)
-
-    queries = case.get("queries") or case.get("retrieval_queries") or []
-    if not isinstance(queries, list):
-        queries = []
-    results = []
-    for i, query in enumerate(queries):
-        item = search(query, annotations, index, synonyms,
-                      int(case.get("retrieval_top_k") or 10), type_synonyms)
-        if not item["query_id"]:
-            item["query_id"] = f"Q{i + 1:03d}"
-        results.append(item)
-    index["queries"] = [{k: v for k, v in r.items() if k != "hits"} for r in results]
-
-    # Tag map: every raw tag occurrence -> normalized tag.
-    tag_rows = []
-    for ann in annotations:
-        for raw in ann["tags_raw"]:
-            norm = normalize_tag(raw, synonyms)
-            if not norm:
-                continue
-            tag_rows.append({"annotation_id": ann["annotation_id"], "raw_tag": raw,
-                             "normalized_tag": norm,
-                             "basis": "synonym" if str(raw).lower().strip() != norm else "normalized"})
-    tag_counts = Counter(r["normalized_tag"] for r in tag_rows)
-    tag_rows.sort(key=lambda r: (-tag_counts[r["normalized_tag"]], r["normalized_tag"], r["annotation_id"]))
-    K.write_csv(out_dir / "tag-map.csv", tag_rows,
-                ["annotation_id", "raw_tag", "normalized_tag", "basis"])
-
-    dedup_rows = []
-    for group in groups:
-        dedup_rows.append({
-            "annotation_group": group["annotation_group"],
-            "canonical_id": group["canonical_id"],
-            "member_ids": group["member_ids"],
-            "basis": group["basis"],
-            "reason": group["reason"],
+        normalized.append({
+            "annotation_id": aid,
+            "document_id": doc_ref,
+            "canonical_document_id": canon_doc_id,
+            "file_id": doc_obj["file_id"] if doc_obj else None,
+            "document_version": doc_ver,
+            "page": page_num,
+            "page_label": page_label,
+            "matched_source_page": matched_page,
+            "anchor_status": anchor_status,
+            "evidence_status": ev_status,
+            "type": atype,
+            "color": color,
+            "bbox": bbox,
+            "sort_index": src.get("annotationSortIndex") or src.get("sort_index"),
+            "quote": quote,
+            "note": note,
+            "tags": norm_tags[:12],
+            "author": src.get("author") or "",
+            "created_at": src.get("created_at") or "",
+            "source_carrier": src.get("source") or "export",
+            "flags": flags,
+            "duplicate_of": None,
         })
-    K.write_csv(out_dir / "dedup.csv", dedup_rows,
-                ["annotation_group", "canonical_id", "member_ids", "basis", "reason"])
 
-    K.write_json(out_dir / "annotations.normalized.json", {
-        "case_id": case_id,
-        "annotations": annotations,
-        "documents": list(docs.values()),
-        "document_conflicts": document_conflicts,
-        "duplicate_groups": groups,
-    })
-    K.write_json(out_dir / "index.json", index)
-
-    retrieval_rows = []
-    for res in results:
-        if not res["hits"]:
-            retrieval_rows.append({
-                "query_id": res["query_id"], "query": res["query"], "mode": res["mode"],
-                "annotation_id": None, "document_id": None, "page": None,
-                "locator": None, "quote": None, "tags": None, "score": 0,
-                "match_reason": "no_match", "no_match": True,
-            })
-        for hit in res["hits"]:
-            retrieval_rows.append({
-                "query_id": res["query_id"], "query": res["query"], "mode": res["mode"],
-                "annotation_id": hit["annotation_id"],
-                "document_id": hit["canonical_document_id"],
-                "page": hit["page"], "locator": hit["locator"],
-                "quote": hit["quote"], "quote_original": hit["quote_original"],
-                "source_excerpt": hit["evidence"].get("source_excerpt"),
-                "evidence_status": hit["evidence"].get("status"),
-                "source_uri": hit.get("source_uri"),
-                "tags": hit["tags"], "score": hit["score"],
-                "match_reason": "; ".join(hit["match_reason"]), "no_match": False,
-            })
-    K.write_csv(out_dir / "retrieval.csv", retrieval_rows,
-                ["query_id", "query", "mode", "annotation_id", "document_id", "page",
-                 "locator", "quote", "quote_original", "source_excerpt", "evidence_status",
-                 "source_uri", "tags", "score", "match_reason", "no_match"])
-
-    lines = [f"# Annotation index and retrieval — {case_id}", "",
-             f"Annotations: {len(annotations)}; duplicate groups: {len(groups)}; "
-             f"tags: {len(tag_counts)}; concepts: {len(index['concepts'])}.", "",
-             "## Queries", ""]
-    for res in results:
-        lines.append(f"### {res['query_id']} · {res['query']} (`{res['mode']}`)")
-        if res["no_match"]:
-            lines.append("")
-            lines.append("`no_match` — " + res["no_match_reason"])
-            lines.append("")
+    # Conservative deduplication: same canonical copy + same non-null page + same type + non-empty content hash
+    buckets = defaultdict(list)
+    for a in normalized:
+        if a["page"] is None or "empty_content" in a["flags"]:
             continue
-        lines.append("")
-        lines.append(K.md_table(res["hits"],
-                                ["annotation_id", "canonical_document_id", "page",
-                                 "locator", "quote_original", "match_reason", "score"],
-                                ["ID", "Document", "Page", "Locator", "Original quote",
-                                 "Match reason", "Score"]))
-        lines.append("")
-    lines += ["## Tag map (top 30)", "",
-              K.md_table(tag_rows[:30], ["normalized_tag", "raw_tag", "annotation_id"],
-                         ["Normalised", "Raw", "Annotation"]), "",
-              "## Limits", "",
-              "- Page anchors come from supplied metadata; a missing page is flagged, not guessed.",
-              "- Duplicate detection uses document copy + page + type + text; different pages are never merged.",
-              "- Concept clusters are tag co-occurrence, not a semantic ontology.",
-              "- Retrieval is lexical + tag matching; no embeddings or external service."]
-    K.write_text(out_dir / "retrieval.md", "\n".join(lines))
+        content_sig = norm_ws(a["quote"] or a["note"]).lower()
+        key = (a["canonical_document_id"], a["document_version"], a["page"], a["type"], hashlib.sha256(content_sig.encode("utf-8")).hexdigest()[:16])
+        buckets[key].append(a)
 
-    page_missing = [a["annotation_id"] for a in annotations if a["page"] is None]
-    unknown_docs = sorted({a["document_id"] for a in annotations
-                           if not docs.get(a["document_id"], {}).get("declared", False)})
-    no_match = [r["query_id"] for r in results if r["no_match"]]
-    evidence_issues = [a["annotation_id"] for a in annotations
-                       if a["evidence"]["status"] in ("not_found", "matched_document_page_mismatch")]
-    empty_content = [a["annotation_id"] for a in annotations if "empty_content" in a["flags"]]
-    status = "empty" if not raw_annotations else "ok"
-    if raw_annotations and (page_missing or unknown_docs or no_match or evidence_issues or document_conflicts):
-        status = "partial"
+    dup_groups = []
+    gseq = 0
+    for key, grp in buckets.items():
+        if len(grp) <= 1:
+            continue
+        gseq += 1
+        gid = f"AG{gseq:03d}"
+        grp_sorted = sorted(grp, key=lambda x: x["annotation_id"])
+        canon = grp_sorted[0]
+        # Union tags onto canonical record
+        merged_tags = list(canon["tags"])
+        for dup in grp_sorted[1:]:
+            dup["duplicate_of"] = canon["annotation_id"]
+            for t in dup["tags"]:
+                if t not in merged_tags:
+                    merged_tags.append(t)
+        canon["tags"] = merged_tags[:12]
+        dup_groups.append({
+            "group_id": gid,
+            "canonical_id": canon["annotation_id"],
+            "member_ids": [x["annotation_id"] for x in grp_sorted],
+            "document_id": canon["canonical_document_id"],
+            "page": canon["page"],
+            "type": canon["type"],
+        })
 
-    counts = {
-        "annotations": len(annotations),
-        "unique_annotations": len(annotations) - sum(len(g["member_ids"]) - 1 for g in groups),
-        "duplicate_groups": len(groups),
-        "duplicate_annotations": sum(len(g["member_ids"]) - 1 for g in groups),
-        "documents": len(docs),
-        "document_conflicts": len(document_conflicts),
-        "tags": len(tag_counts),
-        "concepts": len(index["concepts"]),
-        "queries": len(results),
-        "queries_with_hits": sum(1 for r in results if not r["no_match"]),
-        "no_match": len(no_match),
-        "page_missing": len(page_missing),
-        "unknown_documents": len(unknown_docs),
-        "evidence_matched": sum(1 for a in annotations
-                                if a["evidence"]["status"] in ("matched_document", "matched_page")),
-        "evidence_issues": len(evidence_issues),
-        "empty_content": len(empty_content),
-    }
-    result.update({
-        "status": status,
+    return docs, doc_conflicts, normalized, dup_groups, tag_map_rows
+
+
+def build_concepts(canonical_anns: list[dict]) -> list[dict]:
+    tag_docs = defaultdict(set)
+    for a in canonical_anns:
+        for t in a.get("tags") or []:
+            tag_docs[t].add(a["annotation_id"])
+    tags = sorted(tag_docs.keys())
+    adj = defaultdict(list)
+    edges = []
+    for i in range(len(tags)):
+        for j in range(i + 1, len(tags)):
+            t1, t2 = tags[i], tags[j]
+            inter = tag_docs[t1] & tag_docs[t2]
+            if not inter:
+                continue
+            jacc = len(inter) / len(tag_docs[t1] | tag_docs[t2])
+            if jacc >= 0.34:
+                adj[t1].append(t2)
+                adj[t2].append(t1)
+                edges.append({"tag_a": t1, "tag_b": t2, "cooccurrence": len(inter), "jaccard": round(jacc, 3)})
+
+    visited = set()
+    concepts = []
+    cseq = 0
+    for t in tags:
+        if t in visited:
+            continue
+        comp = []
+        q = [t]
+        visited.add(t)
+        while q:
+            cur = q.pop()
+            comp.append(cur)
+            for nb in adj[cur]:
+                if nb not in visited:
+                    visited.add(nb)
+                    q.append(nb)
+        cseq += 1
+        comp_sorted = sorted(comp, key=lambda x: (-len(tag_docs[x]), x))
+        ann_ids = sorted(set().union(*(tag_docs[x] for x in comp_sorted)))
+        concepts.append({
+            "concept_id": f"C{cseq:03d}",
+            "label": comp_sorted[0],
+            "tags": comp_sorted,
+            "annotation_ids": ann_ids,
+            "relation_basis": [e for e in edges if e["tag_a"] in comp_sorted and e["tag_b"] in comp_sorted],
+        })
+    return concepts
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="Annotation extraction, distillation, linking and retrieval")
+    ap.add_argument("--input", default="/input")
+    ap.add_argument("--work", default="/app/work")
+    ap.add_argument("--out", default="/app/output")
+    ap.add_argument("--stage", default="finalize", choices=("extract", "prepare", "finalize"))
+    ap.add_argument("--notes-plan", default=None)
+    ap.add_argument("--task", default=None)
+    args = ap.parse_args(argv)
+
+    in_arg = Path(args.input)
+    input_dir = in_arg.parent if in_arg.is_file() else in_arg
+    work_dir = Path(args.work)
+    out_dir = Path(args.out)
+    work_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    inv_path = work_dir / "inventory.json"
+    if not inv_path.exists():
+        INTAKE.run_intake(input_dir, work_dir, out_dir, CHALLENGE_ID)
+    inventory = json.loads(inv_path.read_text(encoding="utf-8"))
+    case_path = input_dir / "case.json"
+    case = json.loads(case_path.read_text(encoding="utf-8-sig")) if case_path.exists() else {}
+    case_id = inventory.get("case_id", "unknown")
+    contract = inventory.get("output_contract", {"raw": None, "fields": {}})
+
+    docs, doc_conflicts, annotations, dup_groups, tag_map_rows = process_annotations(input_dir, work_dir, case, inventory)
+    canonical_anns = [a for a in annotations if not a.get("duplicate_of")]
+    concepts = build_concepts(canonical_anns)
+
+    INTAKE.atomic_write_json(work_dir / "extracted_summary.json", {
+        "case_id": case_id,
+        "documents": docs,
+        "document_conflicts": doc_conflicts,
+        "total_annotations": len(annotations),
+        "canonical_annotations": len(canonical_anns),
+        "duplicate_groups": dup_groups,
         "annotations": annotations,
-        "documents": list(docs.values()),
-        "document_conflicts": document_conflicts,
-        "duplicate_groups": groups,
-        "index": {
-            "by_tag": index["by_tag"], "by_document": index["by_document"],
-            "by_page": index["by_page"], "by_type": index["by_type"],
-            "concepts": index["concepts"], "tag_counts": index["tag_counts"],
-            "token_count": len(index["tokens"]),
-        },
-        "queries": results,
-        "tag_map": tag_rows,
-        "counts": counts,
-        "missing": (["annotations"] if not raw_annotations else []) +
-                   [f"page:{aid}" for aid in page_missing],
-        "outputs": {"annotations": "annotations.normalized.json",
-                    "index": "index.json", "retrieval": "retrieval.csv",
-                    "tag_map": "tag-map.csv", "dedup": "dedup.csv"},
     })
-    result["evidence"] = [
-        {"claim": f"{len(annotations)} annotations parsed", "source": "annotations.normalized.json",
-         "locator": "annotations[].annotation_id"},
-        {"claim": f"{len(groups)} duplicate groups", "source": "dedup.csv",
-         "locator": "each annotation_group row"},
-        {"claim": "retrieval hits preserve page anchors", "source": "retrieval.csv",
-         "locator": "rows locator/page"},
-    ]
-    if not raw_annotations:
-        result["uncertainty"].append(
-            "No annotation records were supplied; all indexes are empty and every query is no_match.")
-    if page_missing:
-        result["uncertainty"].append(f"{len(page_missing)} annotation(s) have no page anchor: {page_missing}")
-    if unknown_docs:
-        result["uncertainty"].append(f"Annotations reference document ids not declared in case.json: {unknown_docs}")
-    if document_conflicts:
-        result["uncertainty"].append(
-            f"{len(document_conflicts)} repeated document_id declaration(s) need distinct version ids; "
-            "the last declaration was retained and earlier metadata is in document_conflicts.")
-    if evidence_issues:
-        result["uncertainty"].append(
-            f"{len(evidence_issues)} quote(s) were not verified at the supplied source/page: {evidence_issues}")
-    if empty_content:
-        result["uncertainty"].append(f"Annotations with empty quote and note: {empty_content}")
-    if no_match:
-        result["uncertainty"].append(f"{len(no_match)} query/queries returned no match: {no_match}")
-    result["summary"] = (
-        "No annotation records were supplied; empty indexes and explicit no_match responses were written."
-        if not raw_annotations else
-        f"Parsed {len(annotations)} annotations across {len(docs)} documents; normalised "
-        f"{len(tag_counts)} tags, found {len(groups)} duplicate groups, built a tag/text/"
-        f"concept index and ran {len(results)} queries ({len(no_match)} no-match).")
-    if args.stage == "finalize":
-        K.add_change(result, "finalize")
+    shutil.copy2(Path(__file__).resolve().parent / "query_annotations.py", out_dir / "query_annotations.py")
 
-    K.finalize(result, out_dir, case, input_dir,
-               artifacts=[(out_dir / "annotations.normalized.json", "annotations"),
-                          (out_dir / "index.json", "index"),
-                          (out_dir / "retrieval.csv", "retrieval"),
-                          (out_dir / "tag-map.csv", "tag-map"),
-                          (out_dir / "dedup.csv", "dedup"),
-                          (out_dir / "retrieval.md", "report")],
-               summary=result["summary"],
-               alias_map={"annotations": "annotations", "index": "index",
-                          "retrieval": "queries", "tag_map": "tag_map",
-                          "duplicate_groups": "duplicate_groups"})
-    print(json.dumps({"status": status, "annotations": len(annotations),
-                      "queries": len(results), "no_match": len(no_match),
-                      "out": str(out_dir)}, ensure_ascii=False))
+    if args.stage == "extract":
+        print(json.dumps({"ok": True, "stage": "extract", "total_annotations": len(annotations), "canonical": len(canonical_anns), "duplicate_groups": len(dup_groups)}, ensure_ascii=False, indent=2))
+        return 0
+
+    plan_path = Path(args.notes_plan) if args.notes_plan else (work_dir / "notes_plan.json")
+    notes_plan = json.loads(plan_path.read_text(encoding="utf-8")) if plan_path.exists() else {}
+    used_agent_plan = bool(notes_plan)
+
+    structured_notes = notes_plan.get("structured_notes") if isinstance(notes_plan.get("structured_notes"), list) else []
+    if not structured_notes:
+        # Deterministic fallback structured notes from canonical annotations
+        for idx, a in enumerate(canonical_anns, 1):
+            structured_notes.append({
+                "note_id": f"N{idx:03d}",
+                "category": "open_doubt" if "?" in (a.get("note") or "") else "reusable_takeaway",
+                "title": (a.get("note") or a.get("quote") or a["annotation_id"])[:72],
+                "claim": a.get("note") or a.get("quote") or "",
+                "annotation_ids": [a["annotation_id"]],
+                "document_id": a["canonical_document_id"],
+                "document_version": a["document_version"],
+                "evidence": [{"file_id": a.get("file_id"), "page": a.get("page"), "quote": a.get("quote") or ""}] if a.get("quote") else [],
+                "tags": a.get("tags") or [],
+                "entities": [],
+                "confidence": 0.65,
+            })
+
+    knowledge_links = notes_plan.get("knowledge_links") if isinstance(notes_plan.get("knowledge_links"), list) else []
+
+    index_obj = {
+        "schema": "annotation-knowledge-index/v2",
+        "generated_at": now_iso(),
+        "canonical_annotations": canonical_anns,
+        "structured_notes": structured_notes,
+        "concepts": concepts,
+        "knowledge_links": knowledge_links,
+    }
+    INTAKE.atomic_write_json(out_dir / "annotation_index.json", index_obj)
+    INTAKE.atomic_write_json(out_dir / "annotations_normalized.json", annotations)
+    INTAKE.atomic_write_json(out_dir / "structured_notes.json", structured_notes)
+    INTAKE.atomic_write_json(out_dir / "knowledge_graph.json", {"concepts": concepts, "links": knowledge_links})
+
+    # Execute supplied queries deterministically via QA.query_store
+    raw_queries = case.get("queries") or case.get("questions") or []
+    query_results = []
+    retrieval_csv_rows = []
+    for idx, q in enumerate(raw_queries, 1):
+        if isinstance(q, str):
+            qid, qtext, qtags, qdoc, qtype, qpage = f"Q{idx:03d}", q, [], None, None, None
+        elif isinstance(q, dict):
+            qid = str(q.get("id") or q.get("query_id") or f"Q{idx:03d}")
+            qtext = str(q.get("query") or q.get("text") or q.get("question") or "")
+            qtags = q.get("tags") if isinstance(q.get("tags"), list) else ([q["tag"]] if q.get("tag") else [])
+            qdoc = q.get("document_id")
+            qtype = q.get("type")
+            qpage = q.get("page")
+        else:
+            continue
+        qres = QA.query_store(index_obj, text=qtext, tags=qtags, document_id=qdoc, ann_type=qtype, page=qpage)
+        qres["query_id"] = qid
+        query_results.append(qres)
+        if qres["no_match"]:
+            retrieval_csv_rows.append({"query_id": qid, "hit_id": "", "kind": "no_match", "score": 0, "document_id": "", "page": "", "quote": "", "note": qres["no_match_reason"]})
+        else:
+            for h in qres["annotation_hits"]:
+                retrieval_csv_rows.append({"query_id": qid, "hit_id": h["id"], "kind": "annotation", "score": h["score"], "document_id": h["document_id"], "page": h["page"], "quote": h["quote"], "note": h["note"]})
+            for h in qres["note_hits"]:
+                retrieval_csv_rows.append({"query_id": qid, "hit_id": h["id"], "kind": "structured_note", "score": h["score"], "document_id": h["document_id"], "page": "", "quote": "", "note": h["claim"]})
+
+    write_csv(out_dir / "manifest_6dim.csv", docs, ["document_id", "file_id", "rel_path", "file_type", "title", "version", "canonical_document_id", "permissions_octal", "readable", "extraction_method", "source_origin", "sha256"])
+    write_csv(out_dir / "tag_map.csv", tag_map_rows, ["annotation_id", "raw_tag", "normalized_tag"])
+    write_csv(out_dir / "dedup.csv", dup_groups, ["group_id", "canonical_id", "member_ids", "document_id", "page", "type"])
+    write_csv(out_dir / "retrieval.csv", retrieval_csv_rows, ["query_id", "hit_id", "kind", "score", "document_id", "page", "quote", "note"])
+
+    flagged_count = sum(1 for a in annotations if a["flags"])
+    status_val = "empty" if not annotations else ("ok" if (used_agent_plan and not doc_conflicts and flagged_count == 0) else "partial")
+    uncertainty = list(notes_plan.get("uncertainty") or [])
+    for dc in doc_conflicts:
+        uncertainty.append({"kind": "document_id_conflict", "detail": dc["detail"]})
+    if flagged_count:
+        uncertainty.append({"kind": "anchor_or_source_flags", "detail": f"{flagged_count} annotation(s) have page_missing, page_quote_mismatch, quote_not_found, or source_unavailable flags."})
+
+    result = {
+        "case_id": case_id,
+        "challenge_id": CHALLENGE_ID,
+        "skill_version": VERSION,
+        "status": status_val,
+        "summary": (
+            f"Extracted {len(annotations)} annotations ({len(canonical_anns)} canonical, {len(dup_groups)} duplicate group(s)) "
+            f"across {len(docs)} documents; distilled {len(structured_notes)} structured note(s), {len(concepts)} concept cluster(s), "
+            f"{len(knowledge_links)} explainable link(s), and executed {len(query_results)} retrieval query/queries with query_annotations.py CLI."
+        ),
+        "counts": {
+            "documents": len(docs),
+            "annotations_total": len(annotations),
+            "canonical_annotations": len(canonical_anns),
+            "duplicate_groups": len(dup_groups),
+            "flagged_annotations": flagged_count,
+            "structured_notes": len(structured_notes),
+            "concepts": len(concepts),
+            "knowledge_links": len(knowledge_links),
+            "queries": len(query_results),
+        },
+        "manifest_6dim": docs,
+        "document_conflicts": doc_conflicts,
+        "annotations": annotations,
+        "duplicate_groups": dup_groups,
+        "structured_notes": structured_notes,
+        "knowledge_graph": {"concepts": concepts, "links": knowledge_links},
+        "queries": query_results,
+        "retrieval_cli": "query_annotations.py",
+        "operations_log": "operations.jsonl",
+        "sources": inventory.get("files", []),
+        "uncertainty": uncertainty,
+        "change_records": [{"timestamp": now_iso(), "action": "finalize_annotations_and_notes", "used_agent_plan": used_agent_plan}],
+        "output_contract": contract.get("raw"),
+    }
+
+    overrides = notes_plan.get("contract_overrides") or {}
+    if isinstance(overrides, dict):
+        for k, v in overrides.items():
+            result[k] = v
+    for fk, fmeta in (contract.get("fields") or {}).items():
+        if fk not in result:
+            result[fk] = INTAKE.default_value_for_type(fmeta.get("type"))
+
+    INTAKE.atomic_write_json(out_dir / "result.json", result)
+
+    md = [
+        f"# Annotation Distillation & Retrieval Report — `{case_id}`",
+        "",
+        f"- **Status**: `{status_val}` | **Annotations**: {len(annotations)} ({len(canonical_anns)} canonical) | **Structured Notes**: {len(structured_notes)} | **Queries**: {len(query_results)}",
+        "- **Standalone Retrieval CLI**: `python3 query_annotations.py --index annotation_index.json --text \"<terms>\"`",
+        "",
+        "## Structured Research Notes",
+    ]
+    for n in structured_notes:
+        md.append(f"- **`{n.get('note_id')}` [{n.get('category')}]** {n.get('title')}: {n.get('claim')} (annotations: `{', '.join(n.get('annotation_ids') or [])}`)")
+    if query_results:
+        md.extend(["", "## Query Retrieval Results"])
+        for qr in query_results:
+            md.append(f"- **`{qr['query_id']}`**: `no_match={qr['no_match']}` | annotation_hits={len(qr['annotation_hits'])} | note_hits={len(qr['note_hits'])}")
+    INTAKE.atomic_write_text(out_dir / "retrieval.md", "\n".join(md))
+
+    print(json.dumps({"ok": True, "case_id": case_id, "status": status_val, "counts": result["counts"]}, ensure_ascii=False, indent=2))
     return 0
 
 

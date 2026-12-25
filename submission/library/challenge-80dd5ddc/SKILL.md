@@ -1,258 +1,131 @@
 ---
-name: source-linked-library-qa
-description: Answer questions over a finite research library with sentence-level provenance — every answer sentence carries a source_id plus a page/section/paragraph/sentence locator and a verbatim quote, answers are built only from supplied documents, superseded versions are handled explicitly, conflicts are shown rather than resolved silently, and absent evidence yields not_in_library instead of a guess. Use for knowledge-base QA, evidence tracing, document-version-aware retrieval and citation-grounded literature questions. Triggers include 科研知识库问答, 带来源引用的问答, 证据回链, 段落定位, 版本引用, not_in_library, source-linked QA, grounded QA, citation locator.
+name: versioned-kb-qa-engine
+description: Build a 6-dimension audited research knowledge base (file types, metadata, directory hierarchy, byte/content duplicates, version lineage & administrative notes, POSIX permissions & provenance), generate a paragraph-and-line indexed search store plus a standalone runnable search_kb.py CLI, answer multi-file research questions with sentence-level verbatim quotes and exact file/version/page/section/paragraph/line back-links, enforce strict version routing (canonical latest vs explicit historical version), surface conflicts transparently without silent adjudication, and abstain honestly with not_in_library when evidence is absent or access-restricted. Triggers include 科研知识库问答, 带来源引用的问答, 证据回链, 段落定位, 版本引用, 不确定性提示, not_in_library, versioned KB QA, source-linked QA, grounded QA, citation locator.
 ---
 
-# Source-linked QA over a research library
+# Versioned & Paragraph-Cited Research Knowledge Base QA Engine
 
-A deterministic, extractive QA pass. The answer sentence **is** a sentence from
-the library, paired with its `source_id`, locator and verbatim quote. If no
-sentence covers the question, the answer is `not_in_library` with the missing
-terms and the closest documents — never a plausible guess.
+An agent-assisted, forensic-grounded QA Skill over finite multi-document research libraries. It combines **one-shot forensic intake across all 6 library governance dimensions**, a **standalone runnable `search_kb.py` CLI** (delivered directly in `/app/output/search_kb.py` alongside `kb_index.json`), **DeepSeek semantic reading & synthesis strictly anchored to verbatim passage quotes**, **explicit version & conflict governance**, and **independent verbatim-quote auditing**.
 
-Evaluator entry points: `/skills/weekly-skill/scripts/run.py`, `/skills/weekly-skill/scripts/validate.py`, and `/skills/weekly-skill/scripts/selftest.py`.
-
-## When to use
-
-Use when the task provides a set of documents (or document records) and questions
-and asks for:
-
-- answers whose claims can be traced to a file, version and paragraph;
-- explicit `not_in_library` when the library has no support;
-- citation-grounded literature or protocol Q&A;
-- version-aware answers (use the latest protocol, or an explicitly requested vN);
-- a conflict report when two supplied documents disagree.
-
-Do not use for: live web search, open-domain questions, summarising a whole
-library, or deciding which of two conflicting studies is scientifically correct.
-This Skill reports the conflict; it does not adjudicate it.
-
-## Inputs
-
-| Path | Required | Content |
-|---|---|---|
-| `/input/case.json` | yes | `case_id`, `documents[]` or `files[]`, `questions[]`, optional `output_contract` |
-| `/input/task.md` | no | instructions |
-| files under `/input/**` | yes/optional | document text (`md`, `txt`, `csv`, `json`, `pdf` with optional `pypdf`, `docx`) |
-
-Document record fields: `document_id`/`id`, `path`, `title`, `version`, inline
-`text`/`content`, `authors`, `year`, `doi`. If no `documents` container exists,
-every readable file under `/input` becomes a document with a generated id.
-
-Question records: a string or `{id, question}`. Output ids are the supplied `id`
-or `Q001`, `Q002`, ... in input order.
-
-Schema variability is handled in `load_documents` and the question loader; a
-missing field stays `null`.
-
-## Outputs
-
-| File | Purpose |
-|---|---|
-| `result.json` | answers, per-sentence citations, conflicts, documents, version groups, counts, uncertainty, contract echo |
-| `answers.md` | human-readable Q&A with quoted evidence and locators |
-| `evidence.csv` | one row per cited sentence: question, source, locator, quote, support, confidence |
-| `index.json` | document text, hashes, block counts, version groups, top postings |
-
-Every answer sentence in `result.json` has:
-
-```json
-{"text": "...", "source_id": "D001",
- "locator": "D001#p2/§Results/¶3/s1",
- "quote": "verbatim sentence from the source",
- "evidence_id": "Q1-E001", "support": "direct", "confidence": 0.82}
-```
-
-## Workflow
+## Core Execution Workflow (Follow in Exact Order)
 
 ```bash
 SKILL_DIR=/skills/weekly-skill
 ```
 
-### 1. Build the index and baseline answers
+### Step 1: One-Shot Forensic Intake & Paragraph/Version Index Build
 
 ```bash
-python /skills/weekly-skill/scripts/run.py \
-  --input /input/case.json --task /input/task.md \
-  --out /app/output --stage prepare
+python3 "$SKILL_DIR/scripts/intake.py" \
+  --input /input --work /app/work --out /app/output \
+  --challenge-id challenge-80dd5ddc intake
+
+python3 "$SKILL_DIR/scripts/run.py" \
+  --input /input --work /app/work --out /app/output --stage index
 ```
 
-The baseline is extractive and deterministic: retrieve, threshold, quote, cite.
-It writes a complete `result.json` even if no agent step is possible.
+This single sequence:
+1. Scans EVERY file under `/input/` (PDF via PyMuPDF/pdftotext/pypdf + OCR fallback, DOCX/XLSX, MD/TXT/CSV/JSON), hashing SHA-256, checking POSIX permissions/readability, detecting byte-duplicates, and extracting `[P###:L####]` numbered text.
+2. Parses `case.json` + `task.md` + `output_contract` and writes `/app/work/briefing.md`.
+3. Segments every readable document into **page / section / paragraph / sentence blocks**, detects version chains (`v1`/`v2`/superseded notes), writes `/app/output/kb_index.json` and `/app/output/manifest_6dim.json`, and installs the standalone runnable **`/app/output/search_kb.py`** CLI!
 
-### 2. Review the answers and conflicts
+### Step 2: Inspect the Briefing, Questions & Retrieve Evidence via `search_kb.py`
 
-Read `/app/output/answers.md`. For each question check:
+Read `/app/work/briefing.md` and `/input/case.json` (and `/input/task.md` if present). For small libraries (<= 15 files), inspect all text directly in one turn:
+```bash
+python3 "$SKILL_DIR/scripts/intake.py" --work /app/work dump --max-chars 5000
+```
+And run targeted version-aware queries using the generated CLI:
+```bash
+python3 /app/output/search_kb.py --index /app/output/kb_index.json --query "<question terms>" --top-k 8
+python3 /app/output/search_kb.py --index /app/output/kb_index.json --query "<v1 question>" --version v1 --include-superseded
+```
 
-- does the quoted sentence actually answer the question?
-- is it from the right document version?
-- are two sources in conflict, and is that shown?
+### Step 3: Write Verbatim-Anchored Semantic Answers (`/app/work/qa_plan.json`)
 
-If a better extract is needed, write `/app/work/answers.json`:
+Write `/app/work/qa_plan.json` with a complete, auditable entry for EVERY question in the case:
 
 ```json
-{"answers": [
-  {"question_id": "Q6",
-   "answer_sentences": [
-     {"text": "CO2 was measured with a LI-870 analyzer.",
-      "source_id": "results",
-      "locator": "results#p1/§Results/¶2/s1",
-      "quote": "CO2 was measured with a LI-870 analyzer."}]}
-]}
+{
+  "case_id": "<exact case_id from /input/case.json>",
+  "version_overrides": [
+    {"file_id": "F002", "work_id": "protocol", "version": "v1", "status": "superseded", "superseded_by": "F003", "basis": "Admin version note states v2 replaces v1"}
+  ],
+  "answers": [
+    {
+      "question_id": "Q1",
+      "question": "<exact question text>",
+      "answer_status": "answered_verified | partial_or_restricted | conflicting_evidence | not_in_library",
+      "answer_summary": "<concise synthesized answer strictly supported by cited sentences>",
+      "version_scope": "latest_canonical | explicit_historical(v1) | multi_version_comparison",
+      "version_note": "<explicit note if a superseded version was excluded or explicitly queried>",
+      "citations": [
+        {
+          "evidence_id": "Q1-E1",
+          "file_id": "F003",
+          "rel_path": "docs/protocol_v2.md",
+          "version": "v2",
+          "page": 1,
+          "section": "Methods",
+          "paragraph": 2,
+          "line_start": 14,
+          "line_end": 16,
+          "locator": "F003#v2/p1/§Methods/¶2/L14-L16",
+          "quote": "<EXACT verbatim substring from text_cache>",
+          "support_role": "direct_support | conflicting_side_a | conflicting_side_b | access_note"
+        }
+      ],
+      "conflicts": [
+        {
+          "conflict_id": "CF001",
+          "description": "<exact numerical or polarity disagreement between two sources>",
+          "evidence_ids": ["Q1-E1", "Q1-E2"],
+          "resolution": "unresolved_reported_both_sides"
+        }
+      ],
+      "missing_or_restricted": "<what evidence is missing or permission-blocked; required when not_in_library or partial_or_restricted>",
+      "confidence": 0.88,
+      "confidence_basis": ["Exact match in canonical v2 protocol with verified verbatim quote"]
+    }
+  ],
+  "contract_overrides": {
+    "<any extra top-level key required by output_contract>": "<exact typed value>"
+  },
+  "uncertainty": []
+}
 ```
 
-The agent may only quote existing text at an existing locator. The validator in
-`run.py` re-checks `source_id`, locator and verbatim quote before accepting; a
-bad sentence rejects the whole answer and keeps the baseline.
+**Mandatory QA & Evidence Rules:**
+1. **Zero Hallucination / Strict Abstention**: If the knowledge base truly lacks evidence to answer a question, set `answer_status: "not_in_library"`, `citations: []`, `confidence: 0.0`, and explicitly list what concepts/data are absent and which files/versions were checked. NEVER invent plausible facts from general knowledge!
+2. **Every Claim Anchored Verbatim**: Every factual assertion in `answer_summary` MUST map to a `citations[]` item whose `quote` appears **verbatim** in `/app/work/text_cache/<file_id>.txt` with accurate `file_id`, `version`, `page`, `section`, `paragraph`, and `line_start..line_end`.
+3. **Version Discipline**: Default to the latest canonical version (explicitly noting excluded superseded versions in `version_note`). Only cite a superseded version when the question explicitly asks for that historical version or a version comparison, and clearly label it as superseded.
+4. **Conflict Transparency**: When two credible sources disagree (e.g., incompatible numbers or opposite findings), set `answer_status: "conflicting_evidence"`, quote BOTH sides verbatim with locators, record a `CF###` conflict entry, and NEVER silently pick one side.
+5. **Permission & Unreadable Source Disclosure**: If a relevant file is permission-restricted, encrypted, or has no text layer, set `answer_status: "partial_or_restricted"` (or `not_in_library`), explain the exact access failure, and never pretend the file was read.
+6. **100% `output_contract` Compliance**: Populate every key declared in `/input/case.json`'s `output_contract` via `contract_overrides` or standard fields.
 
-### 3. Finalize
+### Step 4: Finalize Deliverables & Independent Audit
 
 ```bash
-python /skills/weekly-skill/scripts/run.py \
-  --input /input/case.json --task /input/task.md \
-  --out /app/output --stage finalize --answers /app/work/answers.json
+python3 "$SKILL_DIR/scripts/run.py" \
+  --input /input --work /app/work --out /app/output \
+  --stage finalize --qa-plan /app/work/qa_plan.json
+
+python3 "$SKILL_DIR/scripts/validate.py" \
+  --input /input --work /app/work --out /app/output
 ```
 
-### 4. Validate independently
+Outputs under `/app/output/`:
+- `result.json` (all `output_contract` keys + `answers`, `manifest_6dim`, `version_groups`, `conflicts`, `counts`, `uncertainty`, `sources`)
+- `manifest_6dim.json` & `manifest_6dim.csv` (all 6 required governance dimensions)
+- `kb_index.json` & standalone runnable **`search_kb.py`** CLI
+- `answers.md` (readable Q&A with inline `[locator]` citations, conflict callouts, and uncertainty tiers)
+- `evidence.csv` (flat auditable citation table)
+- `operations.jsonl` & `audit_report.json`
+
+Fix any errors or quote mismatches flagged by `validate.py` and re-run until `ok: true` with 0 errors.
+
+## Self-Test (Synthetic Fixtures Only)
 
 ```bash
-python /skills/weekly-skill/scripts/validate.py \
-  --input /input/case.json --result /app/output/result.json \
-  --report /app/output/validation.json
+python3 -B "$SKILL_DIR/scripts/selftest.py"
 ```
-
-The validator re-segments `index.json` text, resolves every locator, checks every
-quote is verbatim, checks `evidence.csv` mirrors the answer sentences, and checks
-that `not_in_library` answers carry no citation.
-
-### 5. Self-test
-
-```bash
-python /skills/weekly-skill/scripts/selftest.py
-```
-
-## Method and rubric
-
-### Indexing and locators
-
-- Each document is split into blocks at page markers, headings, blank-line
-  paragraphs and sentence boundaries.
-- Locator format: `<document_id>#p<page>/§<section>/¶<paragraph>/s<sentence>`.
-  `page` starts at 1; a form feed or `[[page N]]` / `--- page N ---` marker
-  advances it; headings set the section; paragraphs are counted within a
-  section; sentences within a paragraph.
-- A block's `text` is the real sentence (whitespace-normalised), with character
-  offsets into the source. The locator is stable for the same document text.
-- If a PDF has no text layer, the document is listed with an extraction error and
-  cannot be cited; it is not silently replaced by metadata.
-
-### Retrieval
-
-- Query terms: Latin words + CJK bigrams, stopwords removed, simple suffix
-  stemming, and numeric tokens kept (so "week 4" and "25 C" matter).
-- Block score: sum over matched terms of `(1 + log tf) × idf`, multiplied by
-  `(0.5 + coverage)`; an exact question-substring bonus is added.
-- `coverage` is the fraction of query terms present in the block.
-- A question is answerable only if the best coverage ≥ 0.45 **and** (coverage ≥
-  0.75 or at least two terms match). This prevents one generic word from
-  producing a confident answer.
-- Up to three evidence blocks are kept: coverage ≥ 0.45 and score ≥ 45% of the
-  top score.
-
-### Version selection
-
-- Documents with a `version` are grouped by the base document id; the highest
-  numeric version is `latest`.
-- A question containing `vN` or `version N` restricts retrieval to that version
-  if it exists.
-- Otherwise only latest versions are searched.
-- If an answer cites a superseded version (possible only with an explicit
-  version question), `version_note` discloses it.
-
-### Answer shape
-
-- **Extractive answer**: each answer sentence is the quoted source sentence.
-  The `answer` field concatenates `[source_id locator] quote` segments.
-- **not_in_library**: no answer sentences, confidence 0, `missing_statement`
-  names the absent concepts, `closest_documents` lists the nearest documents with
-  their best coverage. This is not a claim that the proposition is false.
-- **conflicting_evidence**: when two cited passages from different documents
-  cover the same terms but have opposite polarity or incompatible numbers, both
-  are kept, a `CF###` record is emitted with `resolution: unresolved`, and the
-  answer confidence drops to 0.35.
-- `confidence` is retrieval confidence, not the probability that the statement is
-  true. It is never above 0.95.
-
-### Conflict rule
-
-Two evidence sentences conflict when they come from different sources, their
-term Jaccard overlap is ≥ 0.25, and either:
-
-- one contains a negation cue (`no significant`, `not significant`, `no
-  difference`, `did not`, `没有显著`, `无显著`, `未发现`) and the other a positive
-  cue (`significant`, `increased`, `higher`, `decreased`, `lower`, `显著`,
-  `增加`, `降低`); or
-- both contain numbers and the number sets differ.
-
-The second rule catches incompatible point estimates but can also fire on
-different reporting scales; the conflict is therefore reported, not resolved.
-
-## Failure handling
-
-| Situation | Action |
-|---|---|
-| `case.json` missing/invalid | `status: error`, exit 2 |
-| No documents but questions | every answer `not_in_library`, `partial`; closest list empty |
-| No questions, documents present | `partial`, index built, no QA claimed |
-| Document path missing | document with `error`, `status: partial`; never cited |
-| PDF without text layer / missing `pypdf` | same: indexed as unreadable, not cited |
-| Empty document text | unreadable, not cited |
-| Question has no matching terms | `not_in_library`, missing terms listed |
-| Two documents disagree | both quoted, `CF###`, unresolved |
-| Agent answer quote not verbatim | rejected; baseline kept; uncertainty records why |
-| Agent cites unknown source/locator | rejected; baseline kept |
-| Output contract unknown key | null placeholder + `unmapped` |
-
-## Limits
-
-- Extractive only: it does not paraphrase or synthesise across sentences beyond
-  concatenating quoted evidence.
-- Retrieval is lexical; synonyms not present in the documents or query can cause
-  a false `not_in_library`.
-- `not_in_library` is scoped to the supplied snapshot, not to the world.
-- It does not verify that a source is scientifically correct, retracted, or the
-  latest publisher version unless version metadata is supplied.
-- No web access, database, credentials or hidden benchmark score.
-
-## Minimal example (synthetic — not a formal case answer)
-
-`examples/mini_case.json` has five invented documents (protocol v1/v2, results,
-an outdated summary, lab notes) and six questions. Expected:
-
-- Q1 (jars in the final protocol) → 16, cites `protocol_v2`;
-- Q2 (CO2 increase at week 4) → conflicting `results` (32%, p=0.03) vs `summary`
-  (no significant difference, p=0.21), `CF001` unresolved;
-- Q3 (field validation) → “not validated in the field”, cites `results`/`notes`;
-- Q4 (optimal nitrogen rate) → `not_in_library`;
-- Q5 (protocol v1 jars) → 12, cites `protocol_v1`;
-- Q6 (instrument) → LI-870, cites `results`.
-
-See `examples/expected.md`.
-
-## Files
-
-```
-SKILL.md
-scripts/run.py          index, retrieve, answer, conflict, agent-answer check
-scripts/validate.py     locator/quote/coverage/evidence-table checks
-scripts/selftest.py     synthetic end-to-end test
-scripts/skillkit.py     shared hashing/text/result helpers
-references/method.md
-references/output-contract.md
-references/failure-modes.md
-examples/mini_case.json
-examples/fixtures/library/
-examples/expected.md
-```
-
-Version 1.0.0. Python 3.10+; standard library (`pypdf` optional for PDFs).
