@@ -1,55 +1,24 @@
-# Output contract
+# Output Contract (`ai-53cb5f80` v2.0)
 
-ai-53cb5f80
+## Unified Outer Fields (`/app/output/result.json`)
 
-## Common fields
+- `case_id`: Fixed case identifier (`C01`, `C02`, `C03`, `P01`, or input `case_id`).
+- `result`: Structured main deliverable containing `genre`, `candidate_source`, `strict_binary_only: true`, `no_manuscript_rewrite: true`, `no_candidate_expansion: true`, `counts`, and per-candidate `candidates` judgments.
+- `evidence`: Per-candidate traceable locators (`locator`, `section`, `candidate_quote`, `context_quote`, `basis`).
+- `status`: `ok`, `partial`, `empty`, or `error`.
+- `uncertainties`: Array of explicit boundaries, lock overrides, or missing-context notes.
+- Additional compatibility & audit fields: `decisions`, `decision_table`, `candidates`, `counts`, `scope`, `sources`, `artifacts`, `reproducibility_record`, `output_contract` (verbatim), `contract_compliance` (zero unmapped null keys).
 
-| Field | Type | Meaning |
-|---|---|---|
-| `case_id` | string | copied from `case.json` |
-| `challenge_id` | string | the fixed challenge id |
-| `status` | `ok` / `partial` / `empty` / `error` | honest completion state |
-| `output_contract` | object or null | verbatim copy of the input contract |
-| `summary` | string | what was produced, in one or two sentences |
-| `artifacts` | array | path, kind, note and SHA-256 for every output file |
-| `evidence` | array | claim, source, locator and quote where available |
-| `uncertainty` | array | known limits and unresolved questions |
-| `missing` | array | input fields, citations or sections the author must supply |
-| `sources` | array | input path, hash and `ok`/`missing`/`unreadable` |
-| `change_records` | array | action, version and deterministic timestamp |
-| `validation` | object | `ok`, `errors`, `warnings` |
+## Per-Candidate Decision Schema
 
+Each assigned candidate produces **exactly one** decision object:
 
-## Task-specific fields
-
-- `decisions` is a list of candidate-level records.
-- `counts` reports candidates, decisions and each decision label.
-- `routing` is not used here; this package decides, it does not route.
-- No manuscript field should contain a rewritten draft.
-
-## Status semantics
-
-- `ok`: the requested artifact is complete under the available tools; no known
-  structural error and no unresolved flag.
-- `partial`: a real artifact exists, but a section, target, citation or tool is
-  missing or flagged; `uncertainty` and `missing` explain why.
-- `empty`: no usable input; no content is fabricated.
-- `error`: the input could not be read or the run could not start; no partial
-  artifact is claimed.
-
-## Invariants
-
-1. `output_contract` is copied verbatim, never normalized.
-2. Every artifact path in `artifacts` exists and its SHA-256 matches the file.
-3. Every factual output sentence has an input locator or is marked as a
-   placeholder.
-4. No number, citation, DOI, author or result is invented.
-5. The same input produces the same ordered ids and the same bytes.
-6. A missing optional field is `null` or absent, never a guessed value.
-7. `validate.py` re-reads the input; it does not trust `result.json` alone.
-
-## Contract aliases
-
-Recognized aliases are filled only when the target key is absent. Unknown keys
-become `null` and appear in `contract_compliance.unmapped`. The original
-contract is never mutated.
+- `candidate_id` / `id`: Exact input candidate ID.
+- `verdict` / `judgment`: `"应修改"` or `"应保留"`.
+- `binary_verdict`: `"revise"` or `"keep"`.
+- `observed_features` / `observed_feature`: Plain-language description of surface patterns.
+- `context_function`: Functional role in the local paragraph and manuscript genre.
+- `locator` / `paragraph_id` / `section`: Exact source location.
+- `evidence` / `traceable_evidence`: Verbatim quote and contextual evidence from the manuscript.
+- `protected_elements`: Definitions, conditions, method steps, negations, data, or boundaries that must not be lost.
+- `handling_direction`: Actionable editorial guidance without rewriting manuscript prose.

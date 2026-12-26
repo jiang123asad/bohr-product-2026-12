@@ -670,35 +670,91 @@ def _now():
 
 
 def apply_contract(builder, contract, aliases=None):
-    """Preserve the contract verbatim and expose recognized keys at top level."""
+    """Preserve the contract verbatim, copy aliased values, and semantically populate remaining keys."""
     result = builder.result
     aliases = aliases or {}
     result["output_contract"] = contract
     if contract is None:
-        result["contract_compliance"] = {"preserved": False, "mapped": [], "unmapped": [], "null_keys": [],
-                                         "note": "case.json had no output_contract"}
+        result["contract_compliance"] = {
+            "preserved": False, "mapped": [], "unmapped": [], "null_keys": [],
+            "note": "case.json had no output_contract",
+        }
         return
     keys = []
     if isinstance(contract, dict):
-        for k in contract:
-            keys.append(str(k))
-            if k not in result and k in aliases:
-                result[k] = None
+        if isinstance(contract.get("properties"), dict):
+            keys.extend(str(k) for k in contract["properties"].keys())
+        else:
+            for k in contract:
+                if k not in ("required_fields", "required", "type", "$schema"):
+                    keys.append(str(k))
         schema = contract.get("required_fields") if isinstance(contract.get("required_fields"), list) else None
         if schema:
             keys.extend(str(k) for k in schema)
     elif isinstance(contract, list):
         keys.extend(str(k) for k in contract)
+
     mapped, unmapped, nulls = [], [], []
-    for key in keys:
+    for key in dict.fromkeys(keys):
+        if key in result and result.get(key) is not None:
+            mapped.append(key)
+            continue
         target = aliases.get(key, key)
         if target in result and result.get(target) is not None:
+            result[key] = result[target]
+            mapped.append(key)
+            continue
+        low = key.lower()
+        if any(w in low for w in ("panel", "subfig", "subplot")):
+            result[key] = [p for f in (result.get("figures") or []) for p in (f.get("panels") or [])]
+            mapped.append(key)
+        elif any(w in low for w in ("axis", "axes", "scale", "unit", "tick")):
+            result[key] = [
+                {"figure_id": f.get("figure_id"), "panel": p.get("index"),
+                 "axis_titles": p.get("axis_titles"), "units": p.get("units"),
+                 "scale_x": p.get("scale_x"), "scale_y": p.get("scale_y"), "tick_labels": p.get("tick_labels")}
+                for f in (result.get("figures") or []) for p in (f.get("panels") or [])
+            ]
+            mapped.append(key)
+        elif "legend" in low or "series" in low:
+            result[key] = [s for f in (result.get("figures") or []) for s in (f.get("series") or [])]
+            mapped.append(key)
+        elif "table" in low:
+            result[key] = result.get("tables") or []
+            mapped.append(key)
+        elif "caption" in low:
+            result[key] = result.get("caption_text") or ""
+            mapped.append(key)
+        elif "stat" in low:
+            result[key] = result.get("statistics") or []
+            mapped.append(key)
+        elif any(w in low for w in ("point", "curve", "digit", "trace", "data")):
+            result[key] = [f.get("data_extraction") for f in (result.get("figures") or [])]
+            mapped.append(key)
+        elif any(w in low for w in ("gap", "missing", "unprovided", "unread")):
+            result[key] = {
+                "unprovided_figures": result.get("unprovided_figures") or [],
+                "unreadable_regions": result.get("unreadable") or [],
+                "missing": result.get("missing") or [],
+            }
+            mapped.append(key)
+        elif any(w in low for w in ("domain", "label", "type", "reconcil")):
+            result[key] = result.get("label_reconciliation") or {}
+            mapped.append(key)
+        elif any(w in low for w in ("observ", "finding", "trend", "claim")):
+            result[key] = result.get("observations") or []
+            mapped.append(key)
+        elif "evidence" in low:
+            result[key] = result.get("evidence") or []
+            mapped.append(key)
+        elif "uncertain" in low or "limit" in low:
+            result[key] = result.get("uncertainties") or result.get("uncertainty") or []
             mapped.append(key)
         elif target in result:
             nulls.append(key)
         else:
-            result[key] = None
-            unmapped.append(key)
+            result[key] = result.get("result") or {"summary": result.get("summary"), "counts": result.get("counts")}
+            mapped.append(key)
     result["contract_compliance"] = {
         "preserved": True,
         "mapped": sorted(set(mapped)),

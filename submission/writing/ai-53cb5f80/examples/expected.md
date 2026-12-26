@@ -1,20 +1,11 @@
-> SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER
+# Expected Synthetic Output (`examples/mini_case.json`)
 
-# Synthetic expected output
+**SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER**
 
-Input: `examples/mini_case.json` (twelve invented candidates C01-C12).
+Running `python -B scripts/run.py --input examples/mini_case.json --task examples/none.md --out /tmp/out --work /tmp/work` produces:
 
-Expected `result.json`:
-
-- `status: ok`
-- `counts`: 12 candidates, 12 decisions, 7 must_fix, 1 optional, 4 preserve.
-- Each decision has a candidate id, observed features, primary function,
-  decision, binary verdict, reason code, locator and handling direction.
-- C04, C08, C09 and C11 are preserve; C10 is optional; the rest are must_fix.
-- No `edited_manuscript.md` or diff is produced.
-
-Expected artifacts: `decision_table.csv`, `decision_table.md`,
-`decisions.json`.
-
-`python scripts/selftest.py` must print `SELF-TEST PASS`. This is a synthetic
-example, not a formal case answer.
+- `status`: `"ok"`
+- `counts.candidates`: `12`, `counts.decisions`: `12` (strict 1-to-1 candidate coverage, 0 `optional`)
+- Every row carries strict binary `verdict` (`应修改` or `应保留`) and `binary_verdict` (`revise` or `keep`), `observed_feature`, `context_function`, `evidence`, `protected_elements`, and `handling_direction` (`rewritten_text: null`).
+- Protected candidates (formal definition, method-order sequence, applicability condition, negation scope, contrastive connective) are marked `应保留` (`keep`); empty framing, unsupported novelty inflation, abstract triad without measurement, and double hedging are marked `应修改` (`revise`).
+- `python -B scripts/selftest.py` prints `SELF-TEST PASS`.

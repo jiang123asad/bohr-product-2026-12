@@ -1,46 +1,33 @@
-# Method and decision rules
+# Method and Contextual Rubric (`ai-53cb5f80` v2.0)
 
-ai-53cb5f80
+## Core Principle
 
-## Contract
+A script flag or surface pattern (`首先/其次/最后`, `并非…而是…`, `not X but Y`, sentence-initial transition, coordinated triad) is **never** automatically an editing error. Every candidate is judged **in context** with a **strict binary verdict** (`应修改` / `revise` vs `应保留` / `keep`).
 
-A Skill for separating a formal pattern match from an editing problem. It never rewrites; it makes a contextual decision for every candidate and protects expressions that carry definition, method order, scope or evidence strength.
+## Anchor Discovery Priority (1-to-1 Coverage, Zero Expansion)
 
-## Pipeline
+1. Explicit script candidate list in `case.json` / `input.json` / companion JSON or CSV (`candidates`, `script_candidates`, `candidate_list`), preserving exact candidate IDs (`C01-1..C01-8`, `C02-1..C02-8`, `C03-1..C03-12`, `P01-*`) and aligning each span to its Word `.docx` paragraph & highlight anchor.
+2. Word `.docx` XML highlight/bookmark/comment anchors (`<w:highlight w:val="yellow"/>`, yellow `<w:shd>`, `<w:bookmarkStart>`, `<w:commentRangeStart>`) parsed from `word/document.xml` and `word/comments.xml` with contiguous run coalescing and section-heading tracking.
+3. Inline bracketed candidate IDs (`[C01-1]`, `【C01-1】`).
+4. Fallback surface detection only when neither an explicit list nor document anchors exist.
 
-1. Collect candidates from an explicit `candidates` list or auto-detect features when no list is supplied; record whether the list was explicit or generated.
-2. Annotate the section and nearby context for each candidate: definition, method sequence, condition/scope, evidence limitation, conclusion boundary, negation, quotation, numeric qualification, contrast, inference, epistemic modality or ordinary connective.
-3. Choose the primary function by priority: protected functions first (definition, method order, condition scope, evidence limitation, conclusion boundary, negation, quotation, numeric qualification), then contrastive connective, inference, modality, apposition, ordinary connective.
-4. Apply type-specific decision rules. A formulaic transition before a real contrast is `preserve`; an empty triad that repeats two items is `must_fix`; an inflated claim is `must_fix` unless it is a quoted or definitional statement; a hedge is `preserve` when it marks genuine uncertainty and `must_fix` when it is a double hedge.
-5. Emit a binary verdict: `revise` for must_fix, `author_choice` for optional, `keep` for preserve. Include a reason code and a concrete handling direction.
-6. Merge multiple em-dash decisions for one candidate into a single row with an `occurrences` count.
-7. Never edit the manuscript. The output is a decision record, not a replacement draft.
+## Protected Functions (`应保留` / `keep` — Severe-Injury Prevention)
 
-## Thresholds
+- `formal_definition` (`P1`): Formal definitions and concept scope boundaries.
+- `method_order` (`P2`): Ordered experimental, sampling, or statistical steps.
+- `condition_scope` (`P3`): Clinical eligibility, environmental range, subgroup or applicability prerequisites.
+- `evidence_limitation` (`P4`): Observational/cross-sectional limits, sample constraints, negative results, genuine epistemic uncertainty.
+- `conclusion_boundary` / `measurement_cross_validation` (`P5`): Bounding claims to tested conditions; multi-indicator cross-validation (`测量互证`).
+- `locked_or_quoted` (`P6`): Author-locked spans and verbatim quotations.
+- `negation_scope` (`P7`): Contrastive negations distinguishing tested claims from rejected alternatives.
+- `ethical_or_proposition_boundary` (`P8`): Core research propositions, IRB/informed-consent/anonymization boundaries.
+- `logical_contrast_or_inference` (`P9`): Transitions marking real inter-sentence contrast or causal inference.
 
-| Rule | Value |
-|---|---|
-| Decision labels | must_fix | optional | preserve |
-| Binary verdict | revise | author_choice | keep |
-| Protected functions | definition, method_order, condition_scope, evidence_limitation, conclusion_boundary, negation_scope, quoted_text, numeric_qualification |
-| Reason codes | M1 meaning, M2 clarity, M3 tone, M4 context, P1-P7 protected functions |
-| Status partial | a candidate has no matched context, or an author decision is required |
+## Genuine Editing Problems (`应修改` / `revise`)
 
-## Boundaries
+- `over_extrapolated_prescription` (`M1`): Mandatory policy/management prescriptions or universal causal assertions extrapolated from observational/local findings, or unsupported promotional inflation.
+- `empty_packaging` (`M2`): Content-free meta-discourse openings/closings (`值得注意的是，`, `众所周知，`).
+- `mechanical_enumeration` (`M3`): Abstract buzzword triads with no corresponding measured dimensions.
+- `redundant_double_hedging` (`M4`): Stacked modals on a single predicate (`may potentially`) or paragraph-level dash clutter.
 
-- The task asks for a rewritten manuscript; use the faithful editor.
-- No candidate list and no manuscript is supplied.
-- The request is a legal/medical disclaimer, a verbatim quote or a reviewer-response letter.
-
-## Why these rules
-
-The rules are deliberately conservative. A false positive (removing a
-meaningful expression) is worse than a false negative (leaving a stylistic
-problem), because the author can always remove more, but cannot recover a
-deleted condition, number or citation. Every uncertain case is therefore
-`flag`/`preserve`/`needs_review`, not an automatic edit.
-
-## Reproducibility
-
-The same input produces the same ordering and bytes. Ids are assigned in input
-order or sorted order, never from a random seed or wall-clock timestamp.
+For every `应修改` row, `handling_direction` states **(1) what redundant or over-extrapolated element to trim/calibrate** and **(2) what core proposition, condition, number, or boundary must remain intact (`不可丢失信息`)** — never rewriting the sentence.

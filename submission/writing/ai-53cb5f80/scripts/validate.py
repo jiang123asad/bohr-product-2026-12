@@ -1,17 +1,28 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Independent validator for the contextual AI-feature triage Skill."""
+"""Independent validator for the contextual AI-feature triage Skill (v2.0).
+
+Enforces:
+  1. Unified outer fields: case_id, result, evidence, status, uncertainties.
+  2. Strict binary verdict only ("应修改"/"revise" vs "应保留"/"keep"); rejects "optional"/"author_choice".
+  3. Exact 1-to-1 candidate ID coverage (no duplicates, no omissions, no extra candidates).
+  4. Non-empty observed_feature, context_function, traceable evidence, and handling_direction.
+  5. Severe-injury and non-rewriting boundary protection.
+  6. Full output_contract preservation with zero unmapped null fields.
+"""
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import core  # noqa: E402
+import docx_forensics as df  # noqa: E402
 import run as engine  # noqa: E402
 
 
@@ -21,95 +32,116 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--result", default="/app/output/result.json")
     ap.add_argument("--report", default=None)
     args = ap.parse_args(argv)
-    case_path = Path(args.input)
-    if case_path.is_dir():
-        case_path = case_path / "case.json"
-    case = core.jload(case_path, {}) or {}
+
+    disc = engine.discover_case_and_files(args.input, None)
+    case = disc["case"]
     result = core.jload(args.result, None)
     errors, warnings, checks = [], [], {}
-    if result is None:
+    if not isinstance(result, dict):
         errors.append(f"result.json missing or invalid: {args.result}")
-        return report(args.report, errors, warnings, checks, None)
+        return _emit(args.report, errors, warnings, checks)
 
     e, w = core.check_common(result, case)
     errors.extend(e)
     warnings.extend(w)
-    for key in ("decisions", "candidates", "counts", "by_decision", "scope",
-                "status", "summary"):
-        if key not in result:
-            errors.append(f"missing top-level field: {key}")
 
-    decisions = result.get("decisions", [])
+    # 1. Unified outer fields required by task.md Section II
+    for req_key in ("case_id", "result", "evidence", "status", "uncertainties",
+                    "decisions", "candidates", "counts", "scope", "summary"):
+        if req_key not in result:
+            errors.append(f"missing required outer field: {req_key}")
+
+    if not isinstance(result.get("uncertainties"), list):
+        errors.append("uncertainties must be a list")
+
+    # 2. Check output_contract zero-null compliance
+    cc = result.get("contract_compliance") or {}
+    if cc.get("unmapped"):
+        errors.append(f"unmapped output_contract keys remain: {cc['unmapped']}")
+    if cc.get("null_keys"):
+        warnings.append(f"null output_contract keys: {cc['null_keys']}")
+
+    if result.get("status") in ("empty", "error"):
+        checks["status"] = result.get("status")
+        return _emit(args.report, errors, warnings, checks)
+
+    decisions = result.get("decisions") or []
     checks["decisions"] = len(decisions)
     if not decisions:
-        errors.append("decisions is empty")
+        errors.append("decisions list is empty on non-empty run")
 
-    allowed_decision = {"must_fix", "optional", "preserve"}
-    allowed_binary = {"revise", "keep", "author_choice"}
-    allowed_codes = set(engine.REASON_TEXT)
+    # 3. Strict binary verdict & per-row completeness
+    seen_ids: list[str] = []
     for d in decisions:
-        did = d.get("decision_id")
-        if d.get("decision") not in allowed_decision:
-            errors.append(f"{did}: invalid decision {d.get('decision')!r}")
-        if d.get("binary_verdict") not in allowed_binary:
-            errors.append(f"{did}: invalid binary_verdict {d.get('binary_verdict')!r}")
-        expected_binary = {"must_fix": "revise", "preserve": "keep",
-                           "optional": "author_choice"}.get(d.get("decision"))
-        if d.get("binary_verdict") != expected_binary:
-            errors.append(f"{did}: binary_verdict does not match the three-way decision")
-        codes = d.get("reason_codes") or []
-        if not codes:
-            errors.append(f"{did}: no reason code")
-        for code in codes:
-            if code not in allowed_codes:
-                errors.append(f"{did}: unknown reason code {code}")
-        if not d.get("context_function"):
-            errors.append(f"{did}: no context function")
-        if not d.get("handling_direction"):
-            errors.append(f"{did}: no handling direction")
-        if not d.get("locator"):
-            errors.append(f"{did}: no locator")
-        if d.get("decision") == "must_fix" and not any(
-                str(c).startswith(("M1", "M2", "M3")) for c in codes):
-            errors.append(f"{did}: must_fix without a meaning/clarity/tone reason")
-        if d.get("decision") == "preserve" and not any(
-                str(c).startswith(("P", "O2")) for c in codes):
-            warnings.append(f"{did}: preserve without a protected-function code")
+        cid = str(d.get("candidate_id") or "")
+        if not cid:
+            errors.append("decision row missing candidate_id")
+            continue
+        seen_ids.append(cid)
+        v_zh = d.get("verdict")
+        v_en = d.get("binary_verdict")
+        if v_zh not in ("应修改", "应保留"):
+            errors.append(f"{cid}: verdict {v_zh!r} is not strict binary ('应修改' or '应保留')")
+        if v_en not in ("revise", "keep"):
+            errors.append(f"{cid}: binary_verdict {v_en!r} is not strict binary ('revise' or 'keep')")
+        if (v_zh == "应修改" and v_en != "revise") or (v_zh == "应保留" and v_en != "keep"):
+            errors.append(f"{cid}: verdict {v_zh!r} and binary_verdict {v_en!r} disagree")
+        if d.get("decision") == "optional" or v_en == "author_choice":
+            errors.append(f"{cid}: three-way optional/author_choice is forbidden")
+        for field in ("observed_feature", "context_function", "evidence", "handling_direction", "locator"):
+            if not str(d.get(field) or "").strip():
+                errors.append(f"{cid}: empty required field {field}")
+        if d.get("rewritten_text") not in (None, ""):
+            errors.append(f"{cid}: rewritten_text must be null (no rewriting allowed)")
 
-    # coverage: input candidate ids exactly once in candidates
-    input_candidates = engine.collect_candidates(case, [])
-    input_ids = [c["id"] for c in input_candidates]
-    result_ids = [c["id"] for c in result.get("candidates", [])]
-    checks["input_candidates"] = len(input_ids)
-    if sorted(input_ids) != sorted(result_ids):
-        errors.append("candidate ids do not match the input candidate list")
-    decided_ids = {d.get("candidate_id") for d in decisions}
-    for cid in input_ids:
-        if cid not in decided_ids:
-            errors.append(f"candidate {cid} has no decision")
+    dup_ids = [k for k, cnt in Counter(seen_ids).items() if cnt > 1]
+    if dup_ids:
+        errors.append(f"duplicate candidate_id(s) in decisions: {dup_ids}")
 
-    counts = result.get("counts", {})
-    actual = Counter(d.get("decision") for d in decisions)
-    for key in ("must_fix", "optional", "preserve"):
-        if counts.get(key) != actual.get(key, 0):
-            errors.append(f"counts.{key} does not match decisions")
-    if counts.get("decisions") != len(decisions):
-        errors.append("counts.decisions does not match decisions")
+    # 4. Independent 1-to-1 candidate coverage verification against input + .docx highlights
+    case_id = result.get("case_id") or "C01"
+    docx_infos = [df.parse_docx_forensics(p, case_prefix=case_id) for p in disc["docx_files"]]
+    paragraphs = [p for info in docx_infos for p in info.get("paragraphs", [])]
+    if not paragraphs and disc["case_path"]:
+        docs = core.discover_documents(disc["case_path"], case)
+        paragraphs = [{"pid": cp.pid, "index": cp.index, "style": cp.style, "section": "正文", "text": cp.text}
+                      for cp in core.build_paragraphs(docs)]
+    expected_cands, cand_src = engine.collect_all_candidates(
+        case, case_id, docx_infos, disc["other_files"], paragraphs
+    )
+    expected_ids = [c["id"] for c in expected_cands]
+    checks["expected_candidates"] = len(expected_ids)
+    checks["candidate_source"] = cand_src
+    if expected_ids and seen_ids != expected_ids:
+        if sorted(seen_ids) != sorted(expected_ids):
+            missing = sorted(set(expected_ids) - set(seen_ids))
+            extra = sorted(set(seen_ids) - set(expected_ids))
+            errors.append(f"candidate coverage mismatch: missing={missing}, extra={extra}")
 
-    if result.get("scope", {}).get("rewriting") is not False:
-        errors.append("scope.rewriting must be false: this Skill does not rewrite")
-    if (Path(args.result).parent / "edited_manuscript.md").exists():
-        errors.append("edited_manuscript.md exists although this Skill must not rewrite")
-    if any(d.get("decision") == "optional" for d in decisions) and not result.get("uncertainty"):
-        warnings.append("optional decisions are not explained in uncertainty")
+    # 5. Counts & non-rewriting boundary checks
+    counts = result.get("counts") or {}
+    rev_n = sum(1 for d in decisions if d.get("binary_verdict") == "revise")
+    keep_n = sum(1 for d in decisions if d.get("binary_verdict") == "keep")
+    if counts.get("revise") != rev_n or counts.get("keep") != keep_n:
+        errors.append(f"counts mismatch: got revise={counts.get('revise')}/keep={counts.get('keep')}, actual={rev_n}/{keep_n}")
+    if counts.get("candidates") != len(decisions):
+        errors.append("counts.candidates != len(decisions)")
 
-    return report(args.report, errors, warnings, checks, result)
+    scope = result.get("scope") or {}
+    if scope.get("rewriting") is not False or scope.get("expanded_beyond_candidates") is not False:
+        errors.append("scope must enforce rewriting=false and expanded_beyond_candidates=false")
+    out_dir = Path(args.result).parent
+    for forbidden in ("revised.md", "edited_manuscript.md", "rewritten.docx"):
+        if (out_dir / forbidden).exists():
+            errors.append(f"forbidden rewrite artifact exists: {forbidden}")
+
+    return _emit(args.report, errors, warnings, checks)
 
 
-def report(path, errors, warnings, checks, result) -> int:
+def _emit(report_path: str | None, errors: list[str], warnings: list[str], checks: dict) -> int:
     payload = {"ok": not errors, "errors": errors, "warnings": warnings, "checks": checks}
-    if path:
-        core.jdump(path, payload)
+    if report_path:
+        core.jdump(report_path, payload)
     print(json.dumps(payload, ensure_ascii=False, indent=2))
     return 0 if not errors else 1
 

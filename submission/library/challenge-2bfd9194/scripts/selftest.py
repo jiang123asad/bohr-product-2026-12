@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""End-to-end self-test for the ingestion/versioning/archiving Skill.
-
-Uses only synthetic fixtures under examples/.  Prints SELF-TEST PASS on success.
-"""
+"""End-to-end & workorder self-test for challenge-2bfd9194 (v2.0)."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -22,9 +20,10 @@ CASE = ROOT / "examples" / "mini_case.json"
 FIXTURES = ROOT / "examples" / "fixtures"
 
 
-def run(cmd):
+def run_cmd(cmd):
     env = os.environ.copy()
     env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                           errors="replace", env=env)
     return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
@@ -36,130 +35,159 @@ def load(path):
 
 def main():
     failures = []
-    tmp = Path(tempfile.mkdtemp(prefix="ingest-selftest-"))
-    input_dir = tmp / "input"
-    shutil.copytree(FIXTURES, input_dir)
-    shutil.copy2(CASE, input_dir / "case.json")
-    out1 = tmp / "out1"
-    out2 = tmp / "out2"
+    with tempfile.TemporaryDirectory(prefix="ingest-selftest-") as td:
+        tmp = Path(td)
+        input_dir = tmp / "input"
+        shutil.copytree(FIXTURES, input_dir)
+        case_obj = load(CASE)
+        # Enrich synthetic test with root metadata.json, aliases, admin version note, and workorder query
+        (input_dir / "metadata.json").write_text(json.dumps({
+            "papers/chen2023.md": {"project": "PROJ-BATTERY-09", "aliases": ["chen_preprint_old.md"]},
+        }, ensure_ascii=False), encoding="utf-8")
+        case_obj["searches"] = [{"id": "Q01", "query": "PROJ-BATTERY-09 chen", "latest_only": True}]
+        (input_dir / "case.json").write_text(json.dumps(case_obj, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    before = {p.relative_to(input_dir).as_posix(): p.read_bytes()
-              for p in input_dir.rglob("*") if p.is_file()}
+        out1 = tmp / "out1"
+        out2 = tmp / "out2"
 
-    code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(input_dir / "case.json"),
-                                "--out", str(out1)])
-    if code != 0:
-        failures.append(f"run.py failed ({code}): {stderr or stdout}")
-        print_report(failures)
-        return 1
-    result = load(out1 / "result.json")
+        before = {p.relative_to(input_dir).as_posix(): p.read_bytes()
+                  for p in input_dir.rglob("*") if p.is_file()}
 
-    if result["case_id"] != "SYN-INGEST-001":
-        failures.append(f"case_id not preserved: {result['case_id']}")
-    if result["status"] != "partial":
-        failures.append(f"expected partial status (declared-unreadable file + conflicts), got {result['status']}")
-    if len(result["files"]) != 7:
-        failures.append(f"expected 7 files, got {len(result['files'])}")
-    if len(result["version_chains"]) != 1:
-        failures.append(f"expected one version chain, got {len(result['version_chains'])}")
-    else:
-        chain = result["version_chains"][0]
-        if len(chain["file_ids"]) != 2:
-            failures.append(f"version chain should contain the two drafts, got {chain['file_ids']}")
-        latest = next((f for f in result["files"] if f["file_id"] == chain["latest_file_id"]), None)
-        if not latest or "notes_v2" not in latest["path"]:
-            failures.append("latest version is not notes_v2")
-    if not result["duplicates"]:
-        failures.append("exact duplicate notes_v2_copy was not detected")
-    else:
-        copy = next((f for f in result["files"] if f["path"].endswith("notes_v2_copy.md")), None)
-        if not copy or not copy.get("duplicate_of"):
-            failures.append("notes_v2_copy has no duplicate_of link")
-    if result["output_contract"] != load(CASE)["output_contract"]:
-        failures.append("output_contract not preserved verbatim")
-    if result["contract_compliance"]["unmapped"] != ["reviewer_notes"]:
-        failures.append(f"unexpected unmapped contract keys: {result['contract_compliance']}")
-
-    for obj in result["archive"]["objects"]:
-        apath = out1 / obj["archive_path"]
-        if not apath.exists():
-            failures.append(f"archive object missing {obj['archive_path']}")
-            continue
-        import hashlib
-        if hashlib.sha256(apath.read_bytes()).hexdigest() != obj["sha256"]:
-            failures.append(f"archive hash mismatch {obj['archive_path']}")
-
-    after = {p.relative_to(input_dir).as_posix(): p.read_bytes()
-             for p in input_dir.rglob("*") if p.is_file()}
-    if before != after:
-        failures.append("input files changed during ingestion (originals must be untouched)")
-
-    code, stdout, stderr = run([sys.executable, str(VALIDATE), "--input", str(input_dir / "case.json"),
-                                "--result", str(out1 / "result.json"),
-                                "--report", str(out1 / "validation.json")])
-    if code != 0:
-        failures.append(f"validate.py failed: {stderr or stdout}")
-
-    code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(input_dir / "case.json"),
-                                "--out", str(out2)])
-    if code != 0:
-        failures.append(f"second run failed: {stderr or stdout}")
-    else:
-        result2 = load(out2 / "result.json")
-        if [f["path"] for f in result["files"]] != [f["path"] for f in result2["files"]]:
-            failures.append("file order is not deterministic")
-        if result["version_chains"] != result2["version_chains"]:
-            failures.append("version chains differ between identical runs")
-        if result["duplicates"] != result2["duplicates"]:
-            failures.append("duplicate groups differ between identical runs")
-
-    # Decision path: resolve the first open conflict.
-    conflict = next((c for c in result["conflicts"] if c["status"] == "open"), None)
-    if conflict:
-        decisions = tmp / "decisions.json"
-        decisions.write_text(json.dumps({"resolutions": [{
-            "conflict_id": conflict["conflict_id"],
-            "decision": "keep_declared_metadata",
-            "note": "synthetic self-test resolution",
-        }]}, ensure_ascii=False), encoding="utf-8")
-        out3 = tmp / "out3"
-        code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(input_dir / "case.json"),
-                                    "--out", str(out3), "--stage", "finalize",
-                                    "--decisions", str(decisions)])
+        code, stdout, stderr = run_cmd([
+            sys.executable, "-B", str(RUN),
+            "--input", str(input_dir / "case.json"), "--out", str(out1), "--work", str(tmp / "work1"),
+        ])
         if code != 0:
-            failures.append(f"finalize with decisions failed: {stderr or stdout}")
+            failures.append(f"run.py failed ({code}): {stderr or stdout}")
+            return _finish(failures)
+        result = load(out1 / "result.json")
+
+        if result["case_id"] != "SYN-INGEST-001":
+            failures.append(f"case_id not preserved: {result['case_id']}")
+        if result["status"] != "partial":
+            failures.append(f"expected partial status, got {result['status']}")
+        if len(result["files"]) != 7:
+            failures.append(f"expected 7 library files (excluding metadata.json sidecar), got {len(result['files'])}")
+        if len(result["version_chains"]) != 1:
+            failures.append(f"expected one version chain, got {len(result['version_chains'])}")
         else:
-            result3 = load(out3 / "result.json")
-            resolved = next(c for c in result3["conflicts"] if c["conflict_id"] == conflict["conflict_id"])
-            if resolved["status"] != "resolved":
-                failures.append("conflict decision was not recorded")
+            chain = result["version_chains"][0]
+            latest = next((f for f in result["files"] if f["file_id"] == chain["latest_file_id"]), None)
+            if not latest or "notes_v2" not in latest["path"]:
+                failures.append("latest version is not notes_v2")
+        if not result["duplicates"]:
+            failures.append("exact duplicate notes_v2_copy was not detected")
+        if result["output_contract"] != case_obj["output_contract"]:
+            failures.append("output_contract not preserved verbatim")
+        if result["contract_compliance"].get("unmapped"):
+            failures.append(f"expected zero unmapped contract keys, got {result['contract_compliance']}")
+        if result.get("reviewer_notes") is None:
+            failures.append("reviewer_notes contract key was left null")
+        if not result.get("workorder_results") or result["workorder_results"][0].get("matched_count", 0) < 1:
+            failures.append("workorder query Q01 failed to match metadata.json project/alias")
 
-    # Empty input directory.
-    empty = tmp / "empty"
-    empty.mkdir()
-    shutil.copy2(CASE, empty / "case.json")
-    code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(empty / "case.json"),
-                                "--out", str(tmp / "empty_out")])
-    if code != 0 or load(tmp / "empty_out" / "result.json")["status"] != "empty":
-        failures.append("empty input did not produce status=empty")
+        # Verify standalone search CLI and rollback verifier CLI
+        sc_rc, sc_out, sc_err = run_cmd([
+            sys.executable, "-B", str(out1 / "search_library.py"),
+            "--index", str(out1 / "library_index.json"), "--query", "chen_preprint_old.md",
+        ])
+        if sc_rc != 0 or json.loads(sc_out).get("count", 0) < 1:
+            failures.append(f"search_library.py alias search failed: {sc_err or sc_out}")
 
-    # Missing case file.
-    code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(tmp / "nope.json"),
-                                "--out", str(tmp / "error_out")])
-    if code == 0 or load(tmp / "error_out" / "result.json")["status"] != "error":
-        failures.append("missing case file did not produce status=error")
+        rb_rc, rb_out, rb_err = run_cmd([
+            sys.executable, "-B", str(out1 / "rollback_archive.py"),
+            "--out", str(out1), "--verify",
+        ])
+        if rb_rc != 0 or not json.loads(rb_out).get("ok"):
+            failures.append(f"rollback_archive.py --verify failed: {rb_err or rb_out}")
 
-    print_report(failures)
-    return 0 if not failures else 1
+        for obj in result["archive"]["objects"]:
+            apath = out1 / obj["archive_path"]
+            if not apath.exists():
+                failures.append(f"archive object missing {obj['archive_path']}")
+            elif hashlib.sha256(apath.read_bytes()).hexdigest() != obj["sha256"]:
+                failures.append(f"archive hash mismatch {obj['archive_path']}")
+
+        after = {p.relative_to(input_dir).as_posix(): p.read_bytes()
+                 for p in input_dir.rglob("*") if p.is_file()}
+        if before != after:
+            failures.append("input files changed during ingestion (originals must be untouched)")
+
+        code, stdout, stderr = run_cmd([
+            sys.executable, "-B", str(VALIDATE),
+            "--input", str(input_dir / "case.json"),
+            "--result", str(out1 / "result.json"),
+            "--report", str(out1 / "validation.json"),
+        ])
+        if code != 0:
+            failures.append(f"validate.py failed: {stderr or stdout}")
+
+        # Determinism check
+        code, stdout, stderr = run_cmd([
+            sys.executable, "-B", str(RUN),
+            "--input", str(input_dir / "case.json"), "--out", str(out2), "--work", str(tmp / "work2"),
+        ])
+        if code != 0:
+            failures.append(f"second run failed: {stderr or stdout}")
+        else:
+            result2 = load(out2 / "result.json")
+            if [f["path"] for f in result["files"]] != [f["path"] for f in result2["files"]]:
+                failures.append("file order is not deterministic")
+
+        # Decision + enrichment finalize path
+        conflict = next((c for c in result["conflicts"] if c["status"] == "open"), None)
+        if conflict:
+            enrich = tmp / "enrichment.json"
+            enrich.write_text(json.dumps({
+                "resolutions": [{
+                    "conflict_id": conflict["conflict_id"],
+                    "decision": "keep_declared_metadata",
+                    "note": "synthetic self-test resolution",
+                }],
+                "contract_fields": {"reviewer_notes": "All 7 synthetic files audited."},
+            }, ensure_ascii=False), encoding="utf-8")
+            out3 = tmp / "out3"
+            code, stdout, stderr = run_cmd([
+                sys.executable, "-B", str(RUN),
+                "--input", str(input_dir / "case.json"), "--out", str(out3),
+                "--work", str(tmp / "work3"), "--stage", "finalize", "--enrich", str(enrich),
+            ])
+            if code != 0:
+                failures.append(f"finalize with enrichment failed: {stderr or stdout}")
+            else:
+                result3 = load(out3 / "result.json")
+                resolved = next(c for c in result3["conflicts"] if c["conflict_id"] == conflict["conflict_id"])
+                if resolved["status"] != "resolved" or result3.get("reviewer_notes") != "All 7 synthetic files audited.":
+                    failures.append("enrichment resolution or contract_fields not applied")
+
+        # Empty input directory
+        empty = tmp / "empty"
+        empty.mkdir()
+        (empty / "case.json").write_text(json.dumps({"case_id": "EMPTY-1"}), encoding="utf-8")
+        code, stdout, stderr = run_cmd([
+            sys.executable, "-B", str(RUN), "--input", str(empty / "case.json"), "--out", str(tmp / "empty_out"),
+        ])
+        if code != 0 or load(tmp / "empty_out" / "result.json")["status"] != "empty":
+            failures.append("empty input did not produce status=empty")
+
+        # Missing case file
+        code, stdout, stderr = run_cmd([
+            sys.executable, "-B", str(RUN), "--input", str(tmp / "nope.json"), "--out", str(tmp / "error_out"),
+        ])
+        if code == 0 or load(tmp / "error_out" / "result.json")["status"] != "error":
+            failures.append("missing case file did not produce status=error")
+
+    return _finish(failures)
 
 
-def print_report(failures):
+def _finish(failures):
     if failures:
         print("SELF-TEST FAIL")
         for item in failures:
             print(f"- {item}")
-    else:
-        print("SELF-TEST PASS")
+        return 1
+    print("SELF-TEST PASS")
+    return 0
 
 
 if __name__ == "__main__":

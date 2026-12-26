@@ -1,0 +1,32 @@
+{
+  "notice": "SYNTHETIC EXAMPLE / PUBLIC DEV RUN RECORD TEMPLATE (M02) — NOT A FORMAL HIDDEN CASE ANSWER",
+  "record_type": "M02_public_dev_reproducibility_record",
+  "case_id": "P01",
+  "skill": {
+    "name": "ai-feature-context-triage",
+    "version": "2.0.0",
+    "entry_point": "/skills/weekly-skill/SKILL.md",
+    "scripts": ["scripts/docx_forensics.py", "scripts/features.py", "scripts/run.py", "scripts/validate.py"]
+  },
+  "environment_and_randomness": {
+    "python": ">=3.10 (stdlib only)",
+    "deterministic_anchor_parser": true,
+    "random_seed": "not_applicable_deterministic_xml_and_rule_pipeline",
+    "network_access": "disabled"
+  },
+  "genre_configuration": {
+    "supported_profiles": ["medical_review", "empirical_ecology", "sociology_grant", "scientific_manuscript"],
+    "active_profile": "scientific_manuscript",
+    "strict_binary_verdict": ["应修改", "应保留"],
+    "no_manuscript_rewrite": true,
+    "no_candidate_expansion": true
+  },
+  "sample_verification_summary": {
+    "synthetic_json_candidates_tested": 12,
+    "synthetic_docx_yellow_highlights_tested": 4,
+    "duplicate_candidate_ids": 0,
+    "non_binary_verdicts": 0,
+    "author_lock_override_blocked": true,
+    "validator_exit_code": 0
+  }
+}

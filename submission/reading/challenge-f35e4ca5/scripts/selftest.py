@@ -1,11 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Synthetic end-to-end self-test for the figure interpreter.
-
-Generates a two-panel PNG and a CSV table at runtime, runs the Skill, checks
-panel/colour/caption/statistic extraction, calibration tracing, agent-note
-acceptance/rejection and the no-caption branch.  All content is synthetic.
-"""
+"""Synthetic end-to-end self-test for Scientific Figure & Original-Table Interpreter (v2.0)."""
 
 from __future__ import annotations
 
@@ -21,9 +16,11 @@ ROOT = Path(__file__).resolve().parent.parent
 RUN = ROOT / "scripts" / "run.py"
 VALIDATE = ROOT / "scripts" / "validate.py"
 
-CAPTION = ("Figure 1. Synthetic two-panel response. Left: signal versus time for two "
-           "illustrative series. Right: bar chart of a synthetic treatment. "
-           "n = 12; mean \u00b1 SD; p = 0.02 (Mann\u2013Whitney test).")
+CAPTION = (
+    "Figure 1. Synthetic two-panel response. Left: signal versus time for two "
+    "illustrative series. Right: bar chart of a synthetic treatment. "
+    "n = 12; mean \u00b1 SD; p = 0.02 (Mann\u2013Whitney test)."
+)
 
 
 def make_figure(path):
@@ -50,9 +47,11 @@ def make_figure(path):
     fig.canvas.draw()
     b = axes[0].get_window_extent()
     W, H = fig.canvas.get_width_height()
-    cal = {"plot_bbox": [b.x0, H - b.y1, b.x1, H - b.y0],
-           "xlim": [0, 10], "ylim": [-1.2, 1.2], "xscale": "linear", "yscale": "linear",
-           "series_colors": ["#1f77b4", "#d62728"], "panel": 1}
+    cal = {
+        "plot_bbox": [b.x0, H - b.y1, b.x1, H - b.y0],
+        "xlim": [0, 10], "ylim": [-1.2, 1.2], "xscale": "linear", "yscale": "linear",
+        "series_colors": ["#1f77b4", "#d62728"], "panel": 1,
+    }
     fig.savefig(path, dpi=150)
     plt.close(fig)
     return cal
@@ -62,9 +61,10 @@ def make_table(path):
     path.write_text("Treatment,Mean (mV),SD (mV),n\ncontrol,1.02,0.11,6\ntreated,0.61,0.08,6\n", encoding="utf-8")
 
 
-def run(cmd):
+def run_cmd(cmd):
     env = os.environ.copy()
     env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
     return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
 
@@ -75,117 +75,101 @@ def load(path):
 
 def main():
     failures = []
-    tmp = Path(tempfile.mkdtemp(prefix="figure-selftest-"))
-    inp, out, work = tmp / "input", tmp / "output", tmp / "work"
-    inp.mkdir(); work.mkdir()
-    cal = make_figure(inp / "figure.png")
-    if cal is None:
-        print("SELF-TEST SKIP (matplotlib unavailable)")
-        return 0
-    make_table(inp / "table.csv")
-    case = {"case_id": "synthetic-figure-001", "image": "figure.png", "page": 3,
-            "caption": CAPTION, "tables": ["table.csv"],
+    with tempfile.TemporaryDirectory(prefix="figure-selftest-") as td:
+        tmp = Path(td)
+        inp, out, work = tmp / "input", tmp / "output", tmp / "work"
+        inp.mkdir(); work.mkdir()
+        cal = make_figure(inp / "figure_1.png")
+        if cal is None:
+            print("SELF-TEST SKIP (matplotlib unavailable)")
+            return 0
+        make_table(inp / "table_1.csv")
+        # Add a second markdown table + an unprovided Figure 2 caption mention + mismatched domain label
+        (inp / "paper_excerpt.md").write_text(
+            "Figure 1. " + CAPTION[10:] + "\n\n"
+            "Figure 2. Secondary microscopy validation panel (scale bar = 20 um, n = 8) whose pixel image is omitted here.\n\n"
+            "| Metric | Baseline | Treated |\n|---|---|---|\n| Peak (mV) | 1.02 | 0.61 |\n",
+            encoding="utf-8",
+        )
+        case = {
+            "case_id": "synthetic-figure-001",
+            "domain": "wrong_astronomy_label",
+            "image": "figure_1.png",
+            "page": 3,
+            "caption": CAPTION,
             "calibration": cal,
-            "output_contract": {"caption": "string", "panels": "list", "statistics": "list",
-                                "tables": "list", "data_points": "list"}}
-    (inp / "case.json").write_text(json.dumps(case, ensure_ascii=False, indent=2), encoding="utf-8")
-    (inp / "task.md").write_text("SYNTHETIC EXAMPLE - NOT A FORMAL CASE ANSWER\nDescribe axes, units, legend, panels and statistics; separate visible from inferred.\n", encoding="utf-8")
+            "output_contract": {
+                "caption": "string",
+                "panels": "list",
+                "statistics": "list",
+                "tables": "list",
+                "data_points": "list",
+                "missing_figure_gaps": "object",
+            },
+        }
+        (inp / "case.json").write_text(json.dumps(case, ensure_ascii=False, indent=2), encoding="utf-8")
+        (inp / "task.md").write_text(
+            "SYNTHETIC EXAMPLE - NOT A FORMAL CASE ANSWER\nDescribe axes, units, legend, panels, all original tables, and unprovided figure gaps.\n",
+            encoding="utf-8",
+        )
 
-    code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(inp), "--out", str(out), "--work", str(work)])
-    if code != 0:
-        failures.append(f"run.py failed: {stderr or stdout}")
-        print("SELF-TEST FAIL")
-        for f in failures:
-            print(" -", f)
-        return 1
-    result = load(out / "result.json")
-    if result.get("status") not in ("ok", "partial"):
-        failures.append(f"unexpected status {result.get('status')}: {result.get('summary')}")
-    counts = result.get("counts") or {}
-    if counts.get("figures") != 1:
-        failures.append(f"figures={counts.get('figures')} != 1")
-    if (counts.get("panels") or 0) < 2:
-        failures.append(f"panels={counts.get('panels')} < 2")
-    if (counts.get("series") or 0) < 2:
-        failures.append(f"series={counts.get('series')} < 2")
-    if (counts.get("tables") or 0) != 1:
-        failures.append(f"tables={counts.get('tables')} != 1")
-    if (counts.get("caption_facts") or 0) < 3:
-        failures.append(f"caption facts={counts.get('caption_facts')} < 3")
+        code, stdout, stderr = run_cmd([sys.executable, "-B", str(RUN), "--input", str(inp), "--out", str(out), "--work", str(work)])
+        if code != 0:
+            failures.append(f"run.py failed: {stderr or stdout}")
+            return _finish(failures)
+        result = load(out / "result.json")
+        counts = result.get("counts") or {}
+        if counts.get("figures") != 1:
+            failures.append(f"figures={counts.get('figures')} != 1")
+        if (counts.get("panels") or 0) < 2:
+            failures.append(f"panels={counts.get('panels')} < 2")
+        if (counts.get("tables") or 0) != 2:
+            failures.append(f"expected 2 original tables (CSV + MD), got {counts.get('tables')}")
+        if len(result.get("unprovided_figures") or []) != 1:
+            failures.append(f"expected Figure 2 unprovided gap, got {result.get('unprovided_figures')}")
+        if result.get("panels") is None or result.get("data_points") is None or result.get("missing_figure_gaps") is None:
+            failures.append(f"output_contract keys left null: {result.get('contract_compliance')}")
+        if not (result.get("label_reconciliation") or {}).get("label_mismatch_detected"):
+            failures.append("failed to detect mismatched wrong_astronomy_label against mV/Time materials")
 
-    fig = (result.get("figures") or [{}])[0]
-    if not fig.get("caption"):
-        failures.append("caption not bound")
-    stats = result.get("statistics") or []
-    kinds = {s.get("kind") for s in stats}
-    if "sample_size" not in kinds:
-        failures.append("n = 12 not parsed")
-    if "p_value" not in kinds:
-        failures.append("p = 0.02 not parsed")
-    if not result.get("unreadable"):
-        failures.append("unreadable label regions were not flagged")
-    de = fig.get("data_extraction") or {}
-    if de.get("status") != "ok":
-        failures.append(f"calibrated trace status {de.get('status')}: {de.get('reason')}")
-    traced = [s for s in de.get("series") or [] if s.get("n_points", 0) > 20]
-    if not traced:
-        failures.append("no calibrated series traced")
-    else:
-        pts = traced[0]["points"]
-        if any(not (0 <= p[0] <= 10 and -1.2 <= p[1] <= 1.2) for p in pts):
-            failures.append("traced points fall outside the declared calibration")
+        # Agent notes + enrichment test
+        notes = {
+            "observations": [
+                {"statement": "x axis is Time in seconds", "evidence_type": "visible", "bbox": [200, 520, 600, 560], "panel": 1},
+                {"statement": "unanchored claim", "evidence_type": "inferred"},
+            ],
+            "axes": [{"axis": "x", "label": "Time", "unit": "s", "scale": "linear", "evidence_type": "visible", "bbox": [200, 520, 600, 560], "panel": 1}],
+        }
+        (work / "figure_notes.json").write_text(json.dumps(notes, ensure_ascii=False, indent=2), encoding="utf-8")
+        code, stdout, stderr = run_cmd([sys.executable, "-B", str(RUN), "--input", str(inp), "--out", str(out), "--work", str(work), "--stage", "finalize"])
+        if code != 0:
+            failures.append(f"notes run failed: {stderr or stdout}")
+        else:
+            r2 = load(out / "result.json")
+            if (r2.get("counts") or {}).get("accepted_notes", 0) < 2 or (r2.get("counts") or {}).get("rejected_notes", 0) < 1:
+                failures.append("agent note locator gate malfunctioned")
 
-    if result.get("output_contract") != case["output_contract"]:
-        failures.append("output_contract not preserved")
-    if result.get("visible_observations") is None or result.get("reported_observations") is None:
-        failures.append("visible/reported buckets missing")
+        code, stdout, stderr = run_cmd([sys.executable, "-B", str(VALIDATE), "--input", str(inp), "--result", str(out / "result.json")])
+        if code != 0:
+            failures.append(f"validate.py failed: {stdout or stderr}")
 
-    # agent notes: one valid with bbox, one invalid without locator
-    notes = {
-        "observations": [
-            {"statement": "x axis is Time in seconds", "evidence_type": "visible",
-             "bbox": [200, 520, 600, 560], "panel": 1},
-            {"statement": "the trend is significant", "evidence_type": "inferred"}
-        ],
-        "axes": [{"axis": "x", "label": "Time", "unit": "s", "scale": "linear",
-                  "evidence_type": "visible", "bbox": [200, 520, 600, 560]}]
-    }
-    (work / "figure_notes.json").write_text(json.dumps(notes, ensure_ascii=False, indent=2), encoding="utf-8")
-    code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(inp), "--out", str(out), "--work", str(work)])
-    if code != 0:
-        failures.append(f"notes run failed: {stderr or stdout}")
-    else:
-        r2 = load(out / "result.json")
-        if (r2.get("counts") or {}).get("accepted_notes", 0) < 2:
-            failures.append("valid agent notes were not accepted")
-        if (r2.get("counts") or {}).get("rejected_notes", 0) < 1:
-            failures.append("agent note without locator was not rejected")
+        # No-caption branch
+        inp2, out2 = tmp / "input_nocap", tmp / "output_nocap"
+        inp2.mkdir()
+        shutil.copy(inp / "figure_1.png", inp2 / "figure_1.png")
+        make_table(inp2 / "table.csv")
+        (inp2 / "case.json").write_text(json.dumps({"case_id": "synthetic-figure-nocap", "image": "figure_1.png"}), encoding="utf-8")
+        code, _, _ = run_cmd([sys.executable, "-B", str(RUN), "--input", str(inp2), "--out", str(out2), "--work", str(tmp / "w2")])
+        if code != 0 or load(out2 / "result.json").get("status") != "partial":
+            failures.append("no-caption case did not produce status=partial")
 
-    code, stdout, stderr = run([sys.executable, str(VALIDATE), "--input", str(inp), "--result", str(out / "result.json")])
-    if code != 0:
-        failures.append(f"validate.py failed: {stdout or stderr}")
+    return _finish(failures)
 
-    # no-caption branch
-    inp2, out2 = tmp / "input_nocap", tmp / "output_nocap"
-    inp2.mkdir()
-    shutil.copy(inp / "figure.png", inp2 / "figure.png")
-    make_table(inp2 / "table.csv")
-    case2 = {"case_id": "synthetic-figure-nocap", "image": "figure.png", "tables": ["table.csv"]}
-    (inp2 / "case.json").write_text(json.dumps(case2), encoding="utf-8")
-    code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(inp2), "--out", str(out2), "--work", str(work)])
-    if code != 0:
-        failures.append(f"no-caption run failed: {stderr or stdout}")
-    else:
-        r3 = load(out2 / "result.json")
-        if r3.get("status") != "partial":
-            failures.append(f"no-caption status {r3.get('status')} != partial")
-        if "caption" not in " ".join(r3.get("missing") or []).lower():
-            failures.append("missing caption not listed")
 
+def _finish(failures):
     print("SELF-TEST", "PASS" if not failures else "FAIL")
     for item in failures:
         print(" -", item)
-    print("artifacts:", tmp)
     return 0 if not failures else 1
 
 

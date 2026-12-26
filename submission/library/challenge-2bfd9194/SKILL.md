@@ -1,47 +1,28 @@
 ---
 name: research-file-ingestion-archiver
-description: Ingest a finite research file collection, compute stable SHA-256 content hashes, rebuild version chains from content and declared timestamps, detect byte-identical and near-identical duplicates, extract metadata with per-field provenance, write metadata sidecars and a manifest, and produce a verified immutable archive plus restore/rollback record without moving or deleting originals. Use for research data-library intake, version reconstruction, duplicate cleanup planning, archive packaging, and handover manifests. Triggers include 科研资料入库, 文件版本管理, 版本链, 去重, 归档清单, 文件哈希, 元数据清单, 回滚, research file ingestion, version chain, archive manifest, duplicate detection, restore plan.
+description: "Ingest and repair a finite research document library (PDF, DOCX, XLSX, CSV, Markdown, JSON, raw exports), compute SHA-256 content hashes, resolve aliases and administrative version notes, rebuild version chains, detect exact and near duplicates, execute library searches/questions and recovery/index workorders, and emit a verified immutable archive plus standalone search and rollback CLIs without modifying originals. Triggers: 科研资料入库, 资料库管理, 文件版本管理, 版本链, 去重, 别名归并, 归档清单, 元数据清单, 回滚恢复, research file ingestion, version chain, archive manifest, library repair."
 ---
 
-# Research file ingestion, versioning and archiving
+# Research file ingestion, versioning, indexing and archiving
 
-A deterministic intake pass for a finite snapshot of research files. It reads
-the actual bytes, never trusts a filename alone, and leaves every original in
-place. The output is a reviewable manifest, a version map, a duplicate map, a
-conflict log, and an archive whose objects can be verified against SHA-256.
-
-Evaluator entry points: `/skills/weekly-skill/scripts/run.py`, `/skills/weekly-skill/scripts/validate.py`, and `/skills/weekly-skill/scripts/selftest.py`.
+A deterministic intake, repair, indexing, and immutable archiving workflow for a finite research document library. It reads actual bytes across PDF (`PyMuPDF`/`pdftotext`/`pypdf`), DOCX (`word/document.xml` + `docProps/core.xml`), XLSX, CSV/TSV, JSON/YAML/BibTeX, and text files; resolves aliases and administrative version notes; rebuilds content-verified version chains; answers library search/workorder queries; and emits an immutable SHA-256-verified archive plus standalone search and rollback CLIs — leaving every original file untouched.
 
 ## When to use
 
-Use when the task provides a folder or a list of research files and asks to:
+- Ingesting or repairing a folder/collection of research documents, datasets, drafts, supplements, and instrument exports into a structured, verifiable archive.
+- Reconstructing version chains (`supersedes` / `superseded_by` / `is_latest`) from content similarity, version labels, timestamps, aliases, and administrative version notes.
+- Answering library search, provenance, alias, duplicate, or recovery workorder questions grounded in actual ingested files.
+- Producing a handover manifest (`manifest.csv`, `manifest.json`), per-file metadata sidecars (`metadata/F001.json`), searchable index (`library_index.json` + `search_library.py`), and checksum-verified archive (`archive/SHA256SUMS` + `rollback_archive.py`).
 
-- take a batch into a research data library and prove that ingestion was faithful;
-- rebuild "which file supersedes which" for drafts, analysis scripts or datasets;
-- find duplicate downloads and distinguish a copy from a new version;
-- fill a metadata list from filenames, sidecars and document front matter while
-  preserving where each field came from;
-- produce an archive package, handover manifest, retention/access note, and a
-  restore or rollback procedure.
-
-Do not use for: reading the scientific content of papers, judging whether a
-result is correct, live cloud upload, or deleting/renaming the user's originals.
-Those are separate tasks; this Skill only writes new outputs under `/app/output`.
+Do not use for: live cloud synchronization, inventing unavailable PDFs or external Zotero/publisher records, or deleting/moving original files under `/input`.
 
 ## Inputs
 
 | Path | Required | Content |
 |---|---|---|
-| `/input/case.json` | yes | `case_id`, optional `files[]` declared metadata, optional `archive` settings, optional `output_contract` |
-| `/input/task.md` | no | task-specific instructions; copied into the result summary context |
-| files under `/input/**` | yes | the actual research files; all regular non-hidden files are inventoried |
-
-Schema variability: declared records may live under `files`, `documents`,
-`items`, `materials`, `library` or `file_manifest`; paths may use `/` or `\`.
-Field aliases for title, authors, year, DOI, project, instrument and version are
-resolved in `scripts/run.py`. A missing field stays `null`; it is never guessed
-from memory. `metadata.json` and `*.meta.json` are treated as sidecars, not as
-research files.
+| `/input/case.json` or `/input/input.json` | yes | `case_id`, optional declared `files`/`documents`/`library`, `aliases`, `version_notes`/`administrative_notes`, `searches`/`questions`/`workorder`, `archive` settings, `output_contract` |
+| `/input/task.md` | optional | task workorder instructions and constraints |
+| `/input/**` | yes | actual research documents, datasets, drafts, and optional `metadata.json` / `*.meta.json` sidecars |
 
 ## Outputs
 
@@ -49,217 +30,80 @@ All outputs are written under `/app/output`:
 
 | File | Purpose |
 |---|---|
-| `result.json` | machine-readable result: files, metadata, version chains, duplicates, conflicts, archive, counts, sources, uncertainty, contract echo |
-| `manifest.csv` / `manifest.json` | one row per input file with original path, archive path, SHA-256, text hash, size, kind, version rank, duplicate link |
-| `metadata/F001.json` ... | per-file metadata sidecar with field provenance and warnings |
-| `archive/` | byte-identical copies at `archive/<year>/<kind>/<slug>__<sha8><ext>` |
-| `archive/SHA256SUMS` | checksums for every archived object |
-| `restore_plan.json` | restore order, verification steps, rollback scope |
-| `inventory.md` | human-readable inventory, version chains, duplicates, conflicts |
+| `result.json` | unified outer fields (`case_id`, `result`, `evidence`, `status`, `uncertainties`) + `files`, `version_chains`, `duplicates`, `aliases`, `administrative_notes`, `workorder_results`, `conflicts`, `archive`, `restore`, `counts`, and 100% of `output_contract` fields |
+| `manifest.csv` / `manifest.json` | 1-to-1 file inventory with original path, archive path, SHA-256, permissions, kind, aliases, version chain/rank, duplicate link |
+| `metadata/F001.json` ... | per-file metadata sidecars with field-level `{source, locator}` provenance |
+| `library_index.json` & `search_library.py` | full-text + metadata + alias + version-aware library index and standalone CLI |
+| `archive/` & `archive/SHA256SUMS` | byte-identical content-addressed copies (`archive/<year>/<kind>/<slug>__<sha8><ext>`) verified by SHA-256 |
+| `restore_plan.json` & `rollback_archive.py` | verification and non-destructive rollback plan + standalone CLI |
+| `inventory.md` | human-readable inventory, version diffs, duplicates, workorder results, and conflict report |
 
-`result.json` keeps `case_id`, `status`, `output_contract` verbatim, `sources`,
-`change_records` and `validation` as required by the runtime contract.
+## Mandatory 3-Step Execution Workflow
 
-## Workflow
-
-The evaluator installs this package at `/skills/weekly-skill`.
+### Step 1 — Deterministic Ingestion, Indexing, Archiving & Briefing
 
 ```bash
 SKILL_DIR=/skills/weekly-skill
+python -B "$SKILL_DIR/scripts/run.py" \
+  --input /input/case.json \
+  --task /input/task.md \
+  --out /app/output \
+  --work /app/work \
+  --stage prepare
 ```
 
-### 1. Prepare the full deterministic result
+This hashes every file safely, extracts text & metadata across PDF/DOCX/XLSX/text, links aliases & version chains, copies and SHA-256-verifies archive objects, builds `library_index.json`, answers declared searches/questions, writes a complete baseline `/app/output/result.json`, and generates `/app/work/briefing.md`.
 
-```bash
-python /skills/weekly-skill/scripts/run.py \
-  --input /input/case.json --task /input/task.md \
-  --out /app/output --stage prepare
-```
+### Step 2 — Conflict Review, Workorder QA Refinement & Contract Enrichment
 
-This hashes every file, extracts metadata, builds version chains and duplicate
-groups, copies verified archive objects, and writes a complete `result.json`
-even if no agent judgment is available.
-
-### 2. Review the conflict queue
-
-Read `/app/output/inventory.md` and `/app/output/result.json`. Each conflict has
-`conflict_id`, `type`, `severity`, `file_ids`, competing `values`, a `locator`
-and `status: open`. For each conflict the agent may write
-`/app/work/decisions.json`:
+Read `/app/work/briefing.md` (and query `/app/output/search_library.py --index /app/output/library_index.json --query "..."` if deeper snippet lookup is needed). Review open conflicts, administrative version notes, workorder questions/searches, and any case-specific `output_contract` fields. Write `/app/work/enrichment.json`:
 
 ```json
-{"resolutions": [
-  {"conflict_id": "C001", "decision": "keep_declared_metadata",
-   "note": "The instrument export is authoritative for the acquisition year."}
-]}
+{
+  "resolutions": [
+    {
+      "conflict_id": "C001",
+      "decision": "keep_declared_metadata",
+      "note": "Administrative ledger confirms acquisition year 2024; filename stem carries legacy project tag."
+    }
+  ],
+  "workorder_results": [
+    {
+      "query_id": "Q01",
+      "answer_summary": "Latest canonical protocol is F004 (v2, SHA-256 a1b2c3d4...), superseding F003 (v1).",
+      "evidence_locator": "protocols/sop_v2.pdf#p1/¶2"
+    }
+  ],
+  "contract_fields": {},
+  "uncertainties": []
+}
 ```
 
-Allowed decisions: `keep_declared_metadata`, `accept_extracted_metadata`,
-`keep_both_versions`, `archive_only`, `needs_review`. Do not invent a value that
-is absent from both sides; use `needs_review`.
-
-### 3. Finalize with the decisions
+Merge non-destructively (never mutates file hashes or verified archive objects):
 
 ```bash
-python /skills/weekly-skill/scripts/run.py \
-  --input /input/case.json --task /input/task.md \
-  --out /app/output --stage finalize --decisions /app/work/decisions.json
+python -B "$SKILL_DIR/scripts/run.py" \
+  --input /input/case.json \
+  --task /input/task.md \
+  --out /app/output \
+  --work /app/work \
+  --enrich /app/work/enrichment.json \
+  --stage finalize
 ```
 
-The merge changes only conflict status/resolution and adds a change record. It
-never changes a stored hash, archive object or original file.
-
-### 4. Validate independently
+### Step 3 — Independent Checksum & Contract Validation
 
 ```bash
-python /skills/weekly-skill/scripts/validate.py \
-  --input /input/case.json --result /app/output/result.json \
+python -B "$SKILL_DIR/scripts/validate.py" \
+  --input /input/case.json \
+  --result /app/output/result.json \
   --report /app/output/validation.json
+
+python -B /app/output/rollback_archive.py --out /app/output --verify
 ```
 
-Exit 0 means no structural errors. The validator re-hashes every source file and
-archive object; it does not trust the manifest.
+## Core Rules & Failure Handling
 
-### 5. Self-test
-
-```bash
-python /skills/weekly-skill/scripts/selftest.py
-```
-
-Uses `examples/mini_case.json` and `examples/fixtures/`; both are synthetic.
-
-## Method and rubric
-
-### Stable content identity
-
-- `sha256` is computed over the raw bytes, streamed in 1 MiB chunks. It is the
-  identity used for archive paths and exact duplicates.
-- `text_sha256` is computed over UTF-8 text after newline normalisation,
-  trailing-space removal and one final newline. It catches copies that differ
-  only in line endings; it is never used as a substitute for `sha256`.
-- An empty or unreadable file still gets a raw hash. It is never skipped
-  silently: `status` becomes `partial` and a conflict records why.
-
-### Metadata and provenance
-
-Field priority is `declared (case.json)` > `sidecar` > `document content` >
-`filename` > `null`. Each populated field stores `{source, locator}`. A
-filename-only title is marked `filename_stem`, not presented as bibliographic
-truth. Contradictions between declared and extracted values become conflicts
-rather than silent overwrites.
-
-### Version chains
-
-1. Candidate key = filename stem after removing copy markers, `vN`/`verN`,
-   `final`/`draft`/`修订`, and trailing dates.
-2. A group is accepted only if at least two files share the key **and** either
-   their text similarity is >= 0.55, their normalised text hash matches, or
-   their extensions match. This prevents `data.csv` and `data2.csv` from being
-   merged merely because the stems look similar.
-3. Byte-identical copies are duplicate records, not versions; one representative
-   enters the chain.
-4. Order is by numeric version label when every member has one, then by declared
-   `modified_at`, then by path. Without labels, `modified_at` is primary.
-5. Adjacent versions get a diff record: similarity, lines added/removed, word
-   delta, first changed line and a locator.
-6. If two members share a label or timestamp, `version_branch` /
-   `version_timestamp_collision` is reported; the chain is not silently ordered.
-
-### Duplicates
-
-| Basis | Rule | Canonical |
-|---|---|---|
-| `sha256` | byte-identical | earliest path in sorted order |
-| `normalized_text_sha256` | same text after normalisation | earliest path |
-| `near_text>=0.97` | same extension, size within 5%, text similarity >= 0.97 | first by path |
-
-Copies are not deleted. Every member keeps its `file_id`; non-canonical members
-carry `duplicate_of` and `archive_only`. The duplicate group records
-`canonical_id`, `member_ids`, `keeper` and the reason.
-
-### Archive and restore
-
-- Archive path: `archive/<year>/<kind>/<slug>__<sha256:8><ext>`; `year` is the
-  metadata year or `undated`; collisions get a numeric suffix.
-- Every copy is re-hashed after copying and must equal the source hash; a
-  mismatch raises a hard error rather than producing a false manifest.
-- `archive/SHA256SUMS` is the independent checksum list.
-- `restore_plan.json` maps each archived object back to its original path and
-  states that originals were never moved. Rollback deletes only the generated
-  archive; originals are read-only inputs.
-
-### Status rules
-
-| Status | Condition |
-|---|---|
-| `ok` | all files hashed/extracted or legitimately binary-with-hash, no open conflict |
-| `partial` | any unreadable file, open conflict, or unresolved version ambiguity |
-| `empty` | no files under `/input` |
-| `error` | `case.json` missing or invalid |
-
-An unsupported binary (e.g. a raw instrument format) is `partial`, never `ok`,
-even though its bytes are archived.
-
-## Failure handling
-
-| Situation | Action |
-|---|---|
-| `case.json` missing/invalid | `status: error`, message with the path, no fabricated files |
-| A declared path does not exist | list it in `missing`; do not create a placeholder file |
-| Unreadable/binary file | raw hash + archive copy; `text_error`; conflict `unreadable_file`; status `partial` |
-| Declared hash mismatch | `critical` conflict `hash_mismatch`; never overwrite the declared value |
-| Same name, different content | separate file ids; version/duplicate decision uses content, not name |
-| Same content, different name | one duplicate group; both rows retained |
-| Timestamp missing | order by version label then path; record the basis |
-| Permission denied while reading | record `cannot read` and the path; do not claim ingestion |
-| Archive copy mismatch | stop with an error; do not write a success manifest |
-| Output contract unknown key | echo verbatim, set a `null` placeholder, list it in `contract_compliance.unmapped` |
-
-## Limits
-
-- It processes a **finite snapshot**; it does not watch folders, sync a cloud
-  drive, or claim that no other copies exist elsewhere.
-- Near-duplicate detection is conservative and text-based; scanned PDFs without
-  a text layer cannot be compared by text.
-- PDF/DOCX extraction is optional (`pypdf`, built-in zip XML). Without the
-  optional dependency, such files are hashed and archived but marked
-  `unreadable` for text purposes — honestly, not silently.
-- Metadata extraction is rule-based. `null` means "not found in the supplied
-  material", not "does not exist".
-- It does not judge scientific validity, retention compliance, or legal access
-  scope; those need a human policy decision.
-- No network, credentials, database, or external service is used.
-
-## Minimal example (synthetic — not a formal case answer)
-
-```bash
-python /skills/weekly-skill/scripts/run.py \
-  --input "/skills/weekly-skill/examples/mini_case.json" \
-  --out /tmp/ingest_out
-```
-
-The synthetic snapshot has 7 files: two drafts of one note, an exact copy of
-draft 2, a dataset with a sidecar, a paper with YAML front matter, a Chinese
-lab note, and an unsupported raw export. Expected: one 2-file version chain
-(`notes_v1 -> notes_v2`), one byte-identical duplicate group, a `hash_mismatch`
-conflict for the declared checksum, an `unreadable_file` conflict for the raw
-export, `status: partial`, and 7 verified archive objects. See
-`examples/expected.md`.
-
-## Files
-
-```
-SKILL.md
-scripts/run.py          ingest, version, dedup, archive, restore plan
-scripts/validate.py     independent hashes, coverage, chains, contract
-scripts/selftest.py     synthetic end-to-end test
-scripts/skillkit.py     shared text/hash/result helpers
-references/method.md
-references/output-contract.md
-references/failure-modes.md
-examples/mini_case.json
-examples/fixtures/
-examples/expected.md
-```
-
-Version 1.0.0. Python 3.10+; standard library only (`pypdf` optional for PDFs).
+- **Content over Filename**: Exact duplicates are grouped by raw `sha256`; line-ending copies by `normalized_text_sha256`; distinct versions by explicit `supersedes`/admin notes, aliases, stem keys, and content similarity (`>= 0.55`). Same-basename files with different hashes are logged as `basename_collision` and never overwrite each other.
+- **No Silent Skips**: Permission-denied (`chmod 000`), corrupt, binary-only, or missing declared files are explicitly logged in `conflicts`, `quarantined`, `missing`, and `uncertainties`, setting `status: partial` rather than falsely claiming `ok`.
+- **No Fabricated Records**: Missing metadata fields remain `null` with provenance omitted; external PDFs, private Zotero accounts, or publisher revisions not in `/input` are never invented.

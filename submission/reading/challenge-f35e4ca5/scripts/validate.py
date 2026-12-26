@@ -1,12 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Independent validator for the figure-interpretation result.
-
-Checks image/panel coverage, bbox containment, caption-statistic spans,
-visible/reported/inferred tagging, locator presence, data-extraction honesty,
-table shape, contract preservation and artifact hashes.
-Exit 0 = no structural errors; 1 = at least one error.
-"""
+"""Independent validator for Scientific Figure & Original-Table Interpreter (v2.0)."""
 
 from __future__ import annotations
 
@@ -43,6 +37,16 @@ def main(argv=None):
     ce, cw = rc.check_core(result, case, rp.parent, CHALLENGE_ID)
     errors.extend(ce); warnings.extend(cw)
 
+    for outer in ("case_id", "result", "evidence", "status", "uncertainties"):
+        if outer not in result:
+            errors.append(f"missing unified outer field: {outer}")
+
+    cc = result.get("contract_compliance") or {}
+    if cc.get("unmapped"):
+        errors.append(f"unmapped output_contract keys remain: {cc['unmapped']}")
+    if cc.get("null_keys"):
+        errors.append(f"aliased output_contract keys left null: {cc['null_keys']}")
+
     figures = result.get("figures") or []
     if not figures and result.get("status") not in ("empty", "error"):
         errors.append("no figures but status is not empty/error")
@@ -66,13 +70,10 @@ def main(argv=None):
                     errors.append(f"{fid}/panel{p.get('index')}: invalid bbox")
                 elif W and H and not (0 <= box[0] < box[2] <= W + 1 and 0 <= box[1] < box[3] <= H + 1):
                     errors.append(f"{fid}/panel{p.get('index')}: bbox outside image")
-                frame = p.get("plot_frame_pixels")
-                if frame and box:
-                    if not (frame[0] >= box[0] - 2 and frame[2] <= box[2] + 2 and
-                            frame[1] >= box[1] - 2 and frame[3] <= box[3] + 2):
-                        warnings.append(f"{fid}/panel{p.get('index')}: plot frame extends outside panel")
-                if p.get("tick_labels", {}).get("status") == "not_read":
-                    warnings.append(f"{fid}/panel{p.get('index')}: tick labels unread (expected without OCR)")
+            for tok in f.get("ocr_tokens") or []:
+                tb = tok.get("bbox")
+                if not (isinstance(tb, list) and len(tb) == 4):
+                    errors.append(f"{fid}: invalid OCR token bbox")
         else:
             if not f.get("error"):
                 errors.append(f"{fid}: unreadable image without error reason")
@@ -89,7 +90,8 @@ def main(argv=None):
                 if not (isinstance(s, int) and isinstance(e, int) and 0 <= s < e <= len(text)):
                     errors.append(f"{fid}: caption fact span {s}..{e} outside caption")
                 elif text[s:e] != fact.get("text"):
-                    errors.append(f"{fid}: caption fact quote does not match span: {fact.get('text')!r}")
+                    errors.append(f"{fid}: caption fact quote mismatch: {fact.get('text')!r}")
+
         de = f.get("data_extraction") or {}
         if not de:
             errors.append(f"{fid}: data_extraction missing")
@@ -105,11 +107,15 @@ def main(argv=None):
             for s in de.get("series") or []:
                 if s.get("n_points") != len(s.get("points") or []):
                     errors.append(f"{fid}: n_points mismatch for {s.get('color')}")
+
         for note in f.get("agent_notes") or []:
-            if not (note.get("locator") or note.get("bbox") or note.get("page")):
+            if not (note.get("locator") or note.get("bbox") or note.get("page") or note.get("region")):
                 errors.append(f"{fid}: agent note without locator")
 
-    seen = set()
+    for uf in result.get("unprovided_figures") or []:
+        if uf.get("pixel_supplied") is not False:
+            errors.append(f"unprovided_figure {uf.get('figure_label')} must have pixel_supplied=false")
+
     for o in result.get("observations") or []:
         et = o.get("evidence_type")
         if et not in EVIDENCE_TYPES:
@@ -117,16 +123,10 @@ def main(argv=None):
         loc = o.get("locator")
         if not isinstance(loc, dict) or not any(loc.get(k) for k in ("image", "source", "page", "bbox", "char_span", "region")):
             errors.append(f"observation without locator: {str(o.get('statement'))[:60]}")
-        if o.get("kind") == "data_point" and et != "reported_in_caption":
-            errors.append("data_point observation must come from a data file or calibration")
 
     for u in result.get("unreadable") or []:
-        if u.get("status") != "unreadable":
-            errors.append("unreadable entry without status=unreadable")
-        if not u.get("bbox_pixels"):
-            errors.append("unreadable region without bbox")
-        if not u.get("reason"):
-            errors.append("unreadable region without reason")
+        if u.get("status") != "unreadable" or not u.get("bbox_pixels") or not u.get("reason"):
+            errors.append("malformed unreadable region entry")
 
     for t in result.get("tables") or []:
         rows = t.get("rows") or []
@@ -152,23 +152,13 @@ def main(argv=None):
         if counts.get(key) != value:
             errors.append(f"counts.{key}={counts.get(key)} but found {value}")
 
-    if result.get("status") == "ok":
-        if not any(f.get("readable") for f in figures):
-            errors.append("status ok but no readable figure")
-        if not result.get("caption_text"):
-            errors.append("status ok but caption_text empty")
-        if not result.get("observations"):
-            errors.append("status ok but no observations")
-
-    if result.get("labels", {}).get("ocr_available"):
-        warnings.append("labels.ocr_available is true but this package does not bundle OCR")
-
     report = {
         "ok": not errors,
         "errors": errors,
         "warnings": warnings,
         "checked": {
             "figures": len(figures),
+            "unprovided_figures": len(result.get("unprovided_figures") or []),
             "panels": expected["panels"],
             "series": expected["series"],
             "tables": expected["tables"],

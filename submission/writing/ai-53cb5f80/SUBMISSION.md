@@ -1,24 +1,35 @@
-# SUBMISSION
+# SUBMISSION — 科研写作｜语境判别：AI 特征是否构成编辑问题
 
 ## 好任务
 
-The Skill is for the editorial triage step before rewriting. The input is a manuscript plus script-flagged candidates; the output is a decision table that says which candidates are real problems, which are optional and which must be protected. It does not produce a revised manuscript or make a style judgment for the author.
+本 Skill 面向科研编辑与学术写作审校中的**“AI 特征语境判别”**任务：在确定性脚本已经圈出疑似 AI 式表达候选项（如 Word 原稿中的黄色高亮锚点、书签/批注锚点或脚本候选清单）的前提下，逐项判断每个候选在当前学科体裁与上下文语境中**究竟构成需要处理的编辑问题（`应修改`），还是承担关键学术功能的正常表达（`应保留`）**。
 
-Why this is worth doing: A detector can flag every triad and every dash, but editing all of them damages definitions, method order and scope. Separating the formal hit from the contextual decision is the difference between a useful editor and a blunt filter.
+- **适用对象与场景**：医学文献综述（区分临床适用边界、因果限定与套话连接）、生态学等实证研究论文（区分多源测量互证、观察性研究局限与过度外推的管理处方）、社会学与跨学科项目论证（结合更远上下文识别核心研究命题、伦理边界、方法步骤顺序与证据约束）等带候选锚点的学术原稿复核。
+- **典型输入与期望产出**：输入为带黄色高亮/锚点的 `.docx` 原稿、脚本候选清单、作者编辑范围与锁定要求；产出为统一外层字段（`case_id`、`result`、`evidence`、`status`、`uncertainties`）下的逐候选结构化判别清单（含候选编号、观察到的表达特征、严格二选一的“应修改/应保留”结论、语境功能、可回查原文依据、不可损失信息与处理方向），以及配套的 `decision_table.csv`、`decision_table.md` 与 `decisions.json`。
+- **明确不处理的情况**：不改写、不润色原稿正文；不扩大或增删给定候选清单（不把未高亮/未命中的句子列为处理对象）；不凭表面词频机械判错；无候选与无原稿时如实返回 `empty`，绝不伪造候选或杜撰证据。
+- **为什么值得做**：确定性规则脚本能稳定召回“首先/其次/最后”“并非……而是……”“值得注意的是”或三项并列等表面形式，但无法区分“无信息套话包装”与“正式定义、方法顺序、临床条件、否定边界、证据限定”。一旦机械删改后者，会直接造成科学命题失真或严重误伤；将形式命中与编辑结论解耦并建立边界保护机制，是科研编辑人机协同落地的关键环节。
 
 ## 好作品
 
-`SKILL.md` defines the decision table and protected functions. `scripts/features.py` provides the candidate detector. `scripts/run.py` annotates sections, assigns functions, applies type-specific rules, merges duplicate em-dash decisions and writes the table. `scripts/validate.py` checks decision validity, coverage, reason codes and the no-rewrite invariant. `scripts/selftest.py` runs the twelve-candidate synthetic case and empty/missing inputs.
+Skill 采用**“Word XML 锚点取证解析 + 语境功能优先二元判别 + 严重误伤与锁定守卫 + 独立校验”**的分工架构：
 
-The entry point is `SKILL.md`; the runtime contract is in
-`references/output-contract.md`; the decision rules are in
-`references/method.md`; failure behaviour is in `references/failure-modes.md`.
+1. **入口 `SKILL.md`**：定义三步闭环调用流程（`prepare` 锚点与上下文提取 -> 结合全文语境复核并写入 `enrichment.json` -> `finalize` 守卫合并与 `validate.py` 独立核验），明确二元输出、候选边界与严重误伤保护准则。
+2. **`scripts/docx_forensics.py`（Word XML 锚点与语境解析器）**：仅依赖 Python 标准库直接解析 `.docx` 内 `word/document.xml`、`word/comments.xml` 与 `word/styles.xml`，精确提取 `<w:highlight w:val="yellow"/>` 黄色高亮片段、底纹高亮、批注区间、书签与章节层级树，自动拼接相邻高亮 run 并绑定前后相邻段落（`-2..+2` 段）与章节路径，记录源文件 SHA-256。
+3. **`scripts/features.py` 与 `scripts/run.py`（核心判别与守卫合并引擎）**：
+   - **候选一对一对齐**：优先对齐显式脚本候选清单与 `.docx` 黄色高亮锚点，严格保证“一候选一结论”，杜绝候选 ID 重复、遗漏或越界扩展。
+   - **强制二元结论与保护优先规则**：彻底移除含糊的中间态（不再输出 `optional` / `author_choice`），仅输出 `应修改`（`revise`）或 `应保留`（`keep`）。优先识别正式定义（`P1`）、方法步骤顺序（`P2`）、适用条件与临床范围（`P3`）、证据限定（`P4`）、结论边界与测量互证（`P5`）、作者锁定/引文（`P6`）、否定范围（`P7`）与伦理/核心命题边界（`P8`）并强制予以保留；对确属无信息包装、机械抽象三连、无据拔高或观察性研究过度推出管理处方的候选项判为 `应修改`，并在处理方向中同时写明“应清理的冗余/越界部分”与“必须保留的核心事实及限定信息”，禁止输出改写稿。
+   - **契约零空值与复现记录**：输出统一外层字段 `case_id`、`result`、`evidence`、`status`、`uncertainties` 及 `reproducibility_record`，完整映射 `output_contract` 要求的字段且不覆盖原契约定义。
+4. **`scripts/validate.py` 与 `scripts/selftest.py`（独立校验与回归自测）**：独立重读输入与 `.docx` 高亮锚点，核验候选 ID 100% 一对一覆盖、二元标签合法性、无改写产物、锁定项保护及契约一致性。
+5. **参考与开发复现记录**：`references/` 说明判别规则、输出契约与异常处理；`examples/mini_case.json` 与 `examples/p01_dev_m02_record.json` 提供合成样例及开发运行记录模板以支持独立复用与核验。
 
 ## 好效果
 
-On the synthetic twelve-candidate case, `selftest.py` prints `SELF-TEST PASS`: 12 candidates produce 12 decisions with 7 must_fix, 1 optional and 4 preserve; every row has a locator and a reason, and no manuscript is rewritten. These are synthetic checks only.
+我们在本地合成样例与动态构造的 Word `.docx` 黄色高亮测试集上完成了端到端自测与对抗校验（仅报告实际执行过的合成工程验证，不编造任何官方盲测基准分数）：
 
-Limitations that remain: The decision is a contextual heuristic, not a semantic proof. Does not rewrite, translate, or verify citations. Cannot see layout, colour or comments that are not represented in the extracted text. Not a substitute for an author's judgment on voice and disciplinary convention.
+- **端到端合成测试（`python -B scripts/selftest.py` -> `SELF-TEST PASS`）**：
+  1. **12 候选合成案例（`examples/mini_case.json`）**：12 个候选全部生成唯一一对一二元判定（无重复 ID、无 `optional` 第三态），定义、方法顺序、条件范围、否定边界与转折推论连接均被正确识别为 `应保留`，空泛起首、无据拔高与双重退让均被识别为 `应修改` 且附带不可损失信息说明，`validate.py` 零错误通过。
+  2. **Word `.docx` 黄色高亮与跨语境判别测试**：动态构造包含标题层级、批注锚点与 4 处 `<w:highlight w:val="yellow"/>` 的 `.docx` 原稿，`docx_forensics.py` 准确提取全部 4 个高亮候选及上下文；成功区分“空泛元话语引导（`应修改`）”“方法顺序与多源指标互证（`应保留`）”“受锁定的半干旱草地适用范围与非因果否定边界（`应保留`）”以及“从横断面观察过度推出的强制禁牧处方（`应修改`）”。
+  3. **守卫拦截与异常测试**：在 `--enrich` 对抗测试中，故意传入试图删改作者锁定项的指令、非二元标签 `author_choice` 以及候选清单外编号 `C02-99`，守卫模块全部准确拦截并记录于 `uncertainties`；空输入案例正确返回 `status: empty` 且不伪造任何候选。
+- **已知限制**：纯确定性基线依赖词汇句法线索与局部数字/引文特征，遇到高度隐晦的跨章节学科论证关系时需结合 Step 2 语言模型阅读 `/app/work/briefing.md` 完成深层语境复核；对于未提取出文本或损坏的文档附件，工具会如实报告异常状态而不做猜测。
 
-No official score, benchmark gain or human review is claimed. The only evidence
-reported here is the synthetic self-test that ships with the package.
+公开作品仓库目录链接见根目录 `GITHUB_URL.txt`：`https://github.com/jiang123asad/bohr-product-2026-12/tree/main/submission/writing/ai-53cb5f80`。

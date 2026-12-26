@@ -1,25 +1,11 @@
-# Failure modes
+# Failure Modes and Boundary Guards (`ai-53cb5f80` v2.0)
 
-ai-53cb5f80
-
-| # | Situation and behaviour |
+| Situation | Deterministic Behavior |
 |---|---|
-| 1 | No candidates and no manuscript: `status: empty`; do not manufacture candidates. |
-| 2 | Candidate text cannot be located: keep the candidate, set `locator` to the candidate id, and mark `context: unmatched`. |
-| 3 | A candidate has multiple functions: record the primary function and list the secondary ones; do not duplicate the row. |
-| 4 | A locked requirement conflicts with a must_fix decision: set `preserve` and record the conflict in `uncertainty`. |
-| 5 | No manuscript is supplied: decide from the candidate text alone and state that section context is unavailable. |
-
-## General rules
-
-- Write a partial `result.json` before raising; never leave the output directory
-  without a status.
-- Distinguish `empty` (nothing to do) from `error` (input could not be read) and
-  from `partial` (some work succeeded).
-- A missing optional field is not an error; a missing required fact is recorded
-  in `missing`, not guessed.
-- A conflict between two supplied sources is recorded in `uncertainty`; the
-  script does not silently choose one.
-- Permission failures, unreadable archives and missing engines are reported as
-  software state, not as scientific findings.
-- The Skill never makes a network call and never asks for a credential.
+| Missing or corrupt `case.json` | `status: error`; path recorded in `missing` and `uncertainties`; zero fabricated output. |
+| No candidate list and no `.docx` highlight/inline anchors | `status: empty`; zero fabricated candidates. |
+| `.docx` with yellow highlights (`<w:highlight w:val="yellow"/>`) split across multiple XML `<w:r>` runs | Coalesced into a single candidate span with exact paragraph/character locator and `-2..+2` paragraph context. |
+| Multiple surface patterns inside one candidate span | Combined into `observed_features` on **one** row; never emits duplicate `candidate_id` rows. |
+| Enrichment supplies `optional` / `author_choice` or unknown `candidate_id` | Rejected by `--enrich` guard; warning recorded in `uncertainties`; strict binary baseline preserved. |
+| Enrichment marks an author-locked candidate as `应修改` | Overridden to `应保留` (`keep`) by the lock guard and logged in `uncertainties`. |
+| Enrichment includes a rewritten manuscript snippet in `handling_direction` | Rewrite snippet stripped; non-rewriting invariant enforced (`rewritten_text: null`). |

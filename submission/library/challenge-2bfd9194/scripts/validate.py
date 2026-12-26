@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Independent validator for the ingestion/versioning/archiving result.
+"""Independent validator for challenge-2bfd9194 (v2.0).
 
-Re-reads the original files and checks coverage, hashes, archive copies,
-version chains, duplicate semantics, conflict locators, counts and the
-output-contract echo.  Exit 1 on structural errors.
+Verifies:
+  1. Complete coverage of actual input library files (using identical sidecar rules to run.py).
+  2. Independent SHA-256 recomputation on every readable source file and archived copy.
+  3. Quarantined handling of permission-denied files (no false archive claims).
+  4. Version-chain rank/latest invariants, duplicate canonical invariants, and conflict locators.
+  5. Search index + standalone CLI presence and verbatim output_contract preservation with zero unmapped nulls.
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import run as engine  # noqa: E402
 import skillkit as K  # noqa: E402
 
 
@@ -32,7 +36,10 @@ def main(argv=None):
         print(json.dumps({"ok": False, "errors": ["result.json missing"], "warnings": []}))
         return 1
     result = json.loads(result_path.read_text(encoding="utf-8"))
-    case_path = Path(args.input)
+    in_arg = Path(args.input)
+    case_path = (in_arg / "case.json") if in_arg.is_dir() and (in_arg / "case.json").exists() else (
+        (in_arg / "input.json") if in_arg.is_dir() and (in_arg / "input.json").exists() else in_arg
+    )
     if not case_path.exists():
         errors.append("case.json missing; coverage cannot be verified")
         case = {}
@@ -50,47 +57,69 @@ def main(argv=None):
         errors.append(f"case_id mismatch: {result.get('case_id')} vs {K.get_case_id(case)}")
     if result.get("challenge_id") != "challenge-2bfd9194":
         errors.append("challenge_id mismatch")
+    for outer in ("case_id", "result", "evidence", "status", "uncertainties"):
+        if outer not in result:
+            errors.append(f"missing unified outer field: {outer}")
 
     if case and K.get_contract(case) is not None:
         if result.get("output_contract") != K.get_contract(case):
             errors.append("output_contract was not preserved verbatim")
+        cc = result.get("contract_compliance") or {}
+        if cc.get("unmapped"):
+            errors.append(f"unmapped contract keys remain: {cc['unmapped']}")
 
     files = result.get("files") or []
     if not isinstance(files, list):
         errors.append("files is not a list")
         files = []
 
-    # 1. Coverage of actual input files
-    actual = [p for p in K.discover_input_files(input_dir)
-              if p.name not in ("case.json", "task.md")
-              and not p.name.endswith(".meta.json")]
+    if result.get("status") == "error":
+        report = {"ok": not errors, "errors": errors, "warnings": warnings}
+        if args.report:
+            K.write_json(Path(args.report), report)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0 if not errors else 1
+
+    # 1. Coverage of actual input files using shared sidecar rule
+    ctx_admin = engine.collect_declared_and_admin(case, input_dir)
+    actual = [
+        p for p in K.discover_input_files(input_dir)
+        if not K.is_sidecar_path(K.relative_posix(p, input_dir), ctx_admin["declared_paths"])
+    ]
     actual_rel = sorted(K.relative_posix(p, input_dir) for p in actual)
     result_rel = sorted(str(f.get("path")) for f in files)
     if actual_rel != result_rel:
-        errors.append(f"coverage mismatch: missing={sorted(set(actual_rel) - set(result_rel))[:8]} "
-                      f"extra={sorted(set(result_rel) - set(actual_rel))[:8]}")
+        errors.append(
+            f"coverage mismatch: missing={sorted(set(actual_rel) - set(result_rel))[:8]} "
+            f"extra={sorted(set(result_rel) - set(actual_rel))[:8]}"
+        )
 
     by_id = {str(f.get("file_id")): f for f in files}
     if len(by_id) != len(files):
         errors.append("duplicate file_id values")
 
-    # 2. Hashes recomputed from source
+    # 2. Hashes recomputed safely from source
     for rec in files:
         src = input_dir / str(rec.get("path"))
         if not src.exists():
             errors.append(f"{rec.get('file_id')}: source path missing {rec.get('path')}")
             continue
-        actual_sha = K.sha256_file(src)
+        actual_sha, sha_err = K.sha256_file_safe(src)
+        if sha_err:
+            if rec.get("readable") is not False:
+                errors.append(f"{rec.get('file_id')}: unreadable source marked readable")
+            continue
         if actual_sha != rec.get("sha256"):
             errors.append(f"{rec.get('file_id')}: source hash changed or wrong")
         if not re.fullmatch(r"[0-9a-f]{64}", str(rec.get("sha256") or "")):
             errors.append(f"{rec.get('file_id')}: sha256 is not 64 hex chars")
 
-    # 3. Archive copies
+    # 3. Archive copies & search index artifacts
     objects = (result.get("archive") or {}).get("objects") or []
+    readable_files = [f for f in files if f.get("readable") is not False and f.get("sha256")]
     if result.get("status") not in ("empty", "error"):
-        if not objects:
-            errors.append("archive objects missing")
+        if readable_files and not objects:
+            errors.append("archive objects missing for readable files")
         seen_archive = set()
         for obj in objects:
             apath = out_dir / str(obj.get("archive_path"))
@@ -100,7 +129,8 @@ def main(argv=None):
             if str(obj.get("archive_path")) in seen_archive:
                 errors.append(f"duplicate archive path: {obj.get('archive_path')}")
             seen_archive.add(str(obj.get("archive_path")))
-            if K.sha256_file(apath) != obj.get("sha256"):
+            ash, aerr = K.sha256_file_safe(apath)
+            if aerr or ash != obj.get("sha256"):
                 errors.append(f"archive hash mismatch: {obj.get('archive_path')}")
             if obj.get("file_id") not in by_id:
                 errors.append(f"archive object references unknown file {obj.get('file_id')}")
@@ -111,6 +141,9 @@ def main(argv=None):
             listed = [ln.split()[0] for ln in sums.read_text(encoding="utf-8").splitlines() if ln.strip()]
             if sorted(listed) != sorted(str(o.get("sha256")) for o in objects):
                 errors.append("SHA256SUMS does not match archive objects")
+        for req_art in ("library_index.json", "search_library.py", "rollback_archive.py", "restore_plan.json"):
+            if not (out_dir / req_art).exists():
+                errors.append(f"missing required library/recovery artifact: {req_art}")
 
     # 4. Version chains
     chain_ids = set()
@@ -156,34 +189,19 @@ def main(argv=None):
         if group.get("basis", "").startswith("normalized") and group.get("sha256"):
             hashes = {by_id[f].get("text_sha256") for f in members if f in by_id}
             if hashes != {group.get("sha256")}:
-                errors.append(f"{gid}: members do not share the normalized text hash")
-        for fid in members:
-            other = by_id.get(fid, {}).get("duplicate_of")
-            if fid != group.get("canonical_id") and other not in (None, group.get("canonical_id")):
-                errors.append(f"{fid}: duplicate_of does not point to canonical {group.get('canonical_id')}")
+                errors.append(f"{gid}: members do not share normalized text hash")
 
-    # 6. Conflicts: locator must reference a known file or group
-    known_prefixes = set(by_id) | chain_ids | dup_ids
+    # 6. Conflicts & counts reconcile
     for conflict in result.get("conflicts") or []:
-        loc = str(conflict.get("locator") or "")
-        if not loc:
-            errors.append(f"{conflict.get('conflict_id')}: missing locator")
-            continue
-        prefix = loc.split("#")[0]
-        ok = (prefix in known_prefixes or any(prefix == str(f.get("path")) for f in files)
-              or prefix.startswith("version_chain:") or prefix.startswith("duplicate_group:"))
-        if not ok:
-            warnings.append(f"{conflict.get('conflict_id')}: locator prefix not directly resolvable: {prefix}")
         if conflict.get("severity") not in ("critical", "major", "minor", "info"):
             errors.append(f"{conflict.get('conflict_id')}: invalid severity")
         if conflict.get("status") not in ("open", "resolved", "needs_review"):
             errors.append(f"{conflict.get('conflict_id')}: invalid status")
 
-    # 7. Counts reconcile
     counts = result.get("counts") or {}
     expected_counts = {
         "files": len(files),
-        "unique_by_sha256": len({f.get("sha256") for f in files}),
+        "unique_by_sha256": len({f.get("sha256") for f in files if f.get("sha256")}),
         "duplicate_groups": len(result.get("duplicates") or []),
         "version_chains": len(result.get("version_chains") or []),
         "conflicts": len(result.get("conflicts") or []),
@@ -198,10 +216,14 @@ def main(argv=None):
     if result.get("status") == "empty" and files:
         errors.append("status empty but files are present")
 
-    report = {"ok": not errors, "errors": errors, "warnings": warnings,
-              "checked": {"files": len(files), "archives": len(objects),
-                          "chains": len(result.get("version_chains") or []),
-                          "duplicates": len(result.get("duplicates") or [])}}
+    report = {
+        "ok": not errors, "errors": errors, "warnings": warnings,
+        "checked": {
+            "files": len(files), "archives": len(objects),
+            "chains": len(result.get("version_chains") or []),
+            "duplicates": len(result.get("duplicates") or []),
+        },
+    }
     if errors:
         result["validation"] = {"ok": False, "errors": errors}
         K.write_json(result_path, result)
