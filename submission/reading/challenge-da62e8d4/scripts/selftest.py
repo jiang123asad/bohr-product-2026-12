@@ -304,6 +304,35 @@ Path("metrics.csv").write_text("metric,value\\nrmse,0.0104\\nomp_threads," + os.
                "zero-relative: relative error must be null, not an arbitrary 1e-12 ratio")
         validator(inp10, out10, failures, "zero-relative")
 
+    # Disjoint candidate-specific reference subsets must NOT create false not_reported rows,
+    # and contract aliases (like "reproduction") must be populated with non-null objects.
+    inp11, out11 = tmp / "disjoint-scoped" / "input", tmp / "disjoint-scoped" / "output"
+    case11 = {
+        "case_id": "synthetic-disjoint-candidate-refs",
+        "output_contract": {"candidates": "list", "comparison": "list", "reproduction": "object", "custom_slot": "string"},
+        "reference_values": [
+            {"metric": "y_a", "value": 1.5, "tolerance": 0.01, "tolerance_type": "absolute"},
+            {"metric": "y_b", "value": 2.5, "tolerance": 0.01, "tolerance_type": "absolute"},
+        ],
+        "candidates": [
+            {"id": "candA", "code": "dt = 0.1\nprint('y_a=1.5')\n", "reference": {"y_a": {"value": 1.5, "tolerance": 0.01, "tolerance_type": "absolute"}}},
+            {"id": "candB", "code": "dt = 0.1\nprint('y_b=2.5')\n", "reference": {"y_b": {"value": 2.5, "tolerance": 0.01, "tolerance_type": "absolute"}}},
+        ],
+    }
+    write_input(inp11, case11, {"paper.md": "Paper states dt = 0.1 for both trials.\n"})
+    dr = engine(inp11, out11, tmp / "disjoint-scoped" / "work", failures, "disjoint-scoped")
+    if dr is not None:
+        expect(failures, dr.get("status") == "ok" and dr.get("reproducibility", {}).get("classification") == "reproduced",
+               f"disjoint-scoped: expected ok/reproduced, got {dr.get('status')}/{dr.get('reproducibility')}")
+        expect(failures, isinstance(dr.get("reproduction"), dict) and dr["reproduction"].get("classification") == "reproduced",
+               "disjoint-scoped: aliased contract key 'reproduction' was left null!")
+        expect(failures, not dr.get("contract_compliance", {}).get("null_keys") and not dr.get("contract_compliance", {}).get("unmapped"),
+               f"disjoint-scoped: contract had null/unmapped keys: {dr.get('contract_compliance')}")
+        expect(failures, any(p.get("parameter") == "dt" and p.get("status") == "aligned_with_paper"
+                             for p in dr.get("parameter_alignment") or []),
+               "disjoint-scoped: AST + paper parameter_alignment did not align dt=0.1")
+        validator(inp11, out11, failures, "disjoint-scoped")
+
     print("SELF-TEST", "PASS" if not failures else "FAIL")
     for f in failures:
         print(" -", f)

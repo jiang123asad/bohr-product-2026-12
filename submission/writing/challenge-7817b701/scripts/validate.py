@@ -23,7 +23,9 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     case_path = Path(args.input)
     if case_path.is_dir():
-        case_path = case_path / "case.json"
+        case_path = (case_path / "case.json") if (case_path / "case.json").exists() else (case_path / "input.json")
+    elif not case_path.exists() and case_path.name.lower() == "case.json" and (case_path.parent / "input.json").exists():
+        case_path = case_path.parent / "input.json"
     case = core.jload(case_path, {}) or {}
     result = core.jload(args.result, None)
     errors, warnings, checks = [], [], {}
@@ -34,11 +36,11 @@ def main(argv: list[str] | None = None) -> int:
     e, w = core.check_common(result, case)
     errors.extend(e)
     warnings.extend(w)
-    for key in ("decisions", "routing", "counts", "status", "summary"):
+    for key in ("decisions", "routing", "counts", "status", "summary", "result", "evidence", "uncertainties"):
         if key not in result:
             errors.append(f"missing top-level field: {key}")
 
-    turns = engine.collect_turns(case, "")
+    turns = engine.collect_turns(case, "", case_path.parent)
     routing = result.get("routing", [])
     rows = result.get("decisions", [])
     checks["input_turns"] = len(turns)

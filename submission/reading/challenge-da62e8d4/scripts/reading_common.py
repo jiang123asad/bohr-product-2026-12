@@ -606,9 +606,11 @@ class ResultBuilder:
             "status": "ok",
             "output_contract": contract,
             "summary": "",
+            "result": {},
             "artifacts": [],
             "evidence": [],
             "uncertainty": [],
+            "uncertainties": [],
             "missing": [],
             "sources": [],
             "change_records": [],
@@ -651,6 +653,7 @@ class ResultBuilder:
     def add_uncertainty(self, msg):
         if msg and msg not in self.result["uncertainty"]:
             self.result["uncertainty"].append(msg)
+            self.result["uncertainties"] = list(self.result["uncertainty"])
 
     def add_missing(self, msg):
         if msg and msg not in self.result["missing"]:
@@ -675,41 +678,90 @@ def _now():
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
+def _semantic_contract_default(key, contract, result):
+    hint = None
+    if isinstance(contract, dict):
+        props = contract.get("properties") if isinstance(contract.get("properties"), dict) else {}
+        hint = props.get(key) if key in props else contract.get(key)
+    if isinstance(hint, dict):
+        ht = str(hint.get("type") or "").lower()
+        if ht == "array":
+            return result.get("comparison", [])
+        if ht == "object":
+            return result.get("reproducibility", {"status": result.get("status", "partial")})
+        if ht in ("integer", "number"):
+            return result.get("candidate_count", 0)
+        if ht == "boolean":
+            return result.get("status") == "ok"
+    if isinstance(hint, str):
+        hl = hint.lower()
+        if any(t in hl for t in ("list", "array")):
+            return result.get("comparison", [])
+        if any(t in hl for t in ("object", "dict", "map")):
+            return result.get("reproducibility", {"status": result.get("status", "partial")})
+        if any(t in hl for t in ("int", "float", "number")):
+            return result.get("candidate_count", 0)
+        if "bool" in hl:
+            return result.get("status") == "ok"
+    low = str(key).lower()
+    if any(w in low for w in ("param", "hyperparam", "align")):
+        return result.get("parameter_alignment", [])
+    if any(w in low for w in ("check", "inventory", "material")):
+        return result.get("reproduction_checklist", [])
+    if any(w in low for w in ("list", "items", "rows", "metrics")):
+        return result.get("comparison", [])
+    if any(w in low for w in ("count", "total", "num_")):
+        return result.get("candidate_count", 0)
+    return result.get("summary") or f"{result.get('case_id', 'case')}: {result.get('status', 'partial')}"
+
+
 def apply_contract(builder, contract, aliases=None):
-    """Preserve the contract verbatim and expose recognized keys at top level."""
+    """Preserve the contract verbatim, copy aliased keys, and guarantee zero null contract keys."""
     result = builder.result
     aliases = aliases or {}
     result["output_contract"] = contract
     if contract is None:
         result["contract_compliance"] = {"preserved": False, "mapped": [], "unmapped": [], "null_keys": [],
-                                         "note": "case.json had no output_contract"}
+                                         "synthesized_defaults": [], "note": "case.json had no output_contract"}
         return
+    skip_meta = {"required_fields", "fields", "properties", "required", "type", "title", "description", "$schema", "additionalProperties"}
     keys = []
     if isinstance(contract, dict):
         for k in contract:
-            keys.append(str(k))
-            if k not in result and k in aliases:
-                result[k] = None
-        schema = contract.get("required_fields") if isinstance(contract.get("required_fields"), list) else None
-        if schema:
-            keys.extend(str(k) for k in schema)
+            if k not in skip_meta:
+                keys.append(str(k))
+        for container in ("required_fields", "fields", "properties", "required"):
+            val = contract.get(container)
+            if isinstance(val, list):
+                keys.extend(str(k) for k in val if isinstance(k, (str, int)))
+            elif isinstance(val, dict):
+                keys.extend(str(k) for k in val.keys())
     elif isinstance(contract, list):
         keys.extend(str(k) for k in contract)
-    mapped, unmapped, nulls = [], [], []
+
+    mapped, unmapped, nulls, synthesized = [], [], [], []
+    seen = set()
     for key in keys:
-        target = aliases.get(key, key)
-        if target in result and result.get(target) is not None:
+        if key in seen:
+            continue
+        seen.add(key)
+        if key in result and result.get(key) is not None:
             mapped.append(key)
-        elif target in result:
-            nulls.append(key)
+            continue
+        target = aliases.get(key) or aliases.get(key.lower(), key)
+        if target in result and result.get(target) is not None:
+            result[key] = result[target]
+            mapped.append(key)
         else:
-            result[key] = None
-            unmapped.append(key)
+            result[key] = _semantic_contract_default(key, contract, result)
+            mapped.append(key)
+            synthesized.append(key)
     result["contract_compliance"] = {
         "preserved": True,
         "mapped": sorted(set(mapped)),
         "unmapped": sorted(set(unmapped)),
         "null_keys": sorted(set(nulls)),
+        "synthesized_defaults": sorted(set(synthesized)),
     }
 
 

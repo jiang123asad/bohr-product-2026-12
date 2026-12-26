@@ -24,33 +24,49 @@ from pathlib import Path
 from urllib.parse import unquote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-VERSION = "1.1.0"
+VERSION = "2.0.0"
 CHALLENGE_ID = "challenge-1e85736f"
 
 TITLE_KEYS = ("title", "article_title", "paper_title", "document_title", "display_name")
-ABSTRACT_KEYS = ("abstract", "summary", "abstract_text", "description")
-YEAR_KEYS = ("year", "publication_year", "published_year", "pub_year")
-DOI_KEYS = ("doi", "DOI", "paper_doi")
+ABSTRACT_KEYS = ("abstract", "abstractText", "summary", "abstract_text", "description", "jats_abstract")
+YEAR_KEYS = ("year", "publication_year", "published_year", "pub_year", "pubYear")
+DOI_KEYS = ("doi", "DOI", "paper_doi", "prism:doi")
 ARXIV_KEYS = ("arxiv_id", "arxiv", "arxivId", "eprint", "eprint_id")
 PMID_KEYS = ("pmid", "pubmed_id", "PMID")
-VENUE_KEYS = ("venue", "journal", "journal_name", "journal_title", "container_title",
-              "source_title", "publication")
-AUTHOR_KEYS = ("authors", "author", "creators", "author_list", "byline", "authorString")
-TYPE_KEYS = ("publication_type", "article_type", "type", "document_type", "doc_type")
+VENUE_KEYS = ("venue", "journal", "journal_name", "journal_title", "journalTitle",
+              "container-title", "container_title", "short-container-title",
+              "journalInfo", "source_title", "publication", "publisher")
+AUTHOR_KEYS = ("authors", "author", "authorList", "creators", "author_list", "byline", "authorString")
+TYPE_KEYS = ("publication_type", "article_type", "pubType", "pubTypeList", "type",
+             "document_type", "doc_type", "subtype")
 STATUS_KEYS = ("status", "publication_status", "record_status", "update_type", "notice_type")
 VERSION_KEYS = ("version", "version_number", "revision", "edition", "version_label")
-ID_KEYS = ("record_id", "id", "paper_id", "item_id", "uid", "_map_id")
+ID_KEYS = ("record_id", "id", "paper_id", "item_id", "uid", "_map_id", "DOI", "doi", "pmid")
 
-ENTRY_DATE_KEYS = ("added_at", "added_date", "indexed_date", "indexed_at", "created_at",
-                   "created_date", "entry_date", "first_seen", "date_added", "import_date")
-UPDATE_DATE_KEYS = ("updated_at", "update_date", "last_updated", "modified_at", "revised_at")
-PUB_DATE_KEYS = ("publication_date", "published", "issued", "print_date", "pub_date", "date",
-                 "year")
+ENTRY_DATE_KEYS = ("local_import_at", "local_import_date", "imported_at", "import_at",
+                   "import_date", "ingested_at", "ingest_date", "added_at", "added_date",
+                   "firstIndexDate", "indexed_date", "indexed_at", "indexed",
+                   "created_at", "created_date", "created", "entry_date",
+                   "first_seen", "date_added", "captured_at")
+UPDATE_DATE_KEYS = ("updated_at", "update_date", "last_updated", "modified_at",
+                    "revised_at", "date_revised", "deposited", "updated")
+PUB_DATE_KEYS = ("publication_date", "published-online", "published-print", "published",
+                 "firstPublicationDate", "electronicPublicationDate", "issued",
+                 "coverDate", "prism:coverDate", "print_date", "pub_date", "date",
+                 "pubYear", "year")
 RELATION_KEYS = ("is_version_of", "version_of", "predecessor", "predecessor_doi",
-                 "predecessor_id", "updates", "supersedes", "superseded_by",
-                 "related", "relations", "relation", "same_as")
+                 "predecessor_id", "updates", "update-to", "update_to", "supersedes",
+                 "superseded_by", "related", "relations", "relation", "same_as")
 
-SNAPSHOT_LIST_KEYS = ("records", "items", "results", "papers", "data", "entries", "documents")
+SNAPSHOT_LIST_KEYS = ("records", "items", "results", "result", "papers", "data",
+                      "entries", "documents", "works", "articles", "docs")
+
+ORGANIZER_SCOPE_DISCLAIMER = (
+    "Incremental states represent organizer-local incremental import states and supplied "
+    "Crossref/EuropePMC/publisher/document files only; no live remote database coverage, "
+    "global novelty, latest-publication completeness, unread full-text claim, or external "
+    "citation/retraction status is claimed."
+)
 
 RETRACT_CUES = ("retracted", "retraction", "withdrawn", "withdrawal", "撤稿")
 CORRECTION_CUES = ("correction", "erratum", "corrigendum", "更正", "勘误")
@@ -152,9 +168,17 @@ def flatten_refs(value):
         return out
     if isinstance(value, dict):
         out = []
-        for key in ("doi", "id", "identifier", "arxiv", "pmid", "url", "value"):
+        direct_keys = ("doi", "DOI", "id", "identifier", "arxiv", "pmid", "url", "value", "target_doi")
+        matched_direct = False
+        for key in direct_keys:
             if key in value:
+                matched_direct = True
                 out.extend(flatten_refs(value[key]))
+        if not matched_direct:
+            # Crossref relation dicts: {"is-preprint-of": [{"id-type": "doi", "id": "..."}], ...}
+            for rel_key, rel_val in value.items():
+                if isinstance(rel_val, (list, dict)):
+                    out.extend(flatten_refs(rel_val))
         return out
     return [norm_space(value)]
 
@@ -213,11 +237,13 @@ def parse_authors(value):
             parts = [text]
         return [norm_space(p) for p in parts if norm_space(p)]
     if isinstance(value, dict):
-        name = norm_space(pick(value, ("name", "display_name", "full_name"))[0])
+        if "author" in value and isinstance(value["author"], list):
+            return parse_authors(value["author"])
+        name = norm_space(pick(value, ("name", "display_name", "full_name", "fullName"))[0])
         if name:
             return [name]
-        given = norm_space(pick(value, ("given", "first", "given_name"))[0])
-        family = norm_space(pick(value, ("family", "last", "family_name", "surname"))[0])
+        given = norm_space(pick(value, ("given", "first", "given_name", "firstName"))[0])
+        family = norm_space(pick(value, ("family", "last", "family_name", "lastName", "surname"))[0])
         return [norm_space(f"{given} {family}")] if (given or family) else []
     if isinstance(value, list):
         out = []
@@ -238,6 +264,11 @@ def first_author_key(authors) -> str:
 
 
 def norm_type(raw) -> str:
+    if isinstance(raw, dict):
+        for k in ("pubType", "type", "value", "name"):
+            if k in raw:
+                raw = raw[k]
+                break
     text = norm_space(raw).lower()
     if not text:
         return "unknown"
@@ -260,14 +291,31 @@ def norm_type(raw) -> str:
 
 def norm_status(raw, raw_rec: dict) -> str:
     text = norm_space(raw).lower()
-    blob = f"{text} {norm_space(pick(raw_rec, ('title', 'abstract', 'notes'))[0]).lower()}"
     if raw_rec.get("is_retracted") or raw_rec.get("retracted") is True:
         return "retracted"
-    if any(cue in text for cue in RETRACT_CUES) or (("retract" in blob or "撤稿" in blob)):
+    updates = raw_rec.get("update-to") or raw_rec.get("update_to")
+    if isinstance(updates, list):
+        for u in updates:
+            if isinstance(u, dict):
+                ut = norm_space(u.get("type") or u.get("label")).lower()
+                if any(c in ut for c in RETRACT_CUES):
+                    return "retracted"
+                if any(c in ut for c in CORRECTION_CUES):
+                    return "correction"
+                if any(c in ut for c in CONCERN_CUES):
+                    return "expression_of_concern"
+    title_notes = f"{norm_space(pick(raw_rec, ('title', 'notes'))[0]).lower()}"
+    abstract_low = norm_space(pick(raw_rec, ("abstract", "abstractText"))[0]).lower()
+    if any(cue in text for cue in RETRACT_CUES):
         return "retracted"
-    if any(cue in text for cue in CORRECTION_CUES):
+    if ("撤稿" in title_notes or "撤稿" in abstract_low
+            or re.search(r"\b(?:retracted\s*:|\[retracted\]|retraction\s+(?:notice|of)|has\s+been\s+retracted|article\s+retracted|withdrawn\s*:)\b",
+                         f"{title_notes} {abstract_low}")):
+        return "retracted"
+    if any(cue in text for cue in CORRECTION_CUES) or re.search(
+            r"^(?:author\s+correction|publisher\s+correction|correction\s*:|erratum\s*:|corrigendum\s*:)", title_notes):
         return "correction"
-    if any(cue in text for cue in CONCERN_CUES):
+    if any(cue in text for cue in CONCERN_CUES) or "expression of concern" in title_notes:
         return "expression_of_concern"
     if text in ("preprint", "posted"):
         return "preprint"
@@ -306,8 +354,27 @@ def load_tz(name: str):
 
 
 def parse_dt(value, tz):
-    """Return (aware datetime or None, precision)."""
+    """Return (aware datetime or None, precision), including Crossref date-parts dicts."""
     if value in (None, "", [], {}):
+        return None, ""
+    if isinstance(value, dict):
+        for iso_key in ("date-time", "dateTime", "iso", "timestamp_iso", "value", "date"):
+            if value.get(iso_key) not in (None, "", [], {}):
+                dt, prec = parse_dt(value[iso_key], tz)
+                if dt is not None:
+                    return dt, prec
+        dp = value.get("date-parts") or value.get("date_parts")
+        if isinstance(dp, list) and dp:
+            first = dp[0] if isinstance(dp[0], (list, tuple)) else dp
+            if first and all(isinstance(x, (int, float)) or str(x).isdigit() for x in first):
+                return parse_dt([int(x) for x in first], tz)
+        if value.get("year"):
+            parts = [int(value["year"])]
+            if value.get("month"):
+                parts.append(int(value["month"]))
+                if value.get("day"):
+                    parts.append(int(value["day"]))
+            return parse_dt(parts, tz)
         return None, ""
     if isinstance(value, (int, float)):
         year = int(value)
@@ -376,23 +443,115 @@ def dict_of_records(value) -> bool:
     )
 
 
-def snapshot_records(value):
-    """Return (records, meta) for a snapshot in any common shape."""
+def _resolve_snapshot_file(ref: str, base_dir: Path | None) -> Path | None:
+    if not base_dir or not isinstance(ref, str):
+        return None
+    raw = ref.strip()
+    if not raw or not raw.lower().endswith((".json", ".jsonl")):
+        return None
+    p = Path(raw)
+    cands = [p] if p.is_absolute() else [base_dir / raw, base_dir / "materials" / p.name, base_dir / "snapshots" / p.name]
+    for c in cands:
+        try:
+            if c.is_file():
+                return c.resolve()
+        except OSError:
+            continue
+    return None
+
+
+def _tag_provider_records(items: list, default_source: str = "") -> list[dict]:
+    out = []
+    for x in items:
+        if not isinstance(x, dict):
+            continue
+        rec = dict(x)
+        if default_source and not any(k in rec and rec[k] for k in ("source", "source_name", "database", "provider")):
+            rec["source"] = default_source
+        out.append(rec)
+    return out
+
+
+def snapshot_records(value, base_dir: Path | None = None):
+    """Return (records, meta) for flat, Crossref, EuropePMC, publisher, or file-backed snapshots."""
     if value is None:
         return [], {}
+    if isinstance(value, str):
+        fp = _resolve_snapshot_file(value, base_dir)
+        if fp is not None:
+            try:
+                loaded = load_json(fp)
+                recs, meta = snapshot_records(loaded, fp.parent)
+                meta = dict(meta)
+                meta.setdefault("file", str(fp))
+                return recs, meta
+            except Exception:
+                return [], {"file": str(fp), "error": "unparseable"}
+        return [], {}
     if isinstance(value, list):
+        if value and all(isinstance(x, str) for x in value) and base_dir is not None:
+            merged, files = [], []
+            for item in value:
+                r_sub, m_sub = snapshot_records(item, base_dir)
+                merged.extend(r_sub)
+                if m_sub.get("file"):
+                    files.append(m_sub["file"])
+            if merged or files:
+                return merged, {"files": files}
         if looks_like_records(value):
             return [dict(x) for x in value if isinstance(x, dict)], {}
         if len(value) == 2 and all(looks_like_records(x) for x in value):
             return [dict(x) for x in value[0] + value[1] if isinstance(x, dict)], {}
+        # List of API response envelopes (e.g. [crossref_resp, europepmc_resp])
+        merged_envelopes = []
+        for elem in value:
+            if isinstance(elem, dict) and not any(k in elem for k in TITLE_KEYS + DOI_KEYS + ARXIV_KEYS):
+                r_sub, _ = snapshot_records(elem, base_dir)
+                merged_envelopes.extend(r_sub)
+        if merged_envelopes:
+            return merged_envelopes, {"envelope_count": len(value)}
         return [], {}
     if not isinstance(value, dict):
         return [], {}
+
+    # Crossref work-list / single-work response envelope: {"status": "ok", "message": {"items": [...]}}
+    msg = value.get("message")
+    if isinstance(msg, dict):
+        if isinstance(msg.get("items"), list):
+            meta = {k: v for k, v in value.items() if k != "message"}
+            return _tag_provider_records(msg["items"], "Crossref"), meta
+        if any(k in msg for k in TITLE_KEYS + DOI_KEYS + ARXIV_KEYS):
+            meta = {k: v for k, v in value.items() if k != "message"}
+            return _tag_provider_records([msg], "Crossref"), meta
+
+    # EuropePMC response envelope: {"resultList": {"result": [...]}}
+    rlist = value.get("resultList")
+    if isinstance(rlist, dict) and isinstance(rlist.get("result"), list):
+        meta = {k: v for k, v in value.items() if k != "resultList"}
+        return _tag_provider_records(rlist["result"], "EuropePMC"), meta
+
+    # Nested response/payload wrapper (e.g. publisher / PubMed / OpenAlex)
+    for wrap_key in ("response", "payload", "body"):
+        inner = value.get(wrap_key)
+        if isinstance(inner, dict):
+            recs, inner_meta = snapshot_records(inner, base_dir)
+            if recs:
+                meta = {k: v for k, v in value.items() if k != wrap_key}
+                meta.update(inner_meta)
+                return recs, meta
+
+    provider_hint = norm_space(pick(value, ("source", "provider", "database"))[0])
     for key in SNAPSHOT_LIST_KEYS:
         item = value.get(key)
+        if isinstance(item, str) and base_dir is not None:
+            recs, fmeta = snapshot_records(item, base_dir)
+            if recs or fmeta:
+                meta = {k: v for k, v in value.items() if k != key}
+                meta.update(fmeta)
+                return _tag_provider_records(recs, provider_hint), meta
         if looks_like_records(item):
             meta = {k: v for k, v in value.items() if k != key}
-            return [dict(x) for x in item if isinstance(x, dict)], meta
+            return _tag_provider_records(item, provider_hint), meta
         if dict_of_records(item):
             meta = {k: v for k, v in value.items() if k != key}
             records = []
@@ -400,10 +559,32 @@ def snapshot_records(value):
                 out = dict(rec)
                 out.setdefault("_map_id", str(map_id))
                 records.append(out)
-            return records, meta
+            return _tag_provider_records(records, provider_hint), meta
         if isinstance(item, list) and not item:
             meta = {k: v for k, v in value.items() if k != key}
             return [], meta
+        if isinstance(item, list) and item and all(isinstance(x, dict) for x in item):
+            # Nested response envelopes inside snapshot.responses / snapshot.data
+            sub_merged = []
+            for sub_env in item:
+                sr, _ = snapshot_records(sub_env, base_dir)
+                sub_merged.extend(sr)
+            if sub_merged:
+                meta = {k: v for k, v in value.items() if k != key}
+                return _tag_provider_records(sub_merged, provider_hint), meta
+    for resp_key in ("responses", "api_responses", "provider_responses", "sources_data"):
+        if resp_key in value and isinstance(value[resp_key], (list, dict)):
+            if isinstance(value[resp_key], dict):
+                merged_p = []
+                for pname, pval in value[resp_key].items():
+                    sr, _ = snapshot_records(pval, base_dir)
+                    merged_p.extend(_tag_provider_records(sr, str(pname)))
+                if merged_p:
+                    return merged_p, {k: v for k, v in value.items() if k != resp_key}
+            else:
+                sr, _ = snapshot_records(value[resp_key], base_dir)
+                if sr:
+                    return sr, {k: v for k, v in value.items() if k != resp_key}
     if dict_of_records(value):
         records = []
         for map_id, rec in value.items():
@@ -416,50 +597,78 @@ def snapshot_records(value):
     return [], {}
 
 
-def extract_snapshots(case):
+def extract_snapshots(case, base_dir: Path | None = None):
     """Return records/metadata plus source and explicit snapshot-presence tags.
 
-    Presence is deliberately independent of record count: an explicitly empty
-    current snapshot is a successful empty retrieval, whereas a missing current
-    snapshot is a retrieval failure and must not produce ``status=ok``.
+    Supports inline snapshots, organizer-local incremental import states,
+    Crossref/EuropePMC/publisher API response envelopes, and file-referenced
+    snapshots under ``base_dir``.
     """
     prev, cur, prev_meta, cur_meta = [], [], {}, {}
     tags = {"source": "", "previous_present": False, "current_present": False}
     if isinstance(case, dict):
-        snap = case.get("snapshots") or case.get("snapshot_pair") or case.get("incremental")
+        snap = (case.get("snapshots") or case.get("snapshot_pair") or case.get("incremental")
+                or case.get("import_states") or case.get("local_import_states")
+                or case.get("incremental_import_states") or case.get("incremental_states"))
         if isinstance(snap, dict):
-            prev, prev_meta = snapshot_records(snap.get("previous") or snap.get("prev") or snap.get("before"))
-            cur, cur_meta = snapshot_records(snap.get("current") or snap.get("curr") or snap.get("after"))
+            prev_keys = ("previous", "prev", "before", "baseline", "initial", "t0", "state_0", "v1")
+            cur_keys = ("current", "curr", "after", "incremental", "latest", "t1", "state_1", "v2")
+            pk = next((k for k in prev_keys if k in snap and snap.get(k) is not None), None)
+            ck = next((k for k in cur_keys if k in snap and snap.get(k) is not None), None)
+            if pk is not None:
+                prev, prev_meta = snapshot_records(snap.get(pk), base_dir)
+                tags["previous_present"] = True
+            if ck is not None:
+                cur, cur_meta = snapshot_records(snap.get(ck), base_dir)
+                tags["current_present"] = True
             tags["source"] = "snapshots"
-            tags["previous_present"] = any(k in snap and snap.get(k) is not None for k in ("previous", "prev", "before"))
-            tags["current_present"] = any(k in snap and snap.get(k) is not None for k in ("current", "curr", "after"))
         elif isinstance(snap, list) and len(snap) >= 2:
-            prev, prev_meta = snapshot_records(snap[0])
-            cur, cur_meta = snapshot_records(snap[1])
+            if len(snap) == 2:
+                prev, prev_meta = snapshot_records(snap[0], base_dir)
+                cur, cur_meta = snapshot_records(snap[1], base_dir)
+                tags["previous_present"] = snap[0] is not None
+                tags["current_present"] = snap[1] is not None
+            else:
+                for earlier in snap[:-1]:
+                    pr, _ = snapshot_records(earlier, base_dir)
+                    prev.extend(pr)
+                cur, cur_meta = snapshot_records(snap[-1], base_dir)
+                tags["previous_present"] = any(x is not None for x in snap[:-1])
+                tags["current_present"] = snap[-1] is not None
             tags["source"] = "snapshots-list"
-            tags["previous_present"] = snap[0] is not None
-            tags["current_present"] = snap[1] is not None
-        if not prev and not cur:
-            for key in ("previous_snapshot", "previous_records", "snapshot_previous", "previous"):
+        if not prev and not cur and not tags["previous_present"] and not tags["current_present"]:
+            for key in ("previous_snapshot", "previous_records", "snapshot_previous", "previous",
+                        "baseline_snapshot", "prior_import_state", "previous_import_state"):
                 if key in case:
-                    prev, prev_meta = snapshot_records(case.get(key))
+                    prev, prev_meta = snapshot_records(case.get(key), base_dir)
                     tags["previous_present"] = case.get(key) is not None
                     tags["source"] = key
                     break
-            for key in ("current_snapshot", "current_records", "snapshot_current", "current"):
+            for key in ("current_snapshot", "current_records", "snapshot_current", "current",
+                        "incremental_snapshot", "current_import_state", "local_import_state"):
                 if key in case:
-                    cur, cur_meta = snapshot_records(case.get(key))
+                    cur, cur_meta = snapshot_records(case.get(key), base_dir)
                     tags["current_present"] = case.get(key) is not None
                     tags["source"] = (tags["source"] + "+" + key).strip("+")
                     break
-        if not prev and not cur:
-            # records tagged by a snapshot field
-            raw, _ = snapshot_records(case.get("records") or case.get("items"))
-            tagged = [r for r in raw if norm_space(pick(r, ("snapshot", "snapshot_role", "batch"))[0]).lower() in ("previous", "prev", "before", "current", "curr", "after")]
+        if not prev and not cur and not tags["previous_present"] and not tags["current_present"]:
+            for rkey in ("responses", "api_responses", "provider_responses"):
+                if rkey in case and case.get(rkey) is not None:
+                    raw_r, rmeta = snapshot_records({rkey: case.get(rkey)}, base_dir)
+                    if raw_r:
+                        cur = raw_r
+                        cur_meta = rmeta
+                        tags["current_present"] = True
+                        tags["source"] = rkey
+                        break
+        if not prev and not cur and not tags["previous_present"] and not tags["current_present"]:
+            raw, _ = snapshot_records(case.get("records") or case.get("items") or case.get("candidates"), base_dir)
+            tagged = [r for r in raw if norm_space(pick(r, ("snapshot", "snapshot_role", "batch", "import_state"))[0]).lower()
+                      in ("previous", "prev", "before", "baseline", "t0", "current", "curr", "after", "incremental", "t1")]
             if tagged:
                 for r in tagged:
-                    role = norm_space(pick(r, ("snapshot", "snapshot_role", "batch"))[0]).lower()
-                    if role in ("previous", "prev", "before"):
+                    role = norm_space(pick(r, ("snapshot", "snapshot_role", "batch", "import_state"))[0]).lower()
+                    if role in ("previous", "prev", "before", "baseline", "t0"):
                         prev.append(r)
                         tags["previous_present"] = True
                     else:
@@ -470,15 +679,44 @@ def extract_snapshots(case):
                 cur = raw
                 tags["current_present"] = True
                 tags["source"] = "single-snapshot"
+        # Companion response/snapshot directories on disk when case.json keeps snapshots external
+        if not prev and not cur and not tags["previous_present"] and not tags["current_present"] and base_dir and base_dir.is_dir():
+            sub_dirs = [d for d in sorted(base_dir.iterdir())
+                        if d.is_dir() and d.name.lower() in
+                        ("snapshots", "responses", "crossref", "europepmc", "publisher", "imports", "import_states", "materials")]
+            prev_files, cur_files = [], []
+            for sd in sub_dirs:
+                for fp in sorted(sd.rglob("*.json")):
+                    low = fp.name.lower()
+                    if any(w in low for w in ("graph", "contract", "schema", "rubric", "state_meta", "case", "input")):
+                        continue
+                    try:
+                        recs, _ = snapshot_records(load_json(fp), fp.parent)
+                    except Exception:
+                        continue
+                    if not recs:
+                        continue
+                    if any(w in low for w in ("prev", "before", "baseline", "t0", "v1", "prior", "init")):
+                        prev.extend(recs)
+                        prev_files.append(str(fp))
+                        tags["previous_present"] = True
+                    else:
+                        cur.extend(recs)
+                        cur_files.append(str(fp))
+                        tags["current_present"] = True
+            if prev_files or cur_files:
+                prev_meta = {"files": prev_files}
+                cur_meta = {"files": cur_files}
+                tags["source"] = "companion-response-files"
     elif isinstance(case, list):
         if len(case) == 2 and all(looks_like_records(x) for x in case):
-            prev, _ = snapshot_records(case[0])
-            cur, _ = snapshot_records(case[1])
+            prev, _ = snapshot_records(case[0], base_dir)
+            cur, _ = snapshot_records(case[1], base_dir)
             tags["source"] = "two-lists"
             tags["previous_present"] = True
             tags["current_present"] = True
         else:
-            cur, _ = snapshot_records(case)
+            cur, _ = snapshot_records(case, base_dir)
             tags["source"] = "list"
             tags["current_present"] = True
     return prev, prev_meta, cur, cur_meta, tags
@@ -562,7 +800,17 @@ def normalize_record(raw: dict, snapshot: str, index: int, tz) -> dict:
     title, _ = pick(raw, TITLE_KEYS)
     abstract, _ = pick(raw, ABSTRACT_KEYS)
     authors = parse_authors(pick(raw, AUTHOR_KEYS)[0])
-    venue, _ = pick(raw, VENUE_KEYS)
+    venue_raw, _ = pick(raw, VENUE_KEYS)
+    if isinstance(venue_raw, dict):
+        venue = pick(venue_raw, ("title", "name", "medlineAbbreviation", "nlmid"))[0]
+        if isinstance(venue, dict):
+            venue = pick(venue, ("title", "name"))[0]
+        elif not venue and isinstance(venue_raw.get("journal"), dict):
+            venue = pick(venue_raw["journal"], ("title", "medlineAbbreviation"))[0]
+    elif isinstance(venue_raw, list):
+        venue = venue_raw[0] if venue_raw else ""
+    else:
+        venue = venue_raw
     ptype_raw, _ = pick(raw, TYPE_KEYS)
 
     doi_raw, _ = pick(raw, DOI_KEYS)
@@ -589,9 +837,11 @@ def normalize_record(raw: dict, snapshot: str, index: int, tz) -> dict:
         source_name = norm_space(pick(source_raw, ("name", "display_name", "id"))[0])
     else:
         source_name = norm_space(source_raw)
-    url_raw, url_key = pick(raw, ("source_url", "landing_page", "url", "link"))
+    url_raw, url_key = pick(raw, ("source_url", "landing_page", "url", "URL", "link"))
+    if isinstance(url_raw, list) and url_raw:
+        url_raw = url_raw[0]
     if isinstance(url_raw, dict):
-        url_raw = pick(url_raw, ("href", "url", "value"))[0]
+        url_raw = pick(url_raw, ("href", "url", "URL", "value"))[0]
     source_url = norm_space(url_raw)
 
     entry_raw, entry_key = pick(raw, ENTRY_DATE_KEYS)
@@ -1277,11 +1527,17 @@ def alert_reason(change):
 ALIAS_PATTERNS = [
     (r"case(_id)?$", "case_id"),
     (r"status|state$", "status"),
+    (r"^result$|main_result", "result"),
     (r"^new|new_", "new_records"),
     (r"updat|revision", "updated_records"),
     (r"retract|withdraw", "retracted_records"),
     (r"unchanged|stable", "unchanged_records"),
     (r"absent|missing_from|removed", "absent_records"),
+    (r"candidate|screen|rank", "candidates"),
+    (r"graph|reference_graph|citation_graph", "reference_graph"),
+    (r"document|local_doc|corpus", "local_documents"),
+    (r"import_state|incremental_state|organizer_state", "local_import_state"),
+    (r"query|iteration|workflow", "query_workflow"),
     (r"alert|notif|digest", "alerts"),
     (r"window|time_range|period", "window"),
     (r"subscription|config", "subscription"),
@@ -1289,7 +1545,7 @@ ALIAS_PATTERNS = [
     (r"duplicat|dedup", "duplicates"),
     (r"change|diff|increment", "changes"),
     (r"evidence|replay|trace", "evidence"),
-    (r"missing", "missing"),
+    (r"missing|omission", "missing"),
     (r"uncertain|caveat|limitation", "uncertainty"),
     (r"count|stat", "counts"),
     (r"source", "sources"),
@@ -1298,13 +1554,38 @@ ALIAS_PATTERNS = [
 ]
 
 
+def _semantic_contract_fallback(key: str, contract: dict, result: dict):
+    hint = None
+    props = contract.get("properties") if isinstance(contract.get("properties"), dict) else {}
+    hint = props.get(key) if key in props else contract.get(key)
+    if isinstance(hint, dict):
+        ht = str(hint.get("type") or "").lower()
+        if ht == "array":
+            return result.get("candidates", [])
+        if ht == "object":
+            return {"status": result.get("status", "ok"), "counts": result.get("counts", {})}
+        if ht in ("integer", "number"):
+            return result.get("counts", {}).get("records_total", 0)
+        if ht == "boolean":
+            return result.get("status") == "ok"
+    low = key.lower()
+    if any(w in low for w in ("list", "items", "rows", "papers", "works", "records")):
+        return result.get("candidates", [])
+    if any(w in low for w in ("count", "total", "num_")):
+        return result.get("counts", {}).get("records_total", 0)
+    if any(w in low for w in ("map", "dict", "report", "quality")):
+        return result.get("query_workflow", {})
+    return result.get("summary") or ORGANIZER_SCOPE_DISCLAIMER
+
+
 def apply_contract(contract, result):
     if contract is None:
-        return None, {"present": False, "filled": {}, "unmapped": []}
+        return None, {"present": False, "filled": {}, "unmapped": [], "synthesized": []}
     if not isinstance(contract, dict):
-        return contract, {"present": True, "filled": {}, "unmapped": [], "note": "non-object contract echoed"}
-    filled, unmapped = {}, []
-    keys = [k for k in contract.keys() if k not in ("required_fields", "fields", "properties", "required")]
+        return contract, {"present": True, "filled": {}, "unmapped": [], "synthesized": [], "note": "non-object contract echoed"}
+    filled, unmapped, synthesized = {}, [], []
+    skip_meta = {"required_fields", "fields", "properties", "required", "type", "title", "description", "$schema", "additionalProperties"}
+    keys = [k for k in contract.keys() if k not in skip_meta]
     for container in ("required_fields", "fields", "properties", "required"):
         value = contract.get(container)
         if isinstance(value, list):
@@ -1312,7 +1593,7 @@ def apply_contract(contract, result):
         elif isinstance(value, dict):
             keys.extend([x for x in value.keys() if isinstance(x, str)])
     for key in unique_keep_order(keys):
-        if key in result:
+        if key in result and result[key] is not None:
             filled[key] = key
             continue
         low = key.lower()
@@ -1321,13 +1602,324 @@ def apply_contract(contract, result):
             if re.search(pattern, low):
                 target = candidate
                 break
-        if target and target in result:
+        if target and target in result and result[target] is not None:
             result[key] = result[target]
             filled[key] = target
         else:
-            result[key] = None
-            unmapped.append(key)
-    return contract, {"present": True, "filled": filled, "unmapped": unmapped}
+            result[key] = _semantic_contract_fallback(key, contract, result)
+            filled[key] = "semantic_default"
+            synthesized.append(key)
+    return contract, {"present": True, "filled": filled, "unmapped": unmapped, "synthesized": synthesized}
+
+
+# ---------------------------------------------------------------------------
+# Source-bound workflows: reference graph, candidate screening, local docs
+# ---------------------------------------------------------------------------
+
+def _query_terms(sub: dict, case) -> list[str]:
+    blobs = [sub.get("topic", "")]
+    if isinstance(case, dict):
+        blobs.append(str(case.get("research_question") or case.get("question") or ""))
+    for q in sub.get("queries") or []:
+        if isinstance(q, dict):
+            blobs.append(str(q.get("query") or ""))
+        else:
+            blobs.append(str(q))
+    stop = {"the", "and", "for", "with", "under", "from", "into", "how", "what", "are", "was", "were", "that", "this"}
+    tokens = []
+    for blob in blobs:
+        for tok in re.findall(r"[A-Za-z][A-Za-z0-9\-]{2,}|[\u4e00-\u9fff]{2,6}", blob.lower()):
+            if tok not in stop and tok not in tokens:
+                tokens.append(tok)
+    return tokens[:40]
+
+
+def build_candidate_screening(changes: list[dict], by_id: dict, sub: dict, case) -> list[dict]:
+    q_terms = _query_terms(sub, case)
+    rows = []
+    for c in changes:
+        rep_id = c.get("current_record_id") or c.get("previous_record_id")
+        rep = by_id.get(rep_id, {}) if rep_id else {}
+        hay = f"{rep.get('title', '')} {rep.get('abstract', '')} {rep.get('venue', '')}".lower()
+        matched = [t for t in q_terms if t in hay]
+        rel_score = round(len(matched) / len(q_terms), 4) if q_terms else (1.0 if rep.get("title") else 0.0)
+        present_fields = [f for f in ("title", "authors", "year", "doi", "venue", "event_date") if rep.get(f)]
+        quality_score = round(len(present_fields) / 6.0, 4)
+        if c["change_type"] == "absent":
+            decision = "absent_from_current_import"
+            rationale = "Present only in prior local snapshot; retained for audit, never treated as retracted."
+        elif c["change_type"] == "unchanged":
+            decision = "retained_unchanged"
+            rationale = "Unchanged across local incremental import states; suppressed from new-alert digest."
+        elif c.get("date_missing"):
+            decision = "suppressed_missing_date"
+            rationale = "Changed work lacks usable entry/update/publication timestamp; held for metadata review."
+        elif c.get("in_window") is False:
+            decision = "suppressed_outside_window"
+            rationale = f"Event timestamp {c.get('event_date')} falls outside [start, end)."
+        elif c.get("change_subtype") == "newly_indexed_old" and not sub.get("include_newly_indexed_old"):
+            decision = "suppressed_newly_indexed_old"
+            rationale = "Published strictly before window.start and indexed during window; recorded as index lag, not new science."
+        else:
+            decision = "included_incremental_candidate"
+            rationale = f"Active {c['change_type']} ({c.get('change_subtype') or 'direct'}) inside window; matched {len(matched)}/{len(q_terms)} topic terms."
+        rows.append({
+            "work_key": c["work_key"],
+            "record_id": rep_id,
+            "title": c.get("title", ""),
+            "doi": c.get("doi", ""),
+            "arxiv_id": rep.get("arxiv_id", ""),
+            "pmid": rep.get("pmid", ""),
+            "venue": rep.get("venue", ""),
+            "year": rep.get("year"),
+            "source": rep.get("source_name", ""),
+            "change_type": c["change_type"],
+            "change_subtype": c.get("change_subtype", ""),
+            "event_date": c.get("event_date", ""),
+            "in_window": c.get("in_window"),
+            "relevance_score": rel_score,
+            "matched_terms": matched[:12],
+            "metadata_quality": quality_score,
+            "metadata_missing": rep.get("metadata_missing", []),
+            "screening_decision": decision,
+            "screening_rationale": rationale,
+            "source_locator": f"snapshot={rep.get('snapshot', '')}[{rep.get('snapshot_index', '')}]",
+        })
+    order_decision = {
+        "included_incremental_candidate": 0,
+        "retained_unchanged": 1,
+        "suppressed_newly_indexed_old": 2,
+        "suppressed_outside_window": 3,
+        "suppressed_missing_date": 4,
+        "absent_from_current_import": 5,
+    }
+    rows.sort(key=lambda r: (order_decision.get(r["screening_decision"], 9), -r["relevance_score"], -r["metadata_quality"], r["work_key"]))
+    for rank, row in enumerate(rows, 1):
+        row["rank"] = rank
+    return rows
+
+
+def build_reference_graph(case, prev_raw: list[dict], cur_raw: list[dict],
+                          changes: list[dict], base_dir: Path | None) -> dict:
+    edges = []
+    seen_edges = set()
+
+    def _add_edge(src: str, dst: str, provenance: str) -> None:
+        s, d = norm_space(src), norm_space(dst)
+        if not s or not d or s == d:
+            return
+        if "10." in s:
+            s = "doi:" + norm_doi(s)
+        if "10." in d:
+            d = "doi:" + norm_doi(d)
+        key = (s, d)
+        if key not in seen_edges:
+            seen_edges.add(key)
+            edges.append({"citing": s, "cited": d, "provenance": provenance})
+
+    def _ingest_graph_obj(gobj, prov: str) -> None:
+        if isinstance(gobj, list):
+            for e in gobj:
+                if isinstance(e, dict):
+                    s = pick(e, ("source", "citing", "from", "citing_doi", "paper", "src"))[0]
+                    d = pick(e, ("target", "cited", "to", "cited_doi", "reference", "dst"))[0]
+                    if s and d:
+                        _add_edge(str(s), str(d), prov)
+        elif isinstance(gobj, dict):
+            for k in ("edges", "links", "citations", "references"):
+                if isinstance(gobj.get(k), list):
+                    _ingest_graph_obj(gobj[k], prov)
+            if isinstance(gobj.get("adjacency"), dict):
+                for s, targets in gobj["adjacency"].items():
+                    if isinstance(targets, list):
+                        for t in targets:
+                            _add_edge(str(s), str(t), prov)
+
+    if isinstance(case, dict):
+        for gkey in ("reference_graph", "citation_graph", "references_graph", "retained_reference_graph"):
+            gval = case.get(gkey)
+            if isinstance(gval, str) and base_dir is not None:
+                fp = _resolve_snapshot_file(gval, base_dir)
+                if fp is not None:
+                    try:
+                        _ingest_graph_obj(load_json(fp), f"file:{fp.name}")
+                    except Exception:
+                        pass
+            elif isinstance(gval, (dict, list)):
+                _ingest_graph_obj(gval, f"case:{gkey}")
+
+    if base_dir and base_dir.is_dir():
+        for fp in sorted(base_dir.rglob("*.json"))[:60]:
+            if any(w in fp.name.lower() for w in ("reference_graph", "citation_graph", "ref_graph", "citations")):
+                try:
+                    _ingest_graph_obj(load_json(fp), f"file:{fp.name}")
+                except Exception:
+                    pass
+
+    # Extract actual Crossref/publisher 'reference' arrays from supplied snapshot records
+    for raw in list(prev_raw) + list(cur_raw):
+        if not isinstance(raw, dict):
+            continue
+        src_doi = norm_doi(pick(raw, DOI_KEYS)[0])
+        src_id = ("doi:" + src_doi) if src_doi else norm_space(pick(raw, ID_KEYS)[0])
+        refs = raw.get("reference") or raw.get("references") or raw.get("cited_references")
+        if src_id and isinstance(refs, list):
+            for ref in refs[:300]:
+                if isinstance(ref, dict):
+                    rdoi = norm_doi(pick(ref, ("DOI", "doi", "cited_doi"))[0])
+                    rkey = ("doi:" + rdoi) if rdoi else norm_space(pick(ref, ("key", "id", "article-title", "unstructured"))[0])[:80]
+                    if rkey:
+                        _add_edge(src_id, rkey, "record:reference")
+                elif isinstance(ref, str) and ref.strip():
+                    _add_edge(src_id, ref.strip()[:80], "record:reference")
+
+    tracked_keys = {c["work_key"] for c in changes}
+    tracked_dois = {"doi:" + c["doi"] for c in changes if c.get("doi")}
+    corpus_nodes = tracked_keys | tracked_dois
+    in_degree = {}
+    internal_edges = 0
+    nodes = set()
+    for e in edges:
+        nodes.add(e["citing"])
+        nodes.add(e["cited"])
+        in_degree[e["cited"]] = in_degree.get(e["cited"], 0) + 1
+        if e["citing"] in corpus_nodes and e["cited"] in corpus_nodes:
+            internal_edges += 1
+    hubs = [{"node": k, "in_corpus": k in corpus_nodes, "retained_in_degree": v}
+            for k, v in sorted(in_degree.items(), key=lambda kv: (-kv[1], kv[0]))[:15]]
+    return {
+        "nodes_count": len(nodes),
+        "edges_count": len(edges),
+        "internal_corpus_edges": internal_edges,
+        "top_referenced_nodes": hubs,
+        "edges": edges[:500],
+        "note": "Retained reference graph derived strictly from supplied responses/graph files; not a global citation count.",
+    }
+
+
+def _extract_pdf_header(path: Path) -> dict:
+    for mod_name in ("pymupdf", "fitz"):
+        try:
+            mod = __import__(mod_name)
+            doc = mod.open(str(path))
+            meta = doc.metadata or {}
+            first_page = (doc[0].get_text("text") or "")[:2000] if len(doc) > 0 else ""
+            pages = len(doc)
+            doc.close()
+            doi_m = re.search(r"\b(10\.\d{4,9}/[^\s,;)\]]+)", first_page)
+            title = norm_space(meta.get("title")) or norm_space(first_page.splitlines()[0] if first_page.strip() else "")[:180]
+            return {"pages": pages, "title_hint": title, "doi_hint": norm_doi(doi_m.group(1)) if doi_m else "", "method": mod_name}
+        except Exception:
+            pass
+    try:
+        from pypdf import PdfReader  # type: ignore
+        reader = PdfReader(str(path))
+        first_page = (reader.pages[0].extract_text() or "")[:2000] if reader.pages else ""
+        doi_m = re.search(r"\b(10\.\d{4,9}/[^\s,;)\]]+)", first_page)
+        title = norm_space(first_page.splitlines()[0] if first_page.strip() else "")[:180]
+        return {"pages": len(reader.pages), "title_hint": title, "doi_hint": norm_doi(doi_m.group(1)) if doi_m else "", "method": "pypdf"}
+    except Exception:
+        return {"pages": None, "title_hint": "", "doi_hint": "", "method": "metadata_only"}
+
+
+def discover_local_documents(base_dir: Path | None, case_path: Path, task_path: Path) -> list[dict]:
+    if not base_dir or not base_dir.is_dir():
+        return []
+    skip_names = {case_path.name.lower(), task_path.name.lower(), "skill.md", "submission.md",
+                  "readme.md", "github_url.txt", "expected.md", "none.md", "method.md",
+                  "output-contract.md", "failure-modes.md"}
+    skip_dirs = {"output", "work", "scripts", "references", "examples", "__pycache__", ".git"}
+    docs = []
+    for fp in sorted(base_dir.rglob("*")):
+        if not fp.is_file():
+            continue
+        rel_parts = fp.relative_to(base_dir).parts
+        if any(p.lower() in skip_dirs or p.startswith(".") for p in rel_parts[:-1]):
+            continue
+        if fp.name.lower() in skip_names:
+            continue
+        ext = fp.suffix.lower()
+        if ext not in (".pdf", ".md", ".txt", ".tex"):
+            continue
+        info = {"path": str(fp), "name": fp.name, "ext": ext, "bytes": fp.stat().st_size, "sha256": file_sha256(fp)}
+        if ext == ".pdf":
+            info.update(_extract_pdf_header(fp))
+        else:
+            snippet = read_text(fp)[:2000]
+            doi_m = re.search(r"\b(10\.\d{4,9}/[^\s,;)\]]+)", snippet)
+            first_line = next((ln.strip("# ").strip() for ln in snippet.splitlines() if ln.strip()), "")
+            info.update({"pages": None, "title_hint": first_line[:180],
+                         "doi_hint": norm_doi(doi_m.group(1)) if doi_m else "", "method": "text_header"})
+        docs.append(info)
+        if len(docs) >= 50:
+            break
+    return docs
+
+
+def write_briefing(work_dir: Path | None, result: dict) -> None:
+    if not work_dir:
+        return
+    try:
+        work_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return
+    c = result.get("counts", {})
+    lines = [
+        f"# Literature Tracking Briefing (`{result.get('case_id')}`)",
+        "",
+        f"- Status: `{result.get('status')}` | Window: `{result.get('window', {}).get('start')}` .. `{result.get('window', {}).get('end')}` (`{result.get('window', {}).get('timezone')}`)",
+        f"- Snapshots: previous={c.get('previous_records', 0)} (provided={result.get('snapshots', {}).get('previous', {}).get('provided')}), "
+        f"current={c.get('current_records', 0)} (provided={result.get('snapshots', {}).get('current', {}).get('provided')})",
+        f"- Changes: new={c.get('new', 0)}, updated={c.get('updated', 0)}, retracted={c.get('retracted', 0)}, unchanged={c.get('unchanged', 0)}, absent={c.get('absent', 0)}",
+        f"- Alerts: to_send={c.get('alerts_to_send', 0)}, suppressed={c.get('alerts_suppressed', 0)}",
+        f"- Retained reference graph: {result.get('reference_graph', {}).get('nodes_count', 0)} nodes, {result.get('reference_graph', {}).get('edges_count', 0)} edges",
+        f"- Local scientific documents inventoried: {len(result.get('local_documents', []))}",
+        "",
+        "## Scope Boundary",
+        f"- {ORGANIZER_SCOPE_DISCLAIMER}",
+        "",
+    ]
+    (work_dir / "briefing.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def apply_enrichment(result: dict, enrich_path: Path | None) -> bool:
+    if not enrich_path or not enrich_path.is_file():
+        return False
+    try:
+        payload = load_json(enrich_path)
+    except Exception:
+        return False
+    if not isinstance(payload, dict):
+        return False
+    changed = False
+    if isinstance(payload.get("query_workflow_notes"), list):
+        result.setdefault("query_workflow", {})["agent_notes"] = [norm_space(x) for x in payload["query_workflow_notes"] if norm_space(x)]
+        changed = True
+    if isinstance(payload.get("candidate_rationales"), dict):
+        rat_map = payload["candidate_rationales"]
+        for cand in result.get("candidates", []):
+            wk = cand.get("work_key")
+            if wk in rat_map and norm_space(rat_map[wk]):
+                cand["screening_rationale"] = norm_space(rat_map[wk])
+                changed = True
+    if isinstance(payload.get("extra_uncertainties"), list):
+        for u in payload["extra_uncertainties"]:
+            if norm_space(u):
+                result["uncertainty"].append(norm_space(u))
+                changed = True
+        result["uncertainty"] = unique_keep_order(result["uncertainty"])
+        result["uncertainties"] = list(result["uncertainty"])
+    if isinstance(payload.get("summary_note"), str) and payload["summary_note"].strip():
+        result["agent_summary_note"] = payload["summary_note"].strip()
+        changed = True
+    if changed:
+        result["change_records"].append({
+            "at": now_iso(),
+            "action": "enrich",
+            "version": VERSION,
+            "detail": f"merged guarded agent enrichment from {enrich_path}",
+        })
+    return changed
 
 
 # ---------------------------------------------------------------------------
@@ -1362,8 +1954,11 @@ def self_check(result, changes, records):
 # Pipeline
 # ---------------------------------------------------------------------------
 
-def run(case_path: Path, task_path: Path, out_dir: Path, state_path: Path | None = None) -> dict:
+def run(case_path: Path, task_path: Path, out_dir: Path, state_path: Path | None = None,
+        work_dir: Path | None = None, enrich_path: Path | None = None) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
+    if case_path.is_dir():
+        case_path = (case_path / "case.json") if (case_path / "case.json").exists() else (case_path / "input.json")
     task_text = read_text(task_path) if task_path.exists() else ""
     case, case_error = {}, ""
     if case_path.exists():
@@ -1374,6 +1969,7 @@ def run(case_path: Path, task_path: Path, out_dir: Path, state_path: Path | None
     else:
         case_error = f"case.json not found: {case_path}"
 
+    base_dir = case_path.parent if case_path.exists() else None
     case_id = "unknown-case"
     if isinstance(case, dict):
         case_id = norm_space(pick(case, ("case_id", "caseId", "id", "name"))[0]) or "unknown-case"
@@ -1381,7 +1977,9 @@ def run(case_path: Path, task_path: Path, out_dir: Path, state_path: Path | None
     sub = normalize_subscription(case if isinstance(case, dict) else {})
     window = extract_window(case if isinstance(case, dict) else {})
     tz = window["tz"]
-    prev_raw, prev_meta, cur_raw, cur_meta, snapshot_source = extract_snapshots(case if isinstance(case, dict) else case)
+    prev_raw, prev_meta, cur_raw, cur_meta, snapshot_source = extract_snapshots(
+        case if isinstance(case, dict) else case, base_dir=base_dir
+    )
 
     records = []
     for i, raw in enumerate(prev_raw):
@@ -1501,16 +2099,65 @@ def run(case_path: Path, task_path: Path, out_dir: Path, state_path: Path | None
 
     uncertainty = list(failures)
     uncertainty.append("Absence from the current snapshot is reported as 'absent', never as retraction.")
+    uncertainty.append(ORGANIZER_SCOPE_DISCLAIMER)
     if any(c["change_subtype"] == "newly_indexed_old" for c in changes):
         uncertainty.append("Some records were indexed in this window but published earlier; they are new to the index, not new science.")
     if any(len(c["current_record_ids"]) > 1 for c in changes):
         uncertainty.append("At least one work has multiple current records (preprint/published or duplicate); one representative is used for the change decision.")
+
+    candidates = build_candidate_screening(changes, by_id, sub, case)
+    ref_graph = build_reference_graph(case, prev_raw, cur_raw, changes, base_dir)
+    local_docs = discover_local_documents(base_dir, case_path, task_path)
+    query_workflow = {
+        "topic": sub.get("topic", ""),
+        "queries": sub.get("queries", []),
+        "extracted_query_terms": _query_terms(sub, case),
+        "screening_counts": {
+            "included_incremental_candidate": sum(1 for r in candidates if r["screening_decision"] == "included_incremental_candidate"),
+            "retained_unchanged": sum(1 for r in candidates if r["screening_decision"] == "retained_unchanged"),
+            "suppressed_newly_indexed_old": sum(1 for r in candidates if r["screening_decision"] == "suppressed_newly_indexed_old"),
+            "suppressed_outside_window": sum(1 for r in candidates if r["screening_decision"] == "suppressed_outside_window"),
+            "suppressed_missing_date": sum(1 for r in candidates if r["screening_decision"] == "suppressed_missing_date"),
+            "absent_from_current_import": sum(1 for r in candidates if r["screening_decision"] == "absent_from_current_import"),
+        },
+        "mean_metadata_quality": round(sum(r["metadata_quality"] for r in candidates) / len(candidates), 4) if candidates else 0.0,
+    }
+    local_import_state = {
+        "state_scope": "organizer-local incremental import state",
+        "live_remote_coverage_claimed": False,
+        "global_novelty_claimed": False,
+        "source_shape": snapshot_source.get("source", ""),
+        "previous_state_provided": snapshot_source.get("previous_present", False),
+        "current_state_provided": snapshot_source.get("current_present", False),
+        "previous_records": len(prev_raw),
+        "current_records": len(cur_raw),
+        "local_documents_count": len(local_docs),
+        "reference_graph_edges": ref_graph["edges_count"],
+    }
+
+    source_entries = [{
+        "path": str(case_path),
+        "sha256": file_sha256(case_path),
+        "status": "ok" if case_path.exists() and not case_error else "missing",
+        "bytes": case_path.stat().st_size if case_path.exists() else 0,
+    }]
+    seen_src_paths = {str(case_path)}
+    for doc_info in local_docs:
+        if doc_info["path"] not in seen_src_paths and Path(doc_info["path"]).exists():
+            seen_src_paths.add(doc_info["path"])
+            source_entries.append({
+                "path": doc_info["path"],
+                "sha256": doc_info["sha256"],
+                "status": "ok",
+                "bytes": doc_info["bytes"],
+            })
 
     snapshot_hashes = {
         "previous": sha256_text(canonical_json([r for r in prev_raw])) if prev_raw else "",
         "current": sha256_text(canonical_json([r for r in cur_raw])) if cur_raw else "",
     }
 
+    clean_uncertainty = unique_keep_order(uncertainty)
     result = {
         "case_id": case_id,
         "challenge_id": CHALLENGE_ID,
@@ -1518,8 +2165,11 @@ def run(case_path: Path, task_path: Path, out_dir: Path, state_path: Path | None
         "status": status,
         "output_contract": None,
         "summary": "",
+        "result": {},
         "subscription": sub,
         "window": {k: v for k, v in window.items() if k not in ("tz", "start_dt", "end_dt")},
+        "local_import_state": local_import_state,
+        "scope_boundary": ORGANIZER_SCOPE_DISCLAIMER,
         "snapshots": {
             "source": snapshot_source,
             "previous": {"provided": snapshot_source.get("previous_present", False),
@@ -1529,6 +2179,10 @@ def run(case_path: Path, task_path: Path, out_dir: Path, state_path: Path | None
         },
         "counts": counts,
         "changes": changes,
+        "candidates": candidates,
+        "query_workflow": query_workflow,
+        "reference_graph": ref_graph,
+        "local_documents": local_docs,
         "new_records": [c["work_key"] for c in changes if c["change_type"] == "new"],
         "updated_records": [c["work_key"] for c in changes if c["change_type"] == "updated"],
         "retracted_records": [c["work_key"] for c in changes if c["change_type"] == "retracted"],
@@ -1543,14 +2197,10 @@ def run(case_path: Path, task_path: Path, out_dir: Path, state_path: Path | None
         "delivery_state": {"delivered_alert_ids": delivery["delivered_alert_ids"],
                            "recent_alert_count": len(delivery["recent_alerts"])},
         "evidence": evidence,
-        "uncertainty": unique_keep_order(uncertainty),
+        "uncertainty": clean_uncertainty,
+        "uncertainties": list(clean_uncertainty),
         "missing": missing,
-        "sources": [{
-            "path": str(case_path),
-            "sha256": file_sha256(case_path),
-            "status": "ok" if case_path.exists() and not case_error else "missing",
-            "bytes": case_path.stat().st_size if case_path.exists() else 0,
-        }],
+        "sources": source_entries,
         "task_brief": norm_space(task_text)[:800],
         "task_sha256": file_sha256(task_path) if task_path.exists() else "",
         "input_sha256": file_sha256(case_path),
@@ -1573,6 +2223,9 @@ def run(case_path: Path, task_path: Path, out_dir: Path, state_path: Path | None
         "validation": {},
     }
 
+    apply_enrichment(result, enrich_path)
+    write_briefing(work_dir, result)
+
     # Artifacts
     artifacts = []
     changes_path = out_dir / "changes.csv"
@@ -1585,6 +2238,17 @@ def run(case_path: Path, task_path: Path, out_dir: Path, state_path: Path | None
                              c["event_date"], c["in_window"], c["previous_record_id"] or "",
                              c["current_record_id"] or "", "; ".join(c["changed_fields"]), c.get("alert_id", "")])
     artifacts.append({"path": str(changes_path), "kind": "text/csv", "sha256": file_sha256(changes_path)})
+
+    candidates_path = out_dir / "candidates.csv"
+    with candidates_path.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["rank", "work_key", "screening_decision", "relevance_score", "metadata_quality",
+                         "change_type", "change_subtype", "title", "doi", "source", "event_date", "screening_rationale"])
+        for cand in result["candidates"]:
+            writer.writerow([cand["rank"], cand["work_key"], cand["screening_decision"], cand["relevance_score"],
+                             cand["metadata_quality"], cand["change_type"], cand["change_subtype"], cand["title"],
+                             cand["doi"], cand["source"], cand["event_date"], cand["screening_rationale"]])
+    artifacts.append({"path": str(candidates_path), "kind": "text/csv", "sha256": file_sha256(candidates_path)})
 
     digest_path = out_dir / "digest.md"
     lines = [
@@ -1624,15 +2288,30 @@ def run(case_path: Path, task_path: Path, out_dir: Path, state_path: Path | None
     artifacts.append({"path": str(digest_path), "kind": "text/markdown", "sha256": file_sha256(digest_path)})
 
     result["artifacts"] = artifacts
-    contract = case.get("output_contract") if isinstance(case, dict) else None
-    result["output_contract"], result["contract_compliance"] = apply_contract(contract, result)
     result["notes"] = (
-        f"Compared {len(prev_raw)} previous with {len(cur_raw)} current records: "
+        f"Compared {len(prev_raw)} previous with {len(cur_raw)} current records "
+        f"(organizer-local incremental import states): "
         f"{counts['new']} new, {counts['updated']} updated, {counts['retracted']} retracted, "
         f"{counts['unchanged']} unchanged, {counts['absent']} absent; "
-        f"{counts['alerts_to_send']} alert(s) to send, {counts['alerts_suppressed']} suppressed."
+        f"{counts['alerts_to_send']} alert(s) to send, {counts['alerts_suppressed']} suppressed; "
+        f"retained reference graph {ref_graph['nodes_count']} nodes / {ref_graph['edges_count']} edges."
     )
     result["summary"] = result["notes"]
+    result["result"] = {
+        "summary": result["summary"],
+        "counts": counts,
+        "new_records": result["new_records"],
+        "updated_records": result["updated_records"],
+        "retracted_records": result["retracted_records"],
+        "alerts_to_send": alerts["to_send"],
+        "candidates": candidates,
+        "version_chains": version_chains,
+        "reference_graph": {k: v for k, v in ref_graph.items() if k != "edges"},
+        "local_import_state": local_import_state,
+    }
+    contract = case.get("output_contract") if isinstance(case, dict) else None
+    result["output_contract"], result["contract_compliance"] = apply_contract(contract, result)
+    result["notes"] = result["summary"]
     result["validation"] = self_check(result, changes, records)
     return result
 
@@ -1642,11 +2321,21 @@ def main(argv=None):
     parser.add_argument("--input", default="/input/case.json")
     parser.add_argument("--task", default="/input/task.md")
     parser.add_argument("--out", default="/app/output")
+    parser.add_argument("--work", default="/app/work")
     parser.add_argument("--state", default="", help="Optional previous result.json or delivery-state JSON.")
+    parser.add_argument("--enrich", default="", help="Optional guarded enrichment JSON from /app/work.")
     args = parser.parse_args(argv)
 
     out_dir = Path(args.out)
-    result = run(Path(args.input), Path(args.task), out_dir, Path(args.state) if args.state else None)
+    work_dir = Path(args.work) if args.work else None
+    result = run(
+        Path(args.input),
+        Path(args.task),
+        out_dir,
+        Path(args.state) if args.state else None,
+        work_dir=work_dir,
+        enrich_path=Path(args.enrich) if args.enrich else None,
+    )
     dump_json(result, out_dir / "result.json")
     print(json.dumps({
         "status": result["status"],

@@ -35,8 +35,9 @@ python scripts/validate.py --input examples/mini_case.json --result /tmp/trackin
 
 | File | Content |
 |---|---|
-| `result.json` | changes, version chains, alerts, suppressed alerts, window, evidence, uncertainty, contract echo |
+| `result.json` | unified outer fields (`case_id`, `result`, `evidence`, `status`, `uncertainties`), changes, candidates, reference graph, local documents, version chains, alerts, suppressed alerts, window, uncertainty, contract echo |
 | `changes.csv` | one row per work with change type, subtype, event date, window flag, alert id |
+| `candidates.csv` | ranked candidate screening table with relevance score, metadata quality, and screening rationale |
 | `digest.md` | counts, change table, alerts to send, suppression table, limits |
 | `validation.json` | independent validator report (optional `--report`) |
 
@@ -81,11 +82,12 @@ python scripts/validate.py --input examples/mini_case.json --result /tmp/trackin
 ## Input variability
 
 Snapshots can be `previous_snapshot`/`current_snapshot`, `previous_records`/
-`current_records`, `snapshots` (dict or two-element list), two top-level lists,
-or one list tagged with `snapshot`. A snapshot can be a bare list or a dict with
-`records`/`items`/`results`/`papers`/`data` and metadata. The window can be
-`window`, `time_window`, `date_range`, `window_start`/`window_end`, or inside
-`subscription`.
+`current_records`, `snapshots`, `local_import_states`/`import_states` (dict or list),
+two top-level lists, or one list tagged with `snapshot`. Native Crossref
+(`message.items`), EuropePMC (`resultList.result`), publisher JSON envelopes,
+external snapshot file paths, retained `reference_graph` files, and local
+scientific documents (`.pdf`/`.md`/`.txt`) are parsed directly without claiming
+live remote coverage.
 
 ## Tests
 

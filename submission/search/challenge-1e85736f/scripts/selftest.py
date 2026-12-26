@@ -348,6 +348,118 @@ def main():
         if invalid["alerts"]["to_send"]:
             failures.append("invalid window emitted alerts")
 
+    # Crossref + EuropePMC envelopes, date-parts parsing, update-to retraction,
+    # relation preprint->published, retained reference graph, and zero-null contract
+    provider_dir = tmp / "providers"
+    provider_dir.mkdir(parents=True, exist_ok=True)
+    (provider_dir / "doc_seed.md").write_text(
+        "# Seed Paper on Perovskite Damp Heat\nDOI: 10.1000/seed.2025.01\n",
+        encoding="utf-8",
+    )
+    provider_case = {
+        "case_id": "synthetic-crossref-epmc-001",
+        "research_question": "Perovskite damp-heat degradation and encapsulation",
+        "window": window,
+        "output_contract": {
+            "required_fields": ["case_id", "result", "evidence", "status", "uncertainties", "custom_audit_slot"]
+        },
+        "local_import_states": {
+            "baseline": {
+                "status": "ok",
+                "message": {
+                    "items": [
+                        {
+                            "DOI": "10.1101/2026.01.10.001",
+                            "title": ["Perovskite damp-heat barrier preprint"],
+                            "author": [{"given": "Lin", "family": "Wang"}],
+                            "type": "posted-content",
+                            "indexed": {"date-parts": [[2026, 2, 10]], "date-time": "2026-02-10T08:00:00Z"},
+                            "issued": {"date-parts": [[2026, 2, 9]]},
+                            "reference": [{"DOI": "10.1000/seed.2025.01"}],
+                        },
+                        {
+                            "DOI": "10.1000/retract.target.01",
+                            "title": ["Clot retraction mechanics in hydrogels"],
+                            "author": [{"given": "Eva", "family": "Berg"}],
+                            "container-title": ["Synthetic Biomaterials"],
+                            "type": "journal-article",
+                            "indexed": {"date-time": "2026-02-15T10:00:00Z"},
+                            "issued": {"date-parts": [[2026, 2, 12]]},
+                        },
+                    ]
+                },
+            },
+            "incremental": [
+                {
+                    "status": "ok",
+                    "message": {
+                        "items": [
+                            {
+                                "DOI": "10.1038/s41467-026-00001-x",
+                                "title": ["Perovskite damp-heat barrier published"],
+                                "author": [{"given": "Lin", "family": "Wang"}],
+                                "container-title": ["Nature Communications"],
+                                "type": "journal-article",
+                                "relation": {"is-preprint-of": [{"id-type": "doi", "id": "10.1101/2026.01.10.001"}]},
+                                "indexed": {"date-time": "2026-03-12T09:00:00Z"},
+                                "published-online": {"date-parts": [[2026, 3, 11]]},
+                                "reference": [{"DOI": "10.1000/seed.2025.01"}],
+                            },
+                            {
+                                "DOI": "10.1000/retract.target.01",
+                                "title": ["Clot retraction mechanics in hydrogels"],
+                                "author": [{"given": "Eva", "family": "Berg"}],
+                                "container-title": ["Synthetic Biomaterials"],
+                                "type": "journal-article",
+                                "update-to": [{"DOI": "10.1000/retract.target.01", "type": "retraction"}],
+                                "deposited": {"date-time": "2026-03-20T12:00:00Z"},
+                                "issued": {"date-parts": [[2026, 2, 12]]},
+                            },
+                        ]
+                    },
+                },
+                {
+                    "resultList": {
+                        "result": [
+                            {
+                                "pmid": "39900001",
+                                "doi": "10.1000/epmc.2026.09",
+                                "title": "Damp-heat encapsulation durability in perovskite cells",
+                                "authorList": {"author": [{"fullName": "Hao Chen", "firstName": "Hao", "lastName": "Chen"}]},
+                                "journalInfo": {"journal": {"title": "Synthetic Photovoltaics"}},
+                                "pubTypeList": {"pubType": ["research-article"]},
+                                "firstIndexDate": "2026-03-18",
+                                "firstPublicationDate": "2026-03-15",
+                            }
+                        ]
+                    }
+                },
+            ],
+        },
+    }
+    p_case_path = provider_dir / "case.json"
+    p_out = tmp / "providers_out"
+    p_case_path.write_text(json.dumps(provider_case, ensure_ascii=False), encoding="utf-8")
+    code, stdout, stderr = run([sys.executable, str(RUN), "--input", str(p_case_path),
+                                "--task", str(tmp / "none.md"), "--out", str(p_out),
+                                "--work", str(tmp / "providers_work")])
+    if code != 0:
+        failures.append(f"providers case failed: {stderr or stdout}")
+    else:
+        pr = load(p_out / "result.json")
+        if pr["counts"]["updated"] != 1 or pr["counts"]["retracted"] != 1 or pr["counts"]["new"] != 1:
+            failures.append(f"providers counts unexpected: {pr['counts']}")
+        if pr.get("reference_graph", {}).get("edges_count", 0) < 2:
+            failures.append("Crossref reference array was not extracted into reference_graph")
+        if len(pr.get("local_documents", [])) != 1:
+            failures.append("local scientific document was not inventoried")
+        if pr.get("contract_compliance", {}).get("unmapped"):
+            failures.append(f"contract had unmapped keys: {pr['contract_compliance']['unmapped']}")
+        code, stdout, stderr = run([sys.executable, str(VALIDATE), "--input", str(p_case_path),
+                                    "--result", str(p_out / "result.json")])
+        if code != 0:
+            failures.append(f"providers validate failed: {stderr or stdout}")
+
     print("SELF-TEST", "PASS" if not failures else "FAIL")
     for item in failures:
         print(" -", item)

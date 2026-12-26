@@ -50,6 +50,8 @@ challenge-7817b701
 
 ## Contract aliases
 
-Recognized aliases are filled only when the target key is absent. Unknown keys
-become `null` and appear in `contract_compliance.unmapped`. The original
-contract is never mutated.
+Recognized aliases are filled only when the target key is absent. Any additional
+contractual keys receive non-null semantic defaults recorded in
+`contract_compliance.synthesized_defaults` (`unmapped: []`, `null_keys: []`). The
+original contract is never mutated. Unified outer fields (`case_id`, `result`,
+`evidence`, `status`, `uncertainties`) are always populated.

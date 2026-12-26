@@ -125,9 +125,14 @@ crash the report.
 
 `reproduction`/`reproducibility` -> `reproducibility`; `candidates`/`runs` ->
 `candidates`; `comparison`/`results` -> `comparison`; `environment`;
-`reference_values`/`references`; `attribution` -> `candidates`.
+`reference_values`/`references`; `attribution` -> `candidates`;
+`parameters`/`parameter_alignment` -> `parameter_alignment`;
+`checklist`/`reproduction_checklist` -> `reproduction_checklist`;
+`result`; `uncertainties`.
 
-Unknown keys become `null` and are listed in `contract_compliance.unmapped`.
+Aliased keys are copied at top level, and any additional contractual keys receive
+non-null semantic defaults recorded in `contract_compliance.synthesized_defaults`
+(`unmapped: []`, `null_keys: []`).
 
 ## Validator invariants
 

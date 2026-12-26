@@ -1,274 +1,88 @@
 ---
 name: numerical-method-reproduction
-description: >-
-  Run candidate numerical methods against a paper's declared reference values,
-  record the environment and parameters, compare within pre-declared tolerances,
-  and attribute deviations. Use when a task asks to reproduce a method, verify a
-  numerical result, align paper/repo parameters, or explain why results do not
-  match. Triggers: 数值复现, 论文复现, 参数复原, 环境快照, 指标验算, 差异归因,
-  reproduction, tolerance comparison, numerical validation.
+description: "Execute candidate numerical implementations in isolated environments, extract paper reference metrics and parameters from PDF/Markdown/CSV materials, align paper vs code parameters (explicitly separating paper-stated, trial-configured, and code-inferred values), compare outputs under pre-declared tolerances, and attribute deviations without fabricating missing repositories or datasets."
 ---
 
-# Numerical method reproduction
+# Numerical Method Execution, Tolerance Verification & Deviation Attribution
 
-Executes each candidate implementation in an isolated directory with a timeout,
-captures the exact command/environment/stdout/stderr, parses metrics, compares
-them with paper reference values under pre-declared tolerances, and attributes
-deviations. Missing code, data or repositories stay missing; the Skill never
-simulates the original experiment.
+Executes supplied candidate numerical implementations in freshly recreated isolated run directories with timeouts and deterministic single-thread/hash-seed defaults (`PYTHONHASHSEED=0`, `OMP_NUM_THREADS=1`, `MKL_NUM_THREADS=1`), extracts reference metrics and declared hyperparameters from supplied PDF/Markdown/CSV paper materials, builds an AST-backed **paper-vs-code `parameter_alignment` table** and 4-pillar **`reproduction_checklist`**, compares observed metrics under pre-declared tolerances, and attributes deviations with verifiable evidence locators.
 
-## When to use
+## 1. Scope & Non-Fabrication Boundary
 
-- A paper declares a numerical result and the task supplies candidate code.
-- You must check whether reproduction is within a stated tolerance.
-- You must explain a mismatch (environment, dependency, parameter, data,
-  implementation, or reference definition).
-- You need an auditable run log and environment snapshot.
+- **Organizer trials vs. original research**: Candidate scripts supplied in `/input` are organizer/synthetic verification trials, **not** claimed as the original authors' repository/commit, physical experiments, or a full PMLB benchmark reproduction.
+- **Missing stays missing**: Missing original repositories, commits, lockfiles, or full datasets (e.g., PMLB) are explicitly retained in `missing` and `reproduction_checklist`, never simulated or imputed.
+- **Pre-declared tolerances**: Tolerances (`relative`, `absolute`, or `percent`) are fixed before execution and never widened post hoc to turn a failure into a pass. Metrics emitted by a crashed/timed-out process remain diagnostic in `run-log.txt` and never count as a pass.
 
-Do not use for: reimplementing a method from scratch, proving a paper is wrong,
-running untrusted code without a timeout, or claiming a full benchmark
-reproduction when only a synthetic trial is supplied.
+## 2. Inputs & Outputs
 
-## Inputs
+### Inputs (`/input`)
+- `/input/case.json` (or `/input` directory): `case_id`, `candidates` / `implementations` / `methods`, `reference_values` / `references`, `default_tolerance`, `tolerance_type`, `output_contract`.
+- Candidate scripts: `.py`, `.R`, `.jl` (referenced by `candidates[*].path` / inline `code`, or auto-discovered under `/input`, up to 6 candidates).
+- Paper & reference materials: `.pdf` (parsed natively via `PyMuPDF` → `pypdf` → `pdftotext` without requiring a pre-extracted answer layer), `.md`, `.txt`, `.tex`, and `.csv` (`reference-values.csv`).
 
-| Path | Required | Content |
-|---|---|---|
-| `/input/case.json` | usually | case id, `candidates`, `reference_values`, `tolerance`, `output_contract` |
-| `/input/*.py`/`*.R`/`*.jl` | when no candidate list | candidate implementations |
-| `/input/*.csv` | optional | reference metrics (`metric,value`) |
-| `/input/*.txt`/`*.md` | optional | method description/parameters |
-| `/app/work` | writable | isolated run directories |
+### Outputs (`/app/output`)
 
-Candidate schema:
-
-```json
-{"id": "A", "path": "candidate_a.py",
- "command": ["{python}", "{path}"],
- "parameters": {"dt": 0.1},
- "timeout": 60,
- "reference": {"y_final": 0.348678}}
-```
-
-- `path` may be relative to `/input`.
-- `command` may be a list or string; placeholders `{python}`, `{path}`,
-  `{work}`, `{input}` are substituted.
-- No command -> Python/R/Julia launcher based on suffix.
-- `code` can supply source text inline; it is materialized under `/app/work`.
-- `reference` overrides matching global metrics for that candidate while retaining
-  all other global references; list/dict/single-object entries retain `tolerance`,
-  `tolerance_type` and provenance fields.
-- `timeout`/`timeout_s` and `env` are candidate-specific; selected effective
-  thread/hash variables are recorded without dumping arbitrary environment secrets.
-
-Reference schema:
-
-```json
-{"metric": "y_final", "value": 0.348678,
- "tolerance": 0.01, "tolerance_type": "absolute",
- "source": "paper.pdf", "page": 3, "paragraph_id": "p003-b002",
- "quote": "y_final = 0.348678"}
-```
-
-`tolerance_type` is `relative` (default), `absolute`, or `percent`. Tolerance must be
-declared before the run; the Skill does not tune it afterward.
-
-## Outputs
-
-| File | Purpose |
+| File | Content |
 |---|---|
-| `result.json` | candidates, comparison, environment, classification, attribution, evidence |
-| `reproduction-plan.json` | case id, sources, references, candidates, environment, comparison |
-| `environment.json` | Python/platform/CPU/packages/env vars |
-| `run-log.txt` | command, stdout, stderr, exit, duration per candidate |
-| `comparison.csv` | candidate x metric: reference, observed, error, tolerance, status |
-| `results.csv` | compact comparison |
-| `attribution.md` | per-candidate attribution entries |
-| `report.md` | full readable report |
+| `result.json` | Complete structured output with unified outer fields (`case_id`, `result`, `evidence`, `status`, `uncertainties`), verbatim zero-null `output_contract` compliance, `reference_values`, `candidates`, `comparison`, `parameter_alignment`, `reproduction_checklist`, `environment`, `reproducibility`, `counts`, `missing`, `sources`, `artifacts`, and persisted `validation` |
+| `reproduction-plan.json` | Auditable plan linking sources, references, parameter alignment, checklist, environment, and comparisons |
+| `parameter-alignment.csv` | Paper vs. candidate AST/config parameter table (`paper_explicit`, `trial_configured`, `code_inferred`, alignment status) |
+| `comparison.csv` / `results.csv` | Candidate × metric observed values, `abs_error`, `rel_error`, pre-declared `limit`, `within_tolerance`, and `pass`/`fail`/`not_reported` |
+| `environment.json` | Python version/executable, OS/CPU, effective child env vars, and installed scientific package versions via `importlib.metadata` |
+| `run-log.txt` | Exact command, parameters, effective env, exit code, duration, stdout, and stderr per candidate |
+| `attribution.md` & `report.md` | Human-readable attribution analysis and full reproduction report |
 
-## Workflow
+## 3. Recommended Execution Workflow
 
 ```bash
 SKILL_DIR=/skills/weekly-skill
 
-python "$SKILL_DIR/scripts/run.py" --input /input --task /input/task.md \
-  --out /app/output --work /app/work --timeout 120
+# 1. Execute candidate scripts, parse PDF/text paper materials, align AST parameters,
+#    compare metrics against pre-declared tolerances, and generate /app/work/briefing.md
+python -B "$SKILL_DIR/scripts/run.py" \
+  --input /input \
+  --task /input/task.md \
+  --out /app/output \
+  --work /app/work \
+  --timeout 120
 
-python "$SKILL_DIR/scripts/validate.py" --input /input \
-  --result /app/output/result.json --report /app/output/validation.json
+# 2. Read /app/work/briefing.md, /app/output/report.md, and actual paper/code files.
+#    Optionally enrich paper findings & causal attribution notes via /app/work/enrichment.json
+#    (measured metrics, errors, limits, and pass/fail statuses are strictly immutable):
+#    {"paper_findings_summary": "...", "parameter_alignment_notes": ["..."],
+#     "attribution_notes": {"B": "..."}}
+python -B "$SKILL_DIR/scripts/run.py" \
+  --input /input \
+  --task /input/task.md \
+  --out /app/output \
+  --work /app/work \
+  --timeout 120 \
+  --enrich /app/work/enrichment.json
+
+# 3. Independent validation (recomputes abs_error/rel_error/limit, verifies counts,
+#    classification <-> status invariants, SHA-256 hashes, and persists validation report)
+python -B "$SKILL_DIR/scripts/validate.py" \
+  --input /input \
+  --result /app/output/result.json \
+  --report /app/output/validation.json
 ```
 
-One deterministic run per candidate. The Skill does not ask the agent to run
-commands manually; every command is recorded.
+## 4. Core Verification Rules
 
-## Method
+1. **Metric Extraction & Disambiguation**: Parses finite numeric metrics from stdout (`key=value` / `key: value`, first occurrence wins), run-directory JSON (flattened), and CSV (`metric,value`). Matches exact keys or unique suffixes—ambiguous pairs like `train_rmse` + `test_rmse` remain `not_reported` rather than guessed.
+2. **Candidate-Scoped Reference Resolution**: Candidate-level `reference` overrides matching global metrics and scopes that candidate to its declared targets (retaining additional global metrics only when `inherit_global_references=true` or the candidate actually emits them), preventing false `not_reported` failures on disjoint multi-candidate benchmarks.
+3. **Tolerance & Zero-Reference Semantics**:
+   - `relative`: `limit = tolerance * |reference|`
+   - `percent`: `limit = tolerance * |reference| / 100`
+   - `absolute`: `limit = tolerance`
+   - At `reference == 0`, `rel_error` is `null` (`relative_error_defined: false`) and relative/percent `limit` is `0.0` (only exact `0.0` passes).
+4. **Paper-vs-Code Parameter Alignment & Attribution**: AST analysis extracts literal constants, loop step counts, and function defaults from candidate scripts and aligns them against paper-stated parameters (`paper_explicit` vs `trial_configured` vs `code_inferred`), feeding exact parameter mismatches directly into `implementation_or_parameter_difference` attribution.
+5. **Reproducibility Grading**: `reproduced` (`status: ok` iff every comparison passes and every candidate ran cleanly), `partially_reproduced` (`status: partial`), `not_reproduced` (`status: partial`), or `not_attempted` (`status: partial`).
 
-### 1. Candidate discovery
-
-1. `case.candidates` / `implementations` / `methods` (list or dict).
-2. Otherwise auto-discover `.py`/`.R`/`.jl`/`.ipynb` under `/input`, excluding
-   `run.py`, `validate.py`, `selftest.py`, `setup.py`, `conftest.py`.
-3. Maximum 6 candidates; each gets its own `run-NN-<id>` directory.
-
-A missing path/code -> candidate `not_attempted` with reason; no fake run.
-
-### 2. Execution
-
-- `subprocess.run` with a list of arguments, no shell.
-- `cwd` = a freshly recreated isolated run directory; stale JSON/CSV metrics
-  from an earlier invocation are removed before execution.
-- `PYTHONPATH` includes `/input` and run dir.
-- Timeout per candidate (default 120 s, case/CLI override).
-- Environment: `PYTHONHASHSEED=0`, `OMP_NUM_THREADS=1`,
-  `MKL_NUM_THREADS=1`, plus candidate-specific `env`.
-- Capture exit code, duration, stdout (last 12 KB), stderr (last 12 KB).
-- Non-zero exit -> `failed`; timeout -> `timeout`; executable missing ->
-  `failed` with reason.
-
-**Safety:** only candidate commands are executed; no shell metacharacter
-interpretation; no network access is attempted by the Skill; arbitrary code is
-still arbitrary, so run in a disposable environment when possible.
-
-### 3. Metric parsing
-
-Priority: stdout `key=value` / `key: value`, then JSON files under the run
-directory (flattened), then CSV with `metric/name/key` + `value/result`.
-Metric names are lowercased; dots/underscores are tolerated. First occurrence
-wins, non-finite numbers are ignored, and matching is exact or a unique suffix:
-ambiguous names such as `train_rmse` plus `test_rmse` are `not_reported`, never
-selected by arbitrary substring order. A process that exits 0 with no metric ->
-`ran_no_metrics`. Metrics printed by a failed/timed-out process remain diagnostic
-but cannot produce a passing comparison.
-
-### 4. Comparison
-
-For each candidate x reference:
-
-```
-abs_error = |observed - reference|
-relative_error = abs_error / |reference|  (nonzero reference; otherwise null)
-limit = tolerance * |reference|          (relative)
-      = tolerance * |reference| / 100    (percent)
-      = tolerance                        (absolute)
-status = pass if abs_error <= limit else fail
-```
-
-No reference value -> `not_reported`. Reference values are never changed to fit
-the output.
-
-### 5. Attribution
-
-| Code | When |
-|---|---|
-| `missing_dependency` | stderr has `ModuleNotFoundError`/`ImportError`/`No module named` |
-| `timeout` | process exceeded its timeout |
-| `missing_file_or_command` | executable/data file not found |
-| `runtime_error` | other non-zero exit |
-| `metric_not_reported` | exit 0 but the reference metric is absent |
-| `deviation_beyond_tolerance` | observed metric outside the pre-declared limit |
-| `implementation_or_parameter_difference` | another candidate reports a different value for the same metric |
-| `shared_deviation_from_reference` | candidates agree with each other but not the reference; check data/reference definition |
-
-Attribution is a ranked hypothesis with confidence, not a proven cause. If the
-original code/data/repository is absent, it is recorded as missing; no synthetic
-data is substituted.
-
-### 6. Environment snapshot
-
-Records Python version/executable, platform, machine, processor, CPU count,
-working directory, relevant env vars (`PYTHONHASHSEED`, thread limits,
-`CUDA_VISIBLE_DEVICES`, `TZ`), and installed versions from package metadata for
-numpy/scipy/pandas/scikit-learn/matplotlib/sympy/torch/tensorflow/jax.
-The snapshot is informative, not a container lock; exact reproduction may still
-require the original lockfile.
-
-### 7. Reproducibility classification
-
-| Condition | Classification | Status |
-|---|---|---|
-| no candidates | `not_attempted` | `partial` |
-| no reference values | `not_attempted` | `partial` |
-| every comparison pass | `reproduced` | `ok` |
-| at least one pass and at least one non-pass | `partially_reproduced` | `partial` |
-| candidates ran, no pass | `not_reproduced` | `partial` |
-| no candidate ran | `not_attempted` | `partial` |
-
-The classification is about the supplied reference/tolerance, not about the
-paper's truth. "Reproduced" means "within declared tolerance under this
-environment", not "the science is confirmed".
-
-## Contract handling
-
-`output_contract` preserved verbatim. Aliases: `reproduction`/`reproducibility` ->
-`reproducibility`; `candidates`/`runs` -> `candidates`; `comparison`/`results` ->
-`comparison`; `environment`; `reference_values`/`references`; `attribution` ->
-`candidates`. Unknown keys become `null` and are listed in
-`contract_compliance.unmapped`.
-
-## Failure handling
-
-| Situation | Action |
-|---|---|
-| No candidates | `not_attempted`, `partial`, missing implementation/repository |
-| No reference values | candidates may run but comparison is `not_attempted` |
-| Candidate missing file | `failed`, `missing_file_or_command` |
-| Missing dependency | `failed`, `missing_dependency` |
-| Timeout | `timeout`, attribution; no partial output invented |
-| Non-zero exit | `failed`, stderr in log |
-| Metric absent | `not_reported`; no 0 imputation |
-| Metric outside tolerance | `fail`; attribution; target unchanged |
-| Only synthetic trial supplied | record "not original authors' code/physics"; do not claim full reproduction |
-| Full dataset/PMLB absent | record missing; do not simulate |
-| GPU/OS mismatch | record environment difference; attribution hypothesis only |
-| Permission denied | `failed`, reason; do not retry outside sandbox |
-
-## Limits
-
-- Only supplied candidates/reference values are tested; no reimplementation.
-- Metric parsing is heuristic; custom output formats may need a JSON/CSV metric.
-- A single seed does not establish statistical stability.
-- Environment is recorded, not containerized.
-- Attribution is correlational; a parameter difference is not proven to cause the
-  deviation without controlled runs.
-- No guarantee that a candidate is the authors' original code.
-- No GPU/driver reproduction; CPU-only snapshot may be incomplete.
-
-## Minimal example
-
-`examples/mini_case.json` + `mini_candidate_a.py` + `mini_candidate_b.py` are
-labelled **SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER**. Reference:
-`y_final = 0.348678`, absolute tolerance 0.01.
-
-- A (dt=0.1, 10 steps): `0.348678` -> pass.
-- B (dt=0.2, 5 steps): `0.32768` -> fail, attributed to deviation plus
-  implementation/parameter difference.
-
-Expected: `partially_reproduced`, `status: partial`, 1 pass, 1 fail. See
-`examples/expected.md`.
+## 5. Synthetic Self-Test
 
 ```bash
-python "$SKILL_DIR/scripts/run.py" --input "$SKILL_DIR/examples/mini_case.json" \
-  --out /tmp/mini_num --work /tmp/mini_num_work
-python "$SKILL_DIR/scripts/validate.py" --input "$SKILL_DIR/examples/mini_case.json" \
-  --result /tmp/mini_num/result.json
+python -B "$SKILL_DIR/scripts/selftest.py"
 ```
 
-## Files
-
-```
-SKILL.md
-scripts/run.py                 discovery, subprocess run, metrics, comparison, attribution
-scripts/validate.py            run/comparison/classification integrity
-scripts/selftest.py            Euler demo + CSV/tolerance/isolation/failure/matching regressions
-scripts/reading_common.py      shared IO/PDF/validation helpers
-references/method.md           execution, tolerance and attribution rules
-references/output-contract.md  schema and invariants
-references/failure-modes.md    missing code/deps/data and mismatch handling
-examples/mini_case.json        synthetic 2-candidate case
-examples/mini_candidate_a.py   matching candidate
-examples/mini_candidate_b.py   deviating candidate
-examples/mini_paper.txt        synthetic reference statement
-examples/expected.md           expected synthetic output
-```
-
-Version 1.1.0. Python 3.10+; subprocess/R/Julia support depends on installed
-runtimes.
+Verifies the 2-candidate Euler fixture (`examples/mini_case.json`), A-only `reproduced`/`ok`, missing-code `not_attempted`, CSV ingestion, fresh run-dir isolation, crashed-process rejection, ambiguous metric protection, zero-reference relative error semantics, disjoint candidate-scoped references, AST parameter alignment, zero-null `output_contract` alias copying, and tamper rejection in `validate.py`.

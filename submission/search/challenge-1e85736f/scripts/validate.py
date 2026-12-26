@@ -33,6 +33,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     case_path, result_path = Path(args.input), Path(args.result)
+    if case_path.is_dir():
+        case_path = (case_path / "case.json") if (case_path / "case.json").exists() else (case_path / "input.json")
     errors, warnings = [], []
     if not result_path.exists():
         print(json.dumps({"ok": False, "errors": ["result.json missing"], "warnings": []}))
@@ -42,6 +44,9 @@ def main(argv=None):
 
     if result.get("status") not in ("ok", "partial", "empty", "error"):
         errors.append(f"invalid status: {result.get('status')}")
+    for req_field in ("result", "evidence", "uncertainties", "candidates", "reference_graph", "local_import_state"):
+        if req_field not in result:
+            errors.append(f"missing top-level field: {req_field}")
 
     case_id = "unknown-case"
     if isinstance(case, dict):
@@ -51,7 +56,10 @@ def main(argv=None):
 
     window = run.extract_window(case if isinstance(case, dict) else {})
     tz = window["tz"]
-    prev_raw, _prev_meta, cur_raw, _cur_meta, snapshot_tags = run.extract_snapshots(case if isinstance(case, dict) else case)
+    base_dir = case_path.parent if case_path.exists() else None
+    prev_raw, _prev_meta, cur_raw, _cur_meta, snapshot_tags = run.extract_snapshots(
+        case if isinstance(case, dict) else case, base_dir=base_dir
+    )
     records = []
     for i, raw in enumerate(prev_raw):
         records.append(run.normalize_record(raw, "previous", i, tz))

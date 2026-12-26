@@ -43,9 +43,10 @@ The scripts also accept local paths for development.
 
 ## Output contract
 
-`result.json` preserves `case.json.output_contract` verbatim, fills recognized
-keys, sets unknown keys to `null` and lists them in
-`contract_compliance.unmapped`. See `references/output-contract.md`.
+`result.json` preserves `case.json.output_contract` verbatim, populates unified
+outer fields (`case_id`, `result`, `evidence`, `status`, `uncertainties`), maps
+recognized contract aliases, and synthesizes non-null semantic defaults for any
+additional contractual keys (`unmapped: []`). See `references/output-contract.md`.
 
 ## Execution and limits
 

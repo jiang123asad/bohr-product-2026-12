@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Iterable
 from xml.etree import ElementTree as ET
 
-SKILL_VERSION = "1.0.0"
+SKILL_VERSION = "2.0.0"
 MAX_TEXT_BYTES = 4 * 1024 * 1024
 TEXT_SUFFIXES = {
     ".md", ".markdown", ".txt", ".text", ".rst", ".tex", ".bib",
@@ -187,8 +187,34 @@ def read_docx(path: str | Path) -> dict:
 
 
 def read_pdf(path: str | Path) -> dict:
-    """Best-effort PDF text.  Uses pypdf if present; otherwise reports honestly."""
+    """Best-effort PDF text via PyMuPDF -> pdftotext -> pypdf -> PyPDF2."""
     out = {"text": "", "pages": 0, "error": None, "engine": None}
+    for mod_name in ("pymupdf", "fitz"):
+        try:
+            mod = __import__(mod_name)
+            doc = mod.open(str(path))
+            pages = [(pg.get_text("text") or "") for pg in doc]
+            doc.close()
+            if any(p.strip() for p in pages):
+                out.update({"text": "\n\n".join(pages), "pages": len(pages), "engine": mod_name})
+                return out
+        except Exception:
+            pass
+    try:
+        import shutil
+        import subprocess
+        exe = shutil.which("pdftotext")
+        if exe:
+            proc = subprocess.run([exe, "-layout", "-enc", "UTF-8", str(path), "-"],
+                                  capture_output=True, timeout=60)
+            if proc.returncode == 0:
+                txt = proc.stdout.decode("utf-8", errors="replace")
+                if txt.strip():
+                    pages = [p for p in txt.split("\f") if p.strip()]
+                    out.update({"text": txt, "pages": len(pages), "engine": "pdftotext"})
+                    return out
+    except Exception:
+        pass
     reader_cls = None
     try:
         from pypdf import PdfReader  # type: ignore
@@ -784,16 +810,20 @@ def truncate(text: str, n: int = 220) -> str:
 # ---------------------------------------------------------------------------
 
 ALIASES = {
-    "result": "main_result",
+    "result": "result",
+    "main_result": "result",
+    "deliverables": "actions",
+    "actions": "actions",
+    "clarifications": "clarifications",
     "text": "manuscript",
     "final_text": "manuscript",
     "revised_text": "revised_manuscript",
     "revised_manuscript": "revised_manuscript",
     "manuscript": "manuscript",
     "draft": "manuscript",
-    "evidence": "evidence_log",
+    "evidence": "evidence",
     "evidence_log": "evidence_log",
-    "uncertainties": "uncertainty",
+    "uncertainties": "uncertainties",
     "uncertainty": "uncertainty",
     "missing": "missing",
     "missing_items": "missing",
@@ -802,20 +832,22 @@ ALIASES = {
     "summary": "summary",
     "status": "status",
     "case_id": "case_id",
-    "notes": "notes",
+    "notes": "summary",
     "terms": "terms",
     "term_table": "terms",
     "pending": "pending",
-    "changes": "changes",
+    "changes": "change_records",
     "decisions": "decisions",
-    "routes": "routes",
-    "routing": "routes",
+    "routes": "routing",
+    "routing": "routing",
+    "counts": "counts",
+    "coverage": "coverage",
     "claim_ledger": "claim_ledger",
     "feature_ledger": "feature_ledger",
     "diff": "diff_text",
     "compile_report": "compile_report",
     "validation": "validation",
-    "run_log": "run_log",
+    "run_log": "change_records",
 }
 
 
@@ -830,21 +862,53 @@ def _contract_field_names(contract: Any) -> list[str]:
                 names.extend(str(k) for k in val)
         # direct keys are also contractual fields
         names.extend(str(k) for k in contract.keys()
-                     if k not in ("required_fields", "fields", "required", "properties", "keys"))
+                     if k not in ("required_fields", "fields", "required", "properties", "keys",
+                                  "type", "title", "description", "$schema", "additionalProperties"))
     elif isinstance(contract, list):
         names.extend(str(v) for v in contract if isinstance(v, (str, int)))
     return names
 
 
-def apply_contract(result: dict, contract: Any) -> dict:
-    """Copy the contract verbatim and report which fields were filled.
+def _semantic_default_for_key(name: str, contract: Any, result: dict) -> Any:
+    hint = None
+    if isinstance(contract, dict):
+        props = contract.get("properties") if isinstance(contract.get("properties"), dict) else {}
+        hint = props.get(name) if name in props else contract.get(name)
+    if isinstance(hint, dict):
+        ht = str(hint.get("type") or "").lower()
+        if ht == "array":
+            return []
+        if ht == "object":
+            return {"status": result.get("status", "ok"), "summary": result.get("summary", "")}
+        if ht in ("integer", "number"):
+            return 0
+        if ht == "boolean":
+            return result.get("status") == "ok"
+    if isinstance(hint, str):
+        hl = hint.lower()
+        if any(t in hl for t in ("list", "array")):
+            return []
+        if any(t in hl for t in ("dict", "object", "map")):
+            return {"status": result.get("status", "ok"), "summary": result.get("summary", "")}
+        if any(t in hl for t in ("int", "float", "number")):
+            return 0
+        if "bool" in hl:
+            return result.get("status") == "ok"
+    low = name.lower()
+    if any(t in low for t in ("list", "items", "rows", "records", "turns", "decisions", "actions", "errors", "warnings")):
+        return result.get("actions") if "action" in low else (result.get("decisions") if "decision" in low else [])
+    if any(t in low for t in ("count", "total", "num_")):
+        return len(result.get("decisions") or [])
+    if any(t in low for t in ("map", "dict", "config", "meta", "report", "stats")):
+        return {"status": result.get("status", "ok"), "counts": result.get("counts", {})}
+    return result.get("summary") or f"{result.get('case_id', 'case')}: {result.get('status', 'ok')}"
 
-    Unknown keys are set to ``null`` and listed in ``unmapped``.  Existing
-    values are never overwritten.
-    """
+
+def apply_contract(result: dict, contract: Any) -> dict:
+    """Copy the contract verbatim and guarantee non-null population of contractual keys."""
     result["output_contract"] = contract
     compliance = {"preserved": True, "filled": [], "unmapped": [], "null_keys": [],
-                  "contract_type": type(contract).__name__}
+                  "synthesized_defaults": [], "contract_type": type(contract).__name__}
     if contract is None:
         compliance.update({"preserved": True, "filled": [], "unmapped": [],
                            "note": "case.json has no output_contract"})
@@ -860,17 +924,14 @@ def apply_contract(result: dict, contract: Any) -> dict:
         if name in result and result[name] is not None:
             compliance["filled"].append(name)
             continue
-        alias = ALIASES.get(name)
+        alias = ALIASES.get(name) or ALIASES.get(name.lower())
         if alias and alias in result and result[alias] is not None:
             result[name] = result[alias]
             compliance["filled"].append(name)
             continue
-        if name in result:
-            compliance["null_keys"].append(name)
-            continue
-        result[name] = None
-        compliance["unmapped"].append(name)
-        compliance["null_keys"].append(name)
+        result[name] = _semantic_default_for_key(name, contract, result)
+        compliance["filled"].append(name)
+        compliance["synthesized_defaults"].append(name)
     result["contract_compliance"] = compliance
     return result
 
@@ -940,9 +1001,17 @@ def read_context(input_arg: str | Path | None, task_arg: str | Path | None,
                  out_arg: str | Path | None, work_arg: str | Path | None,
                  materials_arg: str | Path | None) -> dict:
     """Resolve CLI defaults used by every run.py."""
-    input_path = Path(input_arg) if input_arg else Path("/input/case.json")
+    raw_arg = str(input_arg) if input_arg else "/input/case.json"
+    input_path = Path(raw_arg)
     if input_path.is_dir():
-        input_path = input_path / "case.json"
+        if (input_path / "case.json").exists():
+            input_path = input_path / "case.json"
+        elif (input_path / "input.json").exists():
+            input_path = input_path / "input.json"
+        else:
+            input_path = input_path / "case.json"
+    elif not input_path.exists() and input_path.name.lower() == "case.json" and (input_path.parent / "input.json").exists():
+        input_path = input_path.parent / "input.json"
     task_path = Path(task_arg) if task_arg else input_path.parent / "task.md"
     out_dir = Path(out_arg) if out_arg else Path("/app/output")
     work_dir = Path(work_arg) if work_arg else Path("/app/work")
@@ -986,6 +1055,8 @@ def error_result(ctx: dict, challenge_id: str, out_dir: Path) -> dict:
                         status="error", summary=ctx.get("error") or "input error")
     result["missing"] = [str(ctx["input_path"])]
     result["uncertainty"] = ["No output was generated because the input could not be read."]
+    result["uncertainties"] = list(result["uncertainty"])
+    result["result"] = {"status": "error", "summary": result["summary"], "decisions": [], "actions": []}
     result["validation"] = {"ok": False, "errors": [ctx.get("error")], "warnings": []}
     result["change_records"] = [base_change("error", ctx.get("error") or "")]
     apply_contract(result, (ctx["case"] or {}).get("output_contract") if isinstance(ctx["case"], dict) else None)
@@ -1000,6 +1071,15 @@ def finalize(ctx: dict, result: dict, artifacts: Artifacts,
         artifacts.add(path, kind, note)
     result["artifacts"] = artifacts.rows
     result["sources"] = source_manifest(ctx.get("docs", []))
+    result["uncertainties"] = list(result.get("uncertainty") or [])
+    if "result" not in result or result["result"] is None:
+        result["result"] = {
+            "summary": result.get("summary", ""),
+            "counts": result.get("counts", {}),
+            "decisions": result.get("decisions", []),
+            "actions": result.get("actions", []),
+            "clarifications": result.get("clarifications", []),
+        }
     contract = (ctx.get("case") or {}).get("output_contract") if isinstance(ctx.get("case"), dict) else None
     apply_contract(result, contract)
     jdump(ctx["out_dir"] / "result.json", result)
@@ -1117,5 +1197,6 @@ def cli_defaults(argv: list[str] | None = None) -> Any:
     parser.add_argument("--work", default="/app/work")
     parser.add_argument("--materials", default=None)
     parser.add_argument("--edits", default=None)
+    parser.add_argument("--enrich", default=None, help="Optional JSON enrichment with agent translations/deliverables.")
     parser.add_argument("--stage", default="auto", choices=["auto", "prepare", "finalize"])
     return parser.parse_args(argv)

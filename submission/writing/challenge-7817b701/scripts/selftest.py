@@ -277,6 +277,72 @@ def main():
     if missing_original.get("decision") != "clarify":
         failures.append("missing requested original version was not clarified")
 
+    # Multi-attachment support separation + evidence.json grounding + first-sentence scope
+    c01_dir = tmp / "multi_attach"
+    c01_dir.mkdir(parents=True, exist_ok=True)
+    (c01_dir / "coauthor-note.txt").write_text(
+        "Coauthor note: We might possibly want to mention batch drift, do not rewrite my note.",
+        encoding="utf-8",
+    )
+    (c01_dir / "draft.txt").write_text(
+        "It is important to note that recovery reached 84% in single-batch tests. "
+        "Several unmeasured factors may have contributed to minor variance. "
+        "The single-batch design did not test multi-site feeds.",
+        encoding="utf-8",
+    )
+    (c01_dir / "evidence.json").write_text(
+        json.dumps({"design_limitations": ["single-batch design did not test multi-site feeds"],
+                    "findings": ["recovery reached 84%"]}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    c01_case = {
+        "case_id": "synthetic-multi-attach-001",
+        "output_contract": {"required_fields": ["case_id", "result", "evidence", "status", "uncertainties", "deliverables"]},
+        "requests": [
+            {"id": "T01", "attachments": ["coauthor-note.txt", "draft.txt", "evidence.json"],
+             "text": "在修稿答复中照录共同作者意见，并清理投稿正文中的无据退让。"},
+            {"id": "T02", "attachments": ["draft.txt", "evidence.json"],
+             "text": "仅判断原稿中的设防表达是否需要修改，不要改正文。"},
+            {"id": "T03", "attachments": ["draft.txt", "evidence.json"],
+             "text": "回到原稿，只改原稿首句中的冗余设防。"},
+        ],
+    }
+    c01_path = c01_dir / "input.json"
+    c01_path.write_text(json.dumps(c01_case, ensure_ascii=False), encoding="utf-8")
+    c01_out = tmp / "multi_attach_out"
+    enrich_path = tmp / "work_c01" / "enrichment.json"
+    enrich_path.parent.mkdir(parents=True, exist_ok=True)
+    enrich_path.write_text(json.dumps({
+        "actions": {"T01:S2": {"text": "ATTEMPTED REWRITE OF VERBATIM QUOTE"}}
+    }, ensure_ascii=False), encoding="utf-8")
+    code, stdout, stderr = call([sys.executable, str(RUN), "--input", str(c01_dir),
+                                 "--task", str(TASK), "--out", str(c01_out),
+                                 "--work", str(tmp / "work_c01"),
+                                 "--enrich", str(enrich_path)])
+    if code != 0:
+        failures.append(f"multi-attachment case failed: {stderr[-500:] or stdout[-500:]}")
+    else:
+        r_c01 = load(c01_out / "result.json")
+        acts_c01 = {(a["turn_id"], a["sub_id"]): a for a in r_c01.get("actions", [])}
+        if not acts_c01.get(("T01", "S1"), {}).get("performed") or "84%" not in (acts_c01[("T01", "S1")].get("text") or ""):
+            failures.append("multi-attachment T01/S1 failed to locate and clean draft.txt alongside evidence.json")
+        if "ATTEMPTED REWRITE" in (acts_c01.get(("T01", "S2"), {}).get("text") or ""):
+            failures.append("enrichment guard failed to protect verbatim coauthor quote")
+        if acts_c01.get(("T02", "S1"), {}).get("text") is not None or not acts_c01.get(("T02", "S1"), {}).get("judgment"):
+            failures.append("T02 judge_only emitted text or missed evidence-backed judgment")
+        t03_act = acts_c01.get(("T03", "S1"), {})
+        full_scoped = t03_act.get("full_text_with_scoped_edit") or ""
+        if "It is important to note" in (t03_act.get("text") or ""):
+            failures.append("T03 first-sentence cleanup did not clean sentence 1")
+        if "Several unmeasured factors may have contributed" not in full_scoped:
+            failures.append("T03 full_text_with_scoped_edit failed to preserve out-of-scope sentence 2 verbatim")
+        if r_c01.get("contract_compliance", {}).get("null_keys"):
+            failures.append(f"contract had null keys: {r_c01['contract_compliance']['null_keys']}")
+        code, stdout, stderr = call([sys.executable, str(VALIDATE), "--input", str(c01_dir),
+                                     "--result", str(c01_out / "result.json")])
+        if code != 0:
+            failures.append(f"multi-attachment validate failed: {stdout[-500:] or stderr[-500:]}")
+
     # empty requests
     empty_case = json.loads(CASE.read_text(encoding="utf-8"))
     empty_case["case_id"] = "synthetic-routing-empty-001"

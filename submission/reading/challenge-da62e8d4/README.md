@@ -40,7 +40,7 @@ Requirements: Python 3.10+. Candidate runtimes depend on the supplied method
 ## Outputs
 
 `result.json`, `reproduction-plan.json`, `environment.json`, `run-log.txt`,
-`comparison.csv`, `results.csv`, `attribution.md`, `report.md`.
+`comparison.csv`, `results.csv`, `parameter-alignment.csv`, `attribution.md`, `report.md`.
 
 ## Status rules
 
@@ -100,7 +100,8 @@ tolerances, and zero-reference relative-error semantics.
 
 ## Maintenance
 
-Version 1.2.0. Add metric formats in `parse_metrics`, attribution rules in
-`attribution_for`, tolerance handling in `compare`; rerun `selftest.py`.
+Version 2.0.0. Add metric formats in `parse_metrics`, attribution rules in
+`attribution_for`, tolerance handling in `compare`, and AST parameter rules in
+`build_parameter_alignment`; rerun `selftest.py`.
 
 No credentials, no network, no author-specific files.

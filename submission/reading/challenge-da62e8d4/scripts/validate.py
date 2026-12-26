@@ -46,6 +46,9 @@ def main(argv=None):
     case = rc.load_json(inp, {}) or {} if inp.is_file() and inp.suffix.lower() == ".json" else rc.find_case(args.input)[0]
     ce, cw = rc.check_core(result, case, rp.parent, CHALLENGE_ID)
     errors.extend(ce); warnings.extend(cw)
+    for req_k in ("result", "uncertainties", "parameter_alignment", "reproduction_checklist"):
+        if req_k not in result:
+            errors.append(f"missing top-level field: {req_k}")
 
     refs = result.get("reference_values") or []
     for r in refs:

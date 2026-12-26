@@ -1,112 +1,65 @@
 # SUBMISSION — 最新文献发现与追踪（challenge-1e85736f）
 
-作品：`literature-increment-tracking` Skill（Bohr Product 2026-12，search track）。
+作品：`literature-increment-tracking` Skill（Bohr Product 2026-12，search track，v2.0.0）。
 
 ## 好任务
 
-一次性主题检索不是"追踪"。真实订阅里，"新"并不干净：数据库入库有滞后，同一篇论文先以
-预印本出现、再以正式版上线、之后可能有修订或勘误；同一批结果混着刚被索引的旧文献、
-跨库重复条目、撤稿记录和没有日期的脏数据。如果把这些都当成新发现推送，订阅很快会被
-重复和误报淹没；如果因为某次快照缺失就报告"本周无新增"，则是更危险的静默漏检。
+一次性主题检索不是“文献追踪”。在持续科研追踪中，“新增”本身充满噪声：数据库索引与本地导入存在滞后，同一研究往往先以预印本出现、再以期刊正式版上线、随后可能产生版本修订、勘误或撤稿；同一批增量导入里常混有刚被索引的旧论文、跨源（Crossref / EuropePMC / 出版社响应）重复记录、无日期条目以及在上一次快照出现而本次未出现的记录。把这些统统当作“最新突破”推送会迅速摧毁订阅信噪比；把快照缺失误报为“本周期无更新”或把条目消失误报为“撤稿”，则会造成严重的科研误判。
 
-这个任务值得做，因为它要求把"增量"拆成可判定的状态：**新入库**、**新发表**、**版本更新**、
-**撤稿**、**未变化**、**本次快照未出现**，并且对每一条给出可回放的依据。只有把
-"没找到""没更新""被撤稿"分开，提醒才可信。
+本任务聚焦在组织方提供的本地增量导入状态、真实检索响应与保留引文图上，建立可回放、幂等、证据到记录级的追踪与筛选链路：**订阅与查询拆解 → 时区安全半开时间窗 `[start, end)` → 本地前后导入状态比对 → 预印本/正式版/更正/撤稿版本链合并 → 候选相关性筛选与保留引文图分析 → 误报压制与幂等提醒生成**。本作品明确遵守真实性边界：只基于给定本地增量导入状态与输入材料判定，绝不声称实时远程全库覆盖、全球首发/新颖性、未读全文结论或虚构引文与撤稿状态。
 
 ## 好作品
 
-### 怎么用
+### 调用流程
 
 ```bash
-# Installed path: /skills/weekly-skill
-python "/skills/weekly-skill/scripts/run.py" --input /input/case.json --task /input/task.md --out /app/output
-python "/skills/weekly-skill/scripts/validate.py" --input /input/case.json \
-  --result /app/output/result.json --report /app/output/validation.json
+SKILL_DIR=/skills/weekly-skill
+
+# 1. 运行确定性增量追踪、Crossref/EuropePMC/出版社响应解包、引文图与候选筛选
+python -B "$SKILL_DIR/scripts/run.py" \
+  --input /input/case.json \
+  --task /input/task.md \
+  --out /app/output \
+  --work /app/work
+
+# 2. 状态幂等回放（可选）或受保护的 Agent 筛选依据补充（可选 --enrich）
+python -B "$SKILL_DIR/scripts/run.py" \
+  --input /input/case.json \
+  --task /input/task.md \
+  --out /app/output \
+  --work /app/work \
+  --state /app/work/delivery_state.json
+
+# 3. 独立结构与证据溯源校验
+python -B "$SKILL_DIR/scripts/validate.py" \
+  --input /input/case.json \
+  --result /app/output/result.json \
+  --report /app/output/validation.json
 ```
 
-需要避免重复推送时，把上一次结果作为只读状态传入：
+### 核心架构与分工
 
-```bash
-python "/skills/weekly-skill/scripts/run.py" --input /input/case.json --task /input/task.md \
-  --out /app/output --state /app/work/delivery_state.json
-```
-
-### 关键流程
-
-1. **订阅与快照适配**：读取 `subscription`、`window`、`previous_snapshot` 和
-   `current_snapshot`；也支持 `snapshots` 对、`previous_records`/`current_records`、
-   两个顶层列表或带 `snapshot` 标签的单列表。快照哈希写入结果，保证可回放。
-2. **稳定身份**：每条记录生成 DOI/arXiv/PMID/标题+作者+年份键；聚类优先
-   arXiv 根（预印本→正式版不换 key）、最早 DOI、PMID、标题哈希。跨快照模糊匹配要求
-   标题相似度 ≥0.95、第一作者一致、年份差 ≤2；同一快照内不做纯标题模糊合并。
-   标题 fallback 遇到同类型持久标识冲突时不合并；标题形式的显式关系只在目标唯一时连接，
-   多重匹配保持分离，避免把不同论文传递合并。
-3. **变更判定**：签名由标题、DOI、arXiv、PMID、版本、状态、摘要哈希、期刊、类型组成，
-   不含日期。分类为 `new`/`updated`/`retracted`/`unchanged`/`absent`；
-   `updated` 再分 `preprint_to_published`、`new_version`、`correction_or_erratum`、
-   `metadata_update`。
-4. **时间窗**：半开区间 `[start,end)`，支持 IANA 时区；naive 时间按窗口时区解释，
-   带 `Z`/偏移的时间先转换再比较。窗口原值与 ISO 偏移同时保留。
-5. **误报压制**：`newly_indexed_old` 必须同时满足发表日严格早于窗口起点、真实
-   entry/index 日期在窗内；未来发表不算旧文献，`updated_at` 不冒充入库日期。默认不提醒；
-   无日期、窗口外、已投递、冷却期内、超出预算都有独立 reason。撤稿为 critical，优先排序。
-6. **版本链与回放**：`version_chains` 记录 preprint→published→correction/retraction
-   的角色、日期与跳转；每个 change 带 `key_derivation`、前后签名、快照索引和
-   `alert_id`（确定性哈希）。结构化 evidence 逐条保留记录 id、来源/URL、标识符、
-   原始字段名和 raw/parsed 日期，validator 独立对照输入。
-7. **失败与幂等**：只有 previous 而 current 缺失时为 `partial`，明确列入 `missing`；
-   显式空 current 与缺失 current 分开。非法窗口不发送提醒但仍是可校验的 partial 输出。
-   同一输入重复运行得到相同 changes、alert ids、计数与 artifact 字节；
-   `--state` 只读，不会二次推送。
-
-### 适用条件
-
-适用于"已有前后两次快照或一个窗口快照，需要产出增量清单和提醒"的场景。不适用于
-实时抓取、定时调度、全文阅读、相关性排序或覆盖率评估。
+1. **多源响应与本地增量状态解包（`scripts/run.py`）**：原生适配扁平快照、`local_import_states` / `import_states`、外部文件快照，以及真实 **Crossref**（`message.items`、`date-parts` / `date-time`、`container-title`、`relation.is-preprint-of`、`update-to`、`reference`）、**EuropePMC**（`resultList.result`、`firstIndexDate`、`firstPublicationDate`、`authorList`、`journalInfo`、`pubTypeList`）与出版社响应；同时盘点输入目录中的本地科研文档（记录 SHA-256 与头部标题/DOI 定位，不伪造未读全文）。
+2. **稳定身份与版本链**：按 `arXiv 预印本根 > 最早 DOI > PMID > 归一化标题+第一作者+年份哈希` 生成跨快照稳定 `work_key`；同一快照内禁止纯标题模糊合并，持久标识符冲突时强制保持独立，标题关系仅在唯一目标簇时连接。
+3. **严格变更分类与晚入库旧文献过滤**：内容签名排除入库时间戳，精确区分 `new`（`new_publication` / `newly_indexed_old`）、`updated`（`preprint_to_published` / `new_version` / `correction_or_erratum` / `metadata_update`）、`retracted`、`unchanged` 与 `absent`。撤稿判定同时支持状态字段、Crossref `update-to` 与撤稿声明边界（避免把医学术语如“clot retraction”误判为撤稿）。
+4. **候选相关性排序、保留引文图与统一契约交付**：围绕 `research_question` 与 `subscription.queries` 输出带相关性得分、元数据完整度与筛选理由的 `candidates.csv` 及 `result["candidates"]`；从输入图文件与 Crossref `reference` 字段提取 `reference_graph`；完整输出统一外层字段（`case_id`、`result`、`evidence`、`status`、`uncertainties`）并原样保留、非空填充 `output_contract`。
+5. **独立校验（`scripts/validate.py`）**：独立重读输入，逐条核对所有输入记录 100% 无重无漏覆盖、计数恒等、`absent != retracted`、原始与解析后时区时间戳溯源、无虚构 DOI 及全部产物 SHA-256 哈希。
 
 ## 好效果
 
-**没有运行平台正式三案例，因此不报告任何官方分数，也不声称相对基础 Agent 的分数增益。**
-平台会用固定案例与白板生成对照；本提交不冒充该对照。
+**未在本地运行平台正式案例，不编造或声称任何官方基准分数或相对增益。** 正式对照由平台固定案例与白板完成。
 
-已实际完成的本地合成自测（`scripts/selftest.py`，明确标注
-`SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER`）：
+本地合成端到端自测 `python -B scripts/selftest.py`（均标注 `SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER`）全部通过（`SELF-TEST PASS`）：
 
-| 检查 | 实际结果 |
+| 验证项 | 实测结果 |
 |---|---|
-| 端到端自测 | `SELF-TEST PASS` |
-| 5 条 previous + 11 条 current | 6 new、2 updated、1 retracted、1 unchanged、1 absent |
-| 版本链 | `arxiv:2401.00001` 正确标 `preprint_to_published`；另生成 `new_version` 与 `retraction` 链 |
-| 撤稿 vs 消失 | 显式撤稿判 `retracted`；只在 previous 出现的论文判 `absent`，不误报撤稿 |
-| 时区边界 | `2026-02-28T16:30Z` → `2026-03-01T00:30+08:00` 在窗内；`2026-03-31T16:00Z` → `2026-04-01T00:00+08:00` 恰在排他末端，判窗外 |
-| 晚入库旧文献 | `2025-12-01` 发表、`2026-03-18` 入库 → `newly_indexed_old`，默认压制 |
-| 无日期记录 | `missing_event_date` 压制，不硬塞进窗口 |
-| 提醒数量 | 5 条 to_send（retraction 为 critical 且排第一），4 条 suppressed，reason 可机读 |
-| 预算 | `max_alerts_per_window=2` → 2 条发送，其余 `budget_exceeded` |
-| 冷却期 | 同 work 7 天内已有提醒 → `cooldown` 压制 |
-| 状态回放 | 用第一次 `result.json` 作 `--state` → 0 条新提醒，5 条 `already_delivered` |
-| 重复运行 | changes、alert ids、计数完全一致 |
-| 独立校验 | `validate.py` → `ok: true`，0 errors，0 warnings |
-| 日期语义 | 窗后发表 → `new_publication`；真实 added_at 在窗内、updated_at 在窗外且早已发表 → `newly_indexed_old` |
-| 去重边界 | 唯一标题关系连接 preprint→published；一对多标题关系不合并；同标题但 DOI 冲突保持不同 work |
-| 来源证据 | 每个 change 的 evidence 精确覆盖成员；保留 source/URL、原始 `2026-02-28T16:30:00Z` 与解析后 `+08:00` 日期，validator 通过 |
-| current 失败状态 | current 键缺失 → `partial` + `missing=current snapshot`；显式 `current_snapshot=[]` → 与缺失区分 |
-| 非法窗口 | `status=partial`、`window.valid=false`、0 条发送，独立 validator 仍通过结构校验 |
-| 空快照 | `status: empty`，不补造记录 |
-| 缺失输入 | `status: error`，写明路径 |
-| 中文/UTF-8 | 日期与 JSON 输出均为 UTF-8 |
+| 基础增量套件（5 previous + 11 current） | 精确产出 6 `new`、2 `updated`、1 `retracted`、1 `unchanged`、1 `absent`；5 条发送提醒、4 条按机读原因压制 |
+| 时区半开区间 `[start, end)` | `2026-02-28T16:30Z` 正确换算至 `+08:00` 落入 3 月窗口；`2026-03-31T16:00Z` 恰处排他右端点被排除 |
+| 晚入库旧文献与日期语义 | 发表日早于窗口起点且真实入库日在窗内判 `newly_indexed_old`；窗后发表与 `updated_at` 不误判 |
+| Crossref + EuropePMC 多源套件 | 原生解析 `message.items`、`resultList.result`、`date-parts`、`relation.is-preprint-of` 预印本转正、`update-to` 撤稿，且标题含“Clot retraction”在未撤稿前不被误判为撤稿 |
+| 保留引文图与本地文档盘点 | 从记录 `reference` 提取引文边与核心被引节点，盘点本地科学文档哈希与 DOI，非空填充全部 `output_contract` 键 |
+| 幂等回放、预算、冷却期与异常状态 | `--state` 二次运行 0 重复推送；缺失 `current_snapshot` 判 `partial` 并与显式空列表 `[]` 严格区分；非法窗口安全降级 `partial` 且 0 误推；`validate.py` 全部 `ok: true`（0 errors） |
 
-这些是工程可复现结果，不是平台评分。正式对照应由平台按题面生成。
-
-## 文件与复现
-
-- `SKILL.md`：用途、输入输出、工作流、判定规则、失败处理、限制
-- `scripts/run.py`：增量引擎（Python 3.10+，仅标准库）
-- `scripts/validate.py`：独立结构校验
-- `scripts/selftest.py`：合成端到端测试
-- `references/method.md`、`output-contract.md`、`failure-modes.md`
-- `examples/mini_case.json`、`expected.md`（合成，明确标注）
-
-版本 1.1.0。不含账号、令牌、API Key；不依赖作者个人文件或手工步骤。
+**已知限制**：本 Skill 不发起任何实时网络请求或定时外部抓取；缺失外部数据时仅能揭示索引滞后与字段缺失而不能跨网补齐；未提供的全文内容与引文关系保持缺失，绝不猜测或补造。
 
 公开作品链接已写入 `GITHUB_URL.txt`：https://github.com/jiang123asad/bohr-product-2026-12/tree/main/submission/search/challenge-1e85736f

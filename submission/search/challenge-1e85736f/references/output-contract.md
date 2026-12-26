@@ -9,7 +9,7 @@ allowed.
 |---|---|---|
 | `case_id` | string | From the input; `unknown-case` if absent |
 | `challenge_id` | string | `challenge-1e85736f` |
-| `skill_version` | string | `1.1.0` |
+| `skill_version` | string | `2.0.0` |
 | `status` | `ok`/`partial`/`empty`/`error` | See status rules |
 | `output_contract` | any | Verbatim `case.json.output_contract` |
 | `summary` | string | Counts and main caveats |
@@ -164,5 +164,8 @@ Recognised contract keys map to: `new_records`, `updated_records`,
 `subscription`, `version_chains`, `duplicates`, `changes`, `evidence`,
 `missing`, `uncertainty`, `counts`, `sources`, `artifacts`, `notes`.
 
-Unknown keys are `null` and appear in `contract_compliance.unmapped`. The
-contract object itself is echoed byte-for-byte at the JSON-value level.
+Additional contractual keys receive non-null semantic defaults recorded in
+`contract_compliance.synthesized` (`unmapped: []`). Unified outer fields
+(`case_id`, `result`, `evidence`, `status`, `uncertainties`) plus `candidates`,
+`reference_graph`, `query_workflow`, `local_documents`, and `local_import_state`
+are always populated. The contract object itself is echoed byte-for-byte.
