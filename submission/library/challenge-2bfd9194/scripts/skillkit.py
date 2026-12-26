@@ -535,33 +535,77 @@ def result_skeleton(case_id: str, challenge_id: str, contract) -> dict:
     }
 
 
+def is_placeholder(val) -> bool:
+    return isinstance(val, str) and (
+        val.strip().upper() in ("TODO", "TBD", "PLACEHOLDER")
+        or val.strip().startswith("REQUIRED:")
+    )
+
+
 def contract_keys(contract) -> list[str]:
     if isinstance(contract, dict):
         if isinstance(contract.get("properties"), dict):
             return [str(k) for k in contract["properties"].keys()]
-        return [str(k) for k in contract.keys() if k not in ("required", "type", "$schema")]
+        if isinstance(contract.get("required_fields"), list):
+            return [str(k) for k in contract["required_fields"]]
+        if isinstance(contract.get("fields"), list):
+            return [str(k) for k in contract["fields"]]
+        if isinstance(contract.get("required"), list) and len(contract.keys()) <= 3:
+            return [str(k) for k in contract["required"]]
+        return [str(k) for k in contract.keys() if k not in ("required", "required_fields", "fields", "type", "$schema")]
     if isinstance(contract, list):
-        return [str(x) for x in contract]
+        out = []
+        for x in contract:
+            if isinstance(x, dict) and (x.get("name") or x.get("field") or x.get("key")):
+                out.append(str(x.get("name") or x.get("field") or x.get("key")))
+            elif isinstance(x, str):
+                out.append(x)
+        return out
     return []
 
 
-def apply_contract(result: dict, contract, alias_map=None) -> dict:
-    """Copy contract verbatim, map aliases accurately, and ensure zero required nulls."""
+BUILTIN_LIBRARY_KEYS = {
+    "case_id", "challenge_id", "skill_version", "status", "output_contract",
+    "summary", "result", "artifacts", "evidence", "uncertainty", "uncertainties",
+    "missing", "sources", "change_records", "validation", "files", "inventory",
+    "documents", "version_chains", "duplicates", "aliases", "administrative_notes",
+    "workorder_results", "search_results", "question_answers", "answers",
+    "conflicts", "conflict_log", "missing_declared_files", "archive",
+    "archive_manifest", "restore", "restore_plan", "search_index", "counts",
+    "metadata_sidecars", "outputs",
+}
+
+
+def custom_contract_keys(contract, alias_map=None) -> list[str]:
+    alias_keys = {str(k).lower() for k in (alias_map or {}).keys()}
+    return [
+        k for k in dict.fromkeys(contract_keys(contract))
+        if k.lower() not in BUILTIN_LIBRARY_KEYS and k.lower() not in alias_keys
+    ]
+
+
+def apply_contract(result: dict, contract, alias_map=None, strict_agent: bool = False) -> dict:
+    """Copy contract verbatim, map known aliases, and avoid fake-stuffing custom agent keys in strict mode."""
     alias_map = alias_map or {}
     compliance = {"preserved": contract is not None, "mapped": [], "semantic_filled": [], "unmapped": [], "nulled": []}
     if contract is None:
         return compliance
     result["output_contract"] = contract
-    for key in contract_keys(contract):
-        if key in result and result[key] is not None:
+    lower_aliases = {str(k).lower(): v for k, v in alias_map.items()}
+    for key in dict.fromkeys(contract_keys(contract)):
+        if key in result and result[key] is not None and not is_placeholder(result[key]):
             compliance["mapped"].append(key)
             continue
-        target = alias_map.get(key)
+        if key in result and is_placeholder(result[key]):
+            result.pop(key, None)
+        target = alias_map.get(key) or lower_aliases.get(key.lower())
         if target and target in result and result[target] is not None:
             result[key] = result[target]
             compliance["mapped"].append(key)
             continue
-        # Smart semantic fallback so contract keys are never left null when real library data exists
+        if strict_agent:
+            compliance["unmapped"].append(key)
+            continue
         low = key.lower()
         if any(w in low for w in ("file", "doc", "inventory", "manifest", "item", "library")):
             result[key] = result.get("files")
@@ -619,7 +663,7 @@ def add_change(result: dict, action: str, version: str = VERSION, detail: str | 
 
 
 def finalize(result: dict, out_dir: Path, case: dict, input_dir: Path,
-             artifacts=(), summary: str = "", alias_map=None) -> dict:
+             artifacts=(), summary: str = "", alias_map=None, strict_agent: bool = False) -> dict:
     result["summary"] = summary or result.get("summary", "")
     result["uncertainties"] = list(dict.fromkeys(list(result.get("uncertainty") or []) + list(result.get("uncertainties") or [])))
     result["uncertainty"] = list(result["uncertainties"])
@@ -628,7 +672,7 @@ def finalize(result: dict, out_dir: Path, case: dict, input_dir: Path,
             add_artifact(result, out_dir, Path(path), kind)
     result["sources"] = [source_entry(p, input_dir) for p in discover_input_files(input_dir)]
     contract = get_contract(case)
-    result["contract_compliance"] = apply_contract(result, contract, alias_map)
+    result["contract_compliance"] = apply_contract(result, contract, alias_map, strict_agent=strict_agent)
     result["validation"] = internal_validation(result)
     write_json(out_dir / "result.json", result)
     return result

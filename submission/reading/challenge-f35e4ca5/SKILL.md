@@ -3,7 +3,7 @@ name: scientific-figure-interpreter
 description: "Interpret a supplied scientific figure image (PNG/JPEG/TIFF or PDF page) and all original tables across the paper: measure panels, plot frames, axes, units, scales, legends, and colour series (with optional Tesseract TSV bounding-box OCR and agent visual transcription), bind caption statistics, reconcile mismatched domain/chart-type labels against actual materials, explicitly register unprovided-pixel figure mentions as gaps without fabricating data, and separate visible, reported, and inferred claims. Triggers: 科研图表解析, 读图, 坐标轴与单位, 图例与系列, 多子图, 曲线数字化, 原表提取, figure interpretation, chart digitisation."
 ---
 
-# Scientific figure and original-table interpreter
+# Scientific Figure & Original-Table Interpreter (v3.0 Zero-Clobber)
 
 Reads the **actual supplied figure image(s)** and **all original tables** across the supplied paper/files, measures panel & plot-frame geometry and colour series, runs optional Tesseract TSV bounding-box OCR, binds verbatim caption statistics, reconciles domain/chart-type labels against actual materials, and enforces strict epistemic separation:
 
@@ -19,9 +19,11 @@ Reads the **actual supplied figure image(s)** and **all original tables** across
   - `result.json` (unified outer fields `case_id`, `result`, `evidence`, `status`, `uncertainties` + `label_reconciliation`, `figures`, `tables`, `unprovided_figures`, `statistics`, `observations`, `visible_observations`, `reported_observations`, `inferred_observations`, and 100% of `output_contract` fields)
   - `figures.json`, `observations.json`, `panels.csv`, `tables.csv`, `figure-report.md`, `validation.json`
 
-## Mandatory 3-Step Execution Workflow
+## Mandatory 3-Step Zero-Clobber Execution Workflow
 
-### Step 1 — Image Measurement, Full-Paper Table Extraction & Gap Inventory
+### Step 1 — Non-Destructive Image Measurement, Full-Paper Table Extraction & Gap Inventory (`--stage intake`)
+
+Run `--stage intake` first. It measures image dimensions, panels, plot frames, and colour series, crops per-panel PNGs into `/app/work/panels/`, runs 2x upscaled + rotated-Y-axis Tesseract TSV OCR (when installed), extracts **all** original tables across CSV/TSV/XLSX/JSON/MD and **every page** of any supplied PDF (including three-line `booktabs` tables), collects all Results/Discussion figure/table paragraphs and unprovided-pixel figure gaps, and writes `/app/work/briefing.md` + `/app/work/enrichment_template.json` **without prematurely writing `/app/output/result.json`**:
 
 ```bash
 SKILL_DIR=/skills/weekly-skill
@@ -30,45 +32,56 @@ python -B "$SKILL_DIR/scripts/run.py" \
   --task /input/task.md \
   --out /app/output \
   --work /app/work \
-  --stage prepare
+  --stage intake
 ```
 
-This measures image dimensions/panels/frames/colour series, runs `tesseract --psm 11 tsv` if installed, extracts **all** original tables across CSV/TSV/XLSX/JSON/MD and **every page** of any supplied PDF, reconciles domain/chart-type labels against actual materials, identifies unprovided-pixel figure captions as gaps, writes `/app/output/result.json`, and generates `/app/work/briefing.md`.
+### Step 2 — Visual/Caption/Table Inspection & Unified `enrichment.json` Authoring
 
-### Step 2 — Visual/Caption Inspection, `figure_notes.json` & Contract Enrichment
-
-Read `/app/work/briefing.md` (and inspect the supplied image / PDF text / extracted tables).
-1. Write `/app/work/figure_notes.json` to supply verified axis labels, units (`mV` vs `V`, `log` vs `linear`), tick ranges, legend entries, and anchored visual observations (every item MUST carry a `bbox`, `page`, `region`, or `char_span` locator; only include `calibration` when exact axis tick pixel limits `plot_bbox`, `xlim`, `ylim` are verified!):
+1. Read `/app/work/briefing.md` completely (and inspect the supplied image / `/app/work/panels/*.png` / PDF text / extracted original tables).
+2. Author `/app/work/enrichment.json` (starting from `/app/work/enrichment_template.json`) supplying:
+   - Verified per-panel `panel_label`, `chart_type`, `x_title`, `x_unit` (`mV` vs `V`, `%`, `μm`), `scale_x` (`linear` vs `log10`), `y_title`, `y_unit`, `scale_y`, `legend_entries`, and directly observed `visual_trends`;
+   - Anchored `observations` separating `visible`, `reported_in_caption`, and `inferred` (every item in `observations` MUST carry a `bbox`, `page`, `region`, or `char_span` locator; only include `calibration` when exact axis tick pixel limits `plot_bbox`, `xlim`, `ylim` are verified!);
+   - `table_comparisons` reconciling visible figure trends with the extracted original tables and Results paragraphs;
+   - `scientific_interpretation` and 100% of custom `output_contract` fields in `contract_fields` (keeping unprovided-pixel figures explicitly listed as gaps, never inventing values!):
    ```json
    {
-     "axes": [
-       {"panel": 1, "axis": "x", "label": "Time", "unit": "s", "scale": "linear", "evidence_type": "visible", "bbox": [120, 520, 740, 560]},
-       {"panel": 1, "axis": "y", "label": "Potential", "unit": "mV", "scale": "linear", "evidence_type": "visible", "bbox": [40, 60, 115, 515]}
-     ],
-     "legend": [
-       {"panel": 1, "entry": "Control", "color": "#1f77b4", "evidence_type": "visible", "bbox": [560, 60, 730, 130]}
+     "summary": "Parsed 2-panel figure, verified axes/units/legend and caption statistics, extracted all original tables, and logged unprovided Figure 2/3 pixel gaps without fabrication.",
+     "panels": [
+       {
+         "panel": 1,
+         "panel_label": "a",
+         "chart_type": "line_curve",
+         "x_title": "Time",
+         "x_unit": "s",
+         "scale_x": "linear",
+         "y_title": "Potential",
+         "y_unit": "mV",
+         "scale_y": "linear",
+         "legend_entries": ["Control (#1f77b4)", "Treated (#d62728)"],
+         "visual_trends": ["Treated curve (#d62728) decays below Control (#1f77b4) after t = 2 s."]
+       }
      ],
      "observations": [
-       {"panel": 1, "statement": "Treated series (#d62728) decreases monotonically relative to control (#1f77b4).", "evidence_type": "visible", "bbox": [120, 60, 740, 515]}
-     ]
-   }
-   ```
-2. Write `/app/work/enrichment.json` to populate `scientific_interpretation` and any case-specific `output_contract` fields (keeping unprovided-pixel figures explicitly listed as gaps, never inventing values!):
-   ```json
-   {
-     "scientific_interpretation": {},
+       {"panel": 1, "statement": "Caption reports n = 12, mean ± SD, p = 0.02 (Mann–Whitney test).", "evidence_type": "reported_in_caption", "page": 3, "region": "figure_caption"}
+     ],
+     "table_comparisons": [
+       {"table_id": "table-01", "comparison": "Table 1 mean peak values (1.02 vs 0.61 mV) corroborate Panel 1 & 2 visual reduction."}
+     ],
+     "scientific_interpretation": {
+       "main_finding": "Treated group shows a statistically significant reduction (0.61 vs 1.02 mV, p = 0.02) consistent across Figure 1 and Table 1.",
+       "limitations_and_gaps": "Other figures cited in text without supplied image files remain registered as unprovided-pixel gaps."
+     },
      "contract_fields": {},
      "uncertainties": []
    }
    ```
-3. Finalize and merge:
+3. Finalize and build all synchronized deliverables (`/app/output/result.json`, `figures.json`, `observations.json`, `panels.csv`, `tables.csv`, `figure-report.md`):
    ```bash
    python -B "$SKILL_DIR/scripts/run.py" \
      --input /input \
      --task /input/task.md \
      --out /app/output \
      --work /app/work \
-     --notes /app/work/figure_notes.json \
      --enrich /app/work/enrichment.json \
      --stage finalize
    ```

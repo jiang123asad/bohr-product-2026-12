@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import core  # noqa: E402
 
 CHALLENGE_ID = "product-arena-07-865de7e4"
-SKILL_VERSION = "2.0.0"
+SKILL_VERSION = "3.0.0"
 DEFAULT_CLASS = "article"
 ENGINE_ORDER = ["pdflatex", "xelatex", "lualatex", "latexmk"]
 CJK_ENGINE_ORDER = ["xelatex", "lualatex", "pdflatex", "latexmk"]
@@ -277,11 +277,14 @@ def unescaped_ampersands(tex: str) -> list[dict]:
     clean = strip_comments(tex)
     protected = re.compile(
         r"\\begin\{(tabular\*?|tabularx|tabulary|longtable|array|align\*?|aligned|alignat\*?|"
-        r"gather\*?|split|matrix|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|smallmatrix|cases|"
+        r"flalign\*?|gather\*?|split|matrix|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|smallmatrix|cases|"
+        r"IEEEeqnarray\*?|darray|subarray|thebibliography|"
         r"verbatim|lstlisting|minted|tikzpicture)\}.*?\\end\{\1\}",
         re.DOTALL,
     )
     spans = [(m.start(), m.end()) for m in protected.finditer(clean)]
+    for mm in re.finditer(r"\\\[.*?\\\]|(?<!\\)\$\$.*?(?<!\\)\$\$|(?<!\\)\$(?:\\.|[^$\\])+(?<!\\)\$", clean, re.DOTALL):
+        spans.append((mm.start(), mm.end()))
     # Also protect \url{...} and \href{...}{...}
     for um in re.finditer(r"\\(?:url|href)\{[^}]*\}", clean):
         spans.append((um.start(), um.end()))
@@ -817,18 +820,70 @@ def audit_fact_fidelity(source_text: str, final_tex: str) -> dict:
     }
 
 
-def fill_all_contract_keys(result: dict, contract: Any) -> None:
+def _is_placeholder(val: Any) -> bool:
+    return isinstance(val, str) and (
+        val.strip().upper() in ("TODO", "TBD", "PLACEHOLDER")
+        or val.strip().startswith("REQUIRED:")
+    )
+
+
+BUILTIN_LATEX_CONTRACT = {
+    "case_id", "challenge_id", "output_contract", "result", "evidence", "status",
+    "uncertainties", "uncertainty", "main_tex", "latex", "tex", "compilation",
+    "compile_report", "static_checks", "preamble", "changes", "fidelity_audit",
+    "fact_source_mapping", "fact_mapping", "preview_images", "missing", "summary",
+    "artifacts", "sources",
+}
+
+
+def custom_contract_keys(contract: Any) -> list[str]:
+    if contract is None:
+        return []
+    names = list(dict.fromkeys(core._contract_field_names(contract)))
+    return [n for n in names if n.lower() not in BUILTIN_LATEX_CONTRACT]
+
+
+def fill_all_contract_keys(result: dict, contract: Any, strict_agent: bool = False) -> None:
     result["output_contract"] = contract
     if contract is None:
         result["contract_compliance"] = {"has_contract": False, "filled": [], "unmapped": [], "null_keys": []}
         return
     names = list(dict.fromkeys(core._contract_field_names(contract)))
-    filled = []
+    exact_map = {
+        "main_tex": result.get("main_tex"),
+        "latex": result.get("main_tex"),
+        "tex": result.get("main_tex"),
+        "compilation": result.get("compilation"),
+        "compile_report": result.get("compilation"),
+        "static_checks": result.get("static_checks"),
+        "preamble": result.get("preamble"),
+        "changes": result.get("changes"),
+        "fidelity_audit": result.get("fidelity_audit"),
+        "fact_source_mapping": result.get("fact_source_mapping") or result.get("evidence"),
+        "fact_mapping": result.get("fact_source_mapping") or result.get("evidence"),
+        "evidence": result.get("evidence"),
+        "uncertainties": result.get("uncertainties"),
+        "uncertainty": result.get("uncertainties"),
+        "missing": result.get("missing"),
+        "summary": result.get("summary"),
+        "result": result.get("result"),
+        "status": result.get("status"),
+    }
+    filled, unmapped = [], []
     for name in names:
-        if name in result and result[name] is not None:
+        if name in result and result[name] is not None and not _is_placeholder(result[name]):
             filled.append(name)
             continue
+        if name in result and _is_placeholder(result[name]):
+            result.pop(name, None)
         low = name.lower()
+        if low in exact_map and exact_map[low] is not None:
+            result[name] = exact_map[low]
+            filled.append(name)
+            continue
+        if strict_agent:
+            unmapped.append(name)
+            continue
         if any(w in low for w in ("tex", "latex", "source", "manuscript", "draft")):
             result[name] = result.get("main_tex")
         elif any(w in low for w in ("compil", "build", "log", "pdf")):
@@ -850,7 +905,7 @@ def fill_all_contract_keys(result: dict, contract: Any) -> None:
         else:
             result[name] = result.get("result")
         filled.append(name)
-    result["contract_compliance"] = {"has_contract": True, "filled": filled, "unmapped": [], "null_keys": []}
+    result["contract_compliance"] = {"has_contract": True, "filled": filled, "unmapped": unmapped, "null_keys": []}
 
 
 def write_briefing(work_dir: Path, case_id: str, case: dict, task_text: str,
@@ -859,6 +914,7 @@ def write_briefing(work_dir: Path, case_id: str, case: dict, task_text: str,
     comp = result.get("compilation") or {}
     static = result.get("static_checks") or {}
     contract = case.get("output_contract")
+    custom_keys = custom_contract_keys(contract)
     lines = [
         f"# LaTeX Authoring & Compilation Briefing — `{case_id}`",
         "",
@@ -867,8 +923,14 @@ def write_briefing(work_dir: Path, case_id: str, case: dict, task_text: str,
         f"- `output_contract`: `{json.dumps(contract, ensure_ascii=False) if contract is not None else 'standard LaTeX deliverables + outer fields'}`",
         "",
     ]
+    if custom_keys:
+        lines.extend([
+            "## Custom `output_contract` Keys Required in `contract_fields`",
+            *[f"- `{ck}`" for ck in custom_keys],
+            "",
+        ])
     if task_text:
-        lines.extend(["## Task Requirements (`/input/task.md`)", "```text", task_text[:4000], "```", ""])
+        lines.extend(["## Task Requirements (`/input/task.md`)", "```text", task_text[:6000], "```", ""])
     if comp.get("errors") or comp.get("warnings"):
         lines.append("## Compiler Diagnostics")
         for e in (comp.get("errors") or [])[:25]:
@@ -878,17 +940,28 @@ def write_briefing(work_dir: Path, case_id: str, case: dict, task_text: str,
         lines.append("")
     if static.get("citations", {}).get("bib_keys"):
         lines.append(f"## Available `.bib` Citation Keys ({len(static['citations']['bib_keys'])})")
-        lines.append(", ".join(f"`{k}`" for k in static["citations"]["bib_keys"][:60]))
+        lines.append(", ".join(f"`{k}`" for k in static["citations"]["bib_keys"][:80]))
         lines.append("")
-    lines.append("## Discovered Input Materials")
+    lines.append("## Discovered Input Materials & Source Excerpts")
     for d in docs[:20]:
-        lines.append(f"- `{d.name}` (`{d.kind}`, {len(d.text)} chars, sha256=`{(d.sha256 or '')[:12]}`)")
+        lines.append(f"### `{d.name}` (`{d.kind}`, {len(d.text)} chars, sha256=`{(d.sha256 or '')[:12]}`)")
+        if d.text.strip():
+            lines.append("```text")
+            lines.append(d.text[:10000])
+            lines.append("```")
     lines.extend([
         "",
-        f"## Current Emitted Source (`{out_tex}`)",
-        "To revise/author LaTeX for task requirements or fix remaining compiler errors, write `/app/work/candidate_main.tex` and `/app/work/enrichment.json`, then run `run.py --tex /app/work/candidate_main.tex --enrich /app/work/enrichment.json --stage finalize`.",
+        f"## Next Action: Author/Adapt `{out_tex}` & Compile",
+        "Edit `/app/output/main.tex` directly (or pass `--tex /app/work/candidate_main.tex`) to satisfy EVERY content, formula, three-line `booktabs` table, `.bib` citation, cross-reference, and template requirement in `task.md`.",
+        "Write `/app/work/enrichment.json` (`fact_source_mapping`, `contract_fields`, `uncertainties`) and run `run.py --stage finalize`, fixing any line errors until `compilation.status == 'success'` and 0 undefined references remain.",
     ])
     core.write_text(work_dir / "briefing.md", "\n".join(lines))
+    core.jdump(work_dir / "enrichment_template.json", {
+        "summary": "",
+        "fact_source_mapping": [],
+        "contract_fields": {ck: f"REQUIRED: populate '{ck}' per output_contract & task.md" for ck in custom_keys},
+        "uncertainties": [],
+    })
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -901,7 +974,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--edits", default=None)
     ap.add_argument("--tex", default=None, help="Path to Agent-authored/repaired .tex file")
     ap.add_argument("--enrich", default=None, help="Path to Agent enrichment JSON")
-    ap.add_argument("--stage", default="auto", choices=["auto", "prepare", "finalize"])
+    ap.add_argument("--stage", default="auto", choices=["auto", "intake", "prepare", "compile", "finalize"])
     args = ap.parse_args(argv)
 
     ctx = core.read_context(args.input, args.task, args.out, args.work, args.materials)
@@ -974,11 +1047,18 @@ def main(argv: list[str] | None = None) -> int:
     original_tex = tex
     changes: list[dict] = []
 
-    # Check if Agent supplied an authored/repaired .tex file
+    # Zero-clobber .tex resolution:
+    # 1. Explicit --tex / --edits wins.
+    # 2. In compile/finalize stages, if the Agent edited /app/output/main.tex or /app/work/candidate_main.tex in place, use it!
     cand_tex_path = Path(args.tex or args.edits) if (args.tex or args.edits) else None
+    if cand_tex_path is None and args.stage in ("compile", "finalize"):
+        if (ctx["work_dir"] / "candidate_main.tex").exists():
+            cand_tex_path = ctx["work_dir"] / "candidate_main.tex"
+        elif (out / "main.tex").exists():
+            cand_tex_path = out / "main.tex"
     if cand_tex_path and cand_tex_path.exists():
         agent_tex, _ = core.read_text(cand_tex_path)
-        if agent_tex.strip():
+        if agent_tex.strip() and (args.tex or args.edits or agent_tex.strip() != original_tex.strip()):
             tex = agent_tex
             result["authoring_mode"] = "agent_authored_or_revised"
             changes.append({"kind": "agent_revision", "source": str(cand_tex_path), "reason": "applied task-specific LaTeX authoring/repair"})
@@ -1063,17 +1143,29 @@ def main(argv: list[str] | None = None) -> int:
         result["missing"].append(f"graphics file: {gfx}")
     result["missing"].extend(notes)
 
+    # Zero-clobber preservation of any fields already written by Agent to /app/output/result.json
+    existing_res = core.jload(out / "result.json") if (out / "result.json").exists() else None
+    if isinstance(existing_res, dict) and str(existing_res.get("case_id")) == str(case_id):
+        if isinstance(existing_res.get("fact_source_mapping"), list) and "fact_source_mapping" not in result:
+            result["fact_source_mapping"] = existing_res["fact_source_mapping"]
+        for ek, ev in existing_res.items():
+            if ek not in result and ev is not None:
+                result[ek] = ev
+
     # Merge optional Agent enrichment JSON
     enrich_p = Path(args.enrich) if args.enrich else (ctx["work_dir"] / "enrichment.json")
-    if (args.enrich or args.stage == "finalize") and enrich_p.exists():
+    if (args.enrich or args.stage in ("compile", "finalize") or enrich_p.exists()) and enrich_p.exists():
         eobj = core.jload(enrich_p)
         if isinstance(eobj, dict):
             if isinstance(eobj.get("fact_source_mapping"), list):
                 result["fact_source_mapping"] = eobj["fact_source_mapping"]
-            if isinstance(eobj.get("contract_fields"), dict):
-                for k, v in eobj["contract_fields"].items():
-                    if k not in ("case_id", "challenge_id", "output_contract", "compilation", "static_checks") and v is not None:
-                        result[k] = v
+            extra_cf = dict(eobj.get("contract_fields") or {}) if isinstance(eobj.get("contract_fields"), dict) else {}
+            for top_k, top_v in eobj.items():
+                if top_k not in ("summary", "fact_source_mapping", "contract_fields", "uncertainties") and top_k not in extra_cf:
+                    extra_cf[top_k] = top_v
+            for k, v in extra_cf.items():
+                if k not in ("case_id", "challenge_id", "output_contract", "compilation", "static_checks") and v is not None and not _is_placeholder(v):
+                    result[k] = v
             if isinstance(eobj.get("uncertainties"), list):
                 for u in eobj["uncertainties"]:
                     if isinstance(u, str) and u.strip():
@@ -1133,7 +1225,23 @@ def main(argv: list[str] | None = None) -> int:
 
     write_reports(ctx, result)
     write_briefing(ctx["work_dir"], case_id, case, ctx.get("task_text") or "", docs, out_tex, result)
-    jdump_result(ctx, result)
+    if args.stage == "intake":
+        core.jdump(ctx["work_dir"] / "baseline_diagnostic.json", result)
+        print(json.dumps({
+            "ok": True,
+            "stage": "intake",
+            "case_id": case_id,
+            "source_mode": result.get("source_mode"),
+            "initial_tex": str(out_tex),
+            "initial_compile_status": comp.get("status"),
+            "errors_count": len(comp.get("errors") or []),
+            "required_custom_contract_keys": custom_contract_keys(case.get("output_contract")),
+            "briefing": str(ctx["work_dir"] / "briefing.md"),
+            "template": str(ctx["work_dir"] / "enrichment_template.json"),
+            "next_step": "Author/revise /app/output/main.tex for ALL task.md requirements, write /app/work/enrichment.json, then run --stage finalize",
+        }, ensure_ascii=False))
+        return 0
+    jdump_result(ctx, result, strict_agent=(args.stage in ("compile", "finalize")))
     return 0
 
 
@@ -1169,7 +1277,7 @@ def write_reports(ctx: dict, result: dict) -> None:
     core.write_text(out / "compile_report.md", "\n".join(lines))
 
 
-def jdump_result(ctx: dict, result: dict) -> dict:
+def jdump_result(ctx: dict, result: dict, strict_agent: bool = False) -> dict:
     out = ctx["out_dir"]
     book = core.Artifacts(out)
     paths = [
@@ -1190,7 +1298,7 @@ def jdump_result(ctx: dict, result: dict) -> dict:
     result["artifacts"] = book.rows
     result["sources"] = core.source_manifest(ctx.get("docs", []))
     contract = (ctx.get("case") or {}).get("output_contract") if isinstance(ctx.get("case"), dict) else None
-    fill_all_contract_keys(result, contract)
+    fill_all_contract_keys(result, contract, strict_agent=strict_agent)
     core.jdump(out / "result.json", result)
     return result
 

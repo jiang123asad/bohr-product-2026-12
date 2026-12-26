@@ -13,7 +13,7 @@
 
 Skill 由 `SKILL.md` 与模块化确定性脚本协同构成：
 
-1. **`SKILL.md`**：定义三步执行工作流（`prepare` 全量盘点落库与工单预检索 -> 阅读 `/app/work/briefing.md` 对冲突与检索工单做语境复核并写入 `enrichment.json` -> `finalize` 非破坏性合并与 `validate.py` + `rollback_archive.py --verify` 双重独立核验）。
+1. **`SKILL.md`**：定义三步零覆盖（Zero-Clobber）执行工作流（`--stage intake` 非破坏性全量盘点、导出完整全文 `/app/work/documents_fulltext.md` 与 `/app/work/briefing.md` -> 结合正文与行政备注精修元数据/版本链、处置冲突、回答检索问答工单并写入 `enrichment.json` -> `--stage finalize` 同步重构索引清单与 `validate.py` + `rollback_archive.py --verify` 双重独立核验）。
 2. **`scripts/skillkit.py`（多格式安全抽取与契约适配层）**：集成多后端文档解析能力（PDF 依次支持 `PyMuPDF/fitz`、`pdftotext`、`pypdf`、`PyPDF2`；DOCX 解析 `word/document.xml` 与 `docProps/core.xml`；XLSX 解析共享字符串与工作表；文本支持 UTF-8/GB18030 自动解码与二进制 NUL 字节保护），并提供对无权限（`PermissionError`）文件的安全隔离与 `output_contract` 零空值精确映射。
 3. **`scripts/run.py`（入库、版本链、工单索引与归档主引擎）**：
    - **内容哈希去重与版本链重建**：精确区分字节完全一致的重复件（`sha256`）、换行规范化一致副本（`normalized_text_sha256`）与实质内容演进的版本链；支持结合文件名词干、别名映射（`aliases`）、行政版本说明（`supersedes` / `version_notes`）、时间戳与文本差异行号重建 `V001..` 版本链及逐级差异摘要。

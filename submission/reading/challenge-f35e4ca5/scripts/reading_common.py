@@ -669,10 +669,62 @@ def _now():
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
-def apply_contract(builder, contract, aliases=None):
-    """Preserve the contract verbatim, copy aliased values, and semantically populate remaining keys."""
+def is_placeholder(val):
+    return isinstance(val, str) and (
+        val.strip().upper() in ("TODO", "TBD", "PLACEHOLDER")
+        or val.strip().startswith("REQUIRED:")
+    )
+
+
+def extract_contract_keys(contract):
+    keys = []
+    if isinstance(contract, dict):
+        if isinstance(contract.get("properties"), dict):
+            keys.extend(str(k) for k in contract["properties"].keys())
+        elif isinstance(contract.get("required_fields"), list):
+            keys.extend(str(k) for k in contract["required_fields"])
+        elif isinstance(contract.get("fields"), list):
+            keys.extend(str(k) for k in contract["fields"])
+        else:
+            for k in contract:
+                if k not in ("required_fields", "fields", "required", "type", "$schema"):
+                    keys.append(str(k))
+    elif isinstance(contract, list):
+        for k in contract:
+            if isinstance(k, dict) and (k.get("name") or k.get("field") or k.get("key")):
+                keys.append(str(k.get("name") or k.get("field") or k.get("key")))
+            else:
+                keys.append(str(k))
+    return list(dict.fromkeys(keys))
+
+
+BUILTIN_FIGURE_KEYS = {
+    "case_id", "challenge_id", "skill_version", "status", "output_contract",
+    "summary", "result", "artifacts", "evidence", "uncertainty", "uncertainties",
+    "missing", "sources", "change_records", "validation", "caption",
+    "figure_caption", "caption_text", "caption_facts", "panels", "axes",
+    "legend", "statistics", "data_points", "observations", "visible_observations",
+    "reported_observations", "inferred_observations", "tables", "original_tables",
+    "table_count", "table_comparisons", "paper_mentions", "units", "unreadable",
+    "unprovided_figures", "missing_figures", "missing_figure_gaps",
+    "label_reconciliation", "figure", "figures", "figure_count",
+    "scientific_interpretation", "counts", "labels",
+}
+
+
+def custom_contract_keys(contract, aliases=None):
+    alias_low = {str(k).lower() for k in (aliases or {}).keys()}
+    return [
+        k for k in extract_contract_keys(contract)
+        if k.lower() not in BUILTIN_FIGURE_KEYS and k.lower() not in alias_low
+    ]
+
+
+def apply_contract(builder, contract, aliases=None, strict_agent=False):
+    """Preserve the contract verbatim, copy aliased values, and avoid fake-stuffing custom agent keys in strict mode."""
     result = builder.result
     aliases = aliases or {}
+    lower_aliases = {str(k).lower(): v for k, v in aliases.items()}
     result["output_contract"] = contract
     if contract is None:
         result["contract_compliance"] = {
@@ -680,31 +732,32 @@ def apply_contract(builder, contract, aliases=None):
             "note": "case.json had no output_contract",
         }
         return
-    keys = []
-    if isinstance(contract, dict):
-        if isinstance(contract.get("properties"), dict):
-            keys.extend(str(k) for k in contract["properties"].keys())
-        else:
-            for k in contract:
-                if k not in ("required_fields", "required", "type", "$schema"):
-                    keys.append(str(k))
-        schema = contract.get("required_fields") if isinstance(contract.get("required_fields"), list) else None
-        if schema:
-            keys.extend(str(k) for k in schema)
-    elif isinstance(contract, list):
-        keys.extend(str(k) for k in contract)
+    keys = extract_contract_keys(contract)
 
     mapped, unmapped, nulls = [], [], []
-    for key in dict.fromkeys(keys):
-        if key in result and result.get(key) is not None:
+    for key in keys:
+        if key in result and result.get(key) is not None and not is_placeholder(result.get(key)):
             mapped.append(key)
             continue
-        target = aliases.get(key, key)
-        if target in result and result.get(target) is not None:
+        if key in result and is_placeholder(result.get(key)):
+            result.pop(key, None)
+        target = aliases.get(key) or lower_aliases.get(key.lower(), key)
+        if target in result and result.get(target) is not None and not is_placeholder(result.get(target)):
             result[key] = result[target]
             mapped.append(key)
             continue
         low = key.lower()
+        if low in ("missing_figure_gaps", "missing_figures", "figure_gaps"):
+            result[key] = {
+                "unprovided_figures": result.get("unprovided_figures") or [],
+                "unreadable_regions": result.get("unreadable") or [],
+                "missing": result.get("missing") or [],
+            }
+            mapped.append(key)
+            continue
+        if strict_agent:
+            unmapped.append(key)
+            continue
         if any(w in low for w in ("panel", "subfig", "subplot")):
             result[key] = [p for f in (result.get("figures") or []) for p in (f.get("panels") or [])]
             mapped.append(key)

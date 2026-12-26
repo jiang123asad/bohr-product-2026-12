@@ -3,77 +3,72 @@ name: ai-feature-context-triage
 description: "Judge whether each script-flagged or Word yellow-highlighted AI-like candidate expression in a scientific manuscript is a genuine editing problem (应修改 / revise) or a functional academic expression that must be preserved (应保留 / keep), protecting definitions, method order, clinical/applicability conditions, negation scope, measurement cross-validation, ethical/proposition boundaries, and evidence limitations without rewriting the manuscript or expanding beyond the candidate list. Triggers: AI 特征判别, 语境判别, 是否构成编辑问题, 黄色高亮候选, 应修改, 应保留, contextual triage, revise or keep."
 ---
 
-# Contextual triage of script-flagged AI-like features
+# Contextual Triage of Script-Flagged AI-Like Expressions (v3.0 Zero-Clobber)
 
-Separates a formal script-pattern match from a real editing problem in scientific writing. Every assigned candidate receives a **strict binary verdict** (`应修改` / `revise` vs `应保留` / `keep`), observed surface features, contextual academic function, traceable manuscript evidence, protected elements, and a concrete handling direction — **never rewriting manuscript prose and never expanding beyond the supplied candidate anchors**.
+Separates a formal script-pattern match from a genuine editing problem in scientific writing. Every assigned candidate receives a **strict binary verdict** (`应修改` / `revise` vs `应保留` / `keep`), observed expression features, contextual academic function, traceable manuscript evidence (paragraph/section + verbatim quote), protected elements, and a concrete handling direction — **never rewriting manuscript prose and never expanding beyond the assigned candidate anchors**.
 
 ## When to use
 
-- A manuscript (including Word `.docx` with yellow-highlighted candidate anchors `<w:highlight w:val="yellow"/>`, bookmarks, comments, or a script candidate list) is supplied, and the task asks which flagged candidates constitute genuine editing problems.
-- You must protect expressions carrying formal definitions, method steps/order, clinical/applicability conditions, negation scope, multi-indicator measurement cross-validation, ethical/proposition boundaries, or evidence/conclusion limits.
-- You need unified outer output fields (`case_id`, `result`, `evidence`, `status`, `uncertainties`) and full `output_contract` compliance.
+- A manuscript (Word `.docx` with yellow-highlighted candidate anchors `<w:highlight w:val="yellow"/>`, yellow shading, bookmarks, comments, or an explicit script candidate list) is supplied alongside edit-scope/lock instructions.
+- You must evaluate each candidate in both local (`-2..+2` paragraphs) and distant global manuscript context (research proposition, study design, clinical/ecological/sociological evidence limits, ethical boundaries).
+- Do **not** use when asked to produce a rewritten manuscript draft, or when neither candidate anchors nor a manuscript exist.
 
-Do not use when:
+## Inputs & Outputs
 
-- The task asks for a rewritten manuscript draft (this Skill outputs editing triage decisions only, never replacement prose).
-- No candidate list, no highlighted anchors, and no manuscript are supplied.
+| Direction | Path | Purpose |
+|---|---|---|
+| Input | `/input/case.json` or `/input/input.json` (or `/input`) | Case ID, candidate list / Word `.docx` reference, author edit scope & lock rules, optional `output_contract` |
+| Input | `/input/task.md`, `common/task-instruction.txt`, `common/output-requirements.md` | Task instructions and unified outer field specifications |
+| Input | `/input/**/*.docx` / `materials/*` | Complete Word `.docx` manuscript with yellow-highlighted candidate anchors |
+| Work | `/app/work/briefing.md`, `/app/work/full_manuscript.md` | Complete OOXML-extracted candidate anchor table + full manuscript marked with `<<<CANDIDATE ID: ...>>>` |
+| Output | `/app/output/result.json` | Unified outer fields (`case_id`, `result`, `evidence`, `status`, `uncertainties`) + 1-to-1 `decisions`, `counts`, `scope`, `reproducibility_record`, and 100% of `output_contract` fields |
+| Output | `/app/output/decision_table.csv`, `decision_table.md`, `decisions.json`, `validation.json` | Auditable per-candidate tables and independent validation report |
 
-## Inputs
+## Mandatory 3-Step Zero-Clobber Workflow
 
-| Path | Content |
-|---|---|
-| `/input/case.json` or `/input/input.json` | case id, optional script candidate list, author edit scope, locked requirements, terminology/design notes, optional `output_contract` |
-| `/input/task.md` & `common/*` | `task.md`, `common/task-instruction.txt`, `common/output-requirements.md` |
-| `/input/**/*.docx` / `materials/` | Word `.docx` manuscript with yellow-highlighted candidate spans (`<w:highlight w:val="yellow"/>`), comments, bookmarks, or `.md`/`.txt`/`.json` materials |
+### Step 1 — Non-Destructive OOXML Forensic Intake (`--stage intake`)
 
-## Outputs
-
-All outputs are written under `/app/output`:
-
-| File | Purpose |
-|---|---|
-| `result.json` | unified outer fields (`case_id`, `result`, `evidence`, `status`, `uncertainties`) + `decisions`, `candidates`, `counts`, `reproducibility_record`, and 100% of `output_contract` fields |
-| `decision_table.csv` | 1-to-1 per-candidate table: `candidate_id`, `verdict` (`应修改`/`应保留`), `binary_verdict` (`revise`/`keep`), `observed_feature`, `context_function`, `locator`, `evidence`, `protected_elements`, `handling_direction` |
-| `decision_table.md` | human-readable contextual triage report |
-| `decisions.json` | machine-readable per-candidate decision records |
-| `validation.json` | independent structural, binary, coverage, lock, and boundary verification report |
-
-## Mandatory 3-Step Execution Workflow
-
-Run all three steps in order so deterministic Word XML anchor extraction, full-context semantic judgment, and strict boundary guards work together:
-
-### Step 1 — Forensic Anchor Extraction & Deterministic Baseline
+Run `--stage intake` first. It extracts every Word `.docx` yellow-highlighted anchor, comment, bookmark, and numbered paragraph into `/app/work/briefing.md` and `/app/work/full_manuscript.md` **without prematurely writing `/app/output/result.json`**:
 
 ```bash
 SKILL_DIR=/skills/weekly-skill
 python -B "$SKILL_DIR/scripts/run.py" \
-  --input /input/case.json \
+  --input /input \
   --task /input/task.md \
   --out /app/output \
   --work /app/work \
-  --stage prepare
+  --stage intake
 ```
 
-*(If `/input/case.json` is absent and `/input/input.json` or `/input/cases/C01/input.json` is used, pass `--input /input`.)*
+### Step 2 — Full-Manuscript Contextual Analysis & Judgment Authoring
 
-This parses Word `.docx` XML (`word/document.xml`, `word/comments.xml`, `word/styles.xml`), aligns 1-to-1 with the assigned candidate list or yellow-highlighted spans, writes an immediate valid `/app/output/result.json`, and generates `/app/work/briefing.md` plus `/app/work/enrichment_template.json`.
+Read **both** `/app/work/briefing.md` AND `/app/work/full_manuscript.md` completely (do not judge from isolated snippets—distant sections establish the research proposition, observational vs. interventional design, clinical subgroups, and ethical constraints!).
 
-### Step 2 — Full-Context Judgment & Contract Enrichment
-
-Read `/app/work/briefing.md` (and `common/task-instruction.txt` / `common/output-requirements.md` if listed). Inspect every candidate in its local (`-2..+2` paragraphs) and global manuscript context (research proposition, study design, observational vs interventional evidence, clinical/ethical boundaries, and author locks). Write `/app/work/enrichment.json`:
+Write `/app/work/enrichment.json` covering **every** assigned `candidate_id` 1-to-1 with genuine contextual reasoning:
 
 ```json
 {
+  "summary": "对本案例全部候选完成结合全文研究设计与论证边界的二元语境判别，严格保护关键定义、方法顺序与证据限定，不输出改写稿。",
   "decisions": [
     {
       "candidate_id": "C01-1",
       "verdict": "应保留",
       "binary_verdict": "keep",
-      "observed_features": ["“非X而Y”对比否定句式"],
+      "observed_features": ["“并非…而是…”对比否定结构"],
       "context_function": "界定临床适用人群与否定排除范围",
-      "evidence": "见 P004（2. 临床证据边界）所在句及后文亚组限制，该对比排除重症禁忌人群，并非空泛修辞。",
-      "protected_elements": ["临床适用人群边界", "否定排除范围"],
-      "handling_direction": "应予完整保留；必须保护其中的临床适用条件与排除边界，不得删改或弱化。"
+      "evidence": "定位 P004（2. 临床适用边界）：原句“并非适用于全部重症患者，而是仅限于血流动力学稳定亚组”与后文排除标准直接呼应，承担核心适应证限定。",
+      "protected_elements": ["临床适用亚组条件", "否定排除范围"],
+      "handling_direction": "完整保留原表达；必须保护其中的否定排除范围与亚组限定条件，不得删减或改写为无条件结论。"
+    },
+    {
+      "candidate_id": "C01-2",
+      "verdict": "应修改",
+      "binary_verdict": "revise",
+      "observed_features": ["段首“值得注意的是，”元话语套话及空泛程度并列"],
+      "context_function": "无增量信息的起首包装，不承担因果、定义或范围限定",
+      "evidence": "定位 P006（3. 讨论）：句首“值得注意的是”删去后不影响其后随机对照试验效应量与随访时长命题。",
+      "protected_elements": ["样本量与随访期数值", "原始对照方向"],
+      "handling_direction": "建议删去无信息套话起首并收紧空泛修饰；处理时必须完整保留句中的效应量数值、随访时间及适用条件，不改写科学主张。"
     }
   ],
   "contract_fields": {},
@@ -81,11 +76,11 @@ Read `/app/work/briefing.md` (and `common/task-instruction.txt` / `common/output
 }
 ```
 
-Then merge and guard-check:
+Then build all synchronized deliverables (`/app/output/result.json`, `decision_table.csv`, `decision_table.md`, `decisions.json`) via `--stage finalize`:
 
 ```bash
 python -B "$SKILL_DIR/scripts/run.py" \
-  --input /input/case.json \
+  --input /input \
   --task /input/task.md \
   --out /app/output \
   --work /app/work \
@@ -97,34 +92,38 @@ python -B "$SKILL_DIR/scripts/run.py" \
 
 ```bash
 python -B "$SKILL_DIR/scripts/validate.py" \
-  --input /input/case.json \
+  --input /input \
   --result /app/output/result.json \
   --report /app/output/validation.json
 ```
 
-`validate.py` exits `0` only when every assigned `candidate_id` appears exactly once, every verdict is strictly binary (`应修改`/`revise` or `应保留`/`keep`), no rewrite exists, and all unified outer fields + `output_contract` fields are populated.
+Fix any reported error and re-run until `ok: true` with `0` errors.
 
-## Contextual Decision Rubric & Severe-Injury Guard
+## Contextual Decision Rubric & Severe-Injury Protection
 
-1. **Formal Hit != Editing Problem**: Numbered sequences (`首先/其次/最后`), contrastive negations (`并非…而是…` / `not X but Y`), transitions (`然而/因此`), or parallel nouns are **never** judged wrong merely for matching a pattern.
-2. **Must Preserve (`应保留` / `keep`) — Severe-Injury Protection**:
-   - **Formal definitions (`正式定义`)**: Core concept/variable definitions whose wording fixes scope.
-   - **Method sequence (`方法步骤与顺序`)**: Ordered experimental, statistical, or analytical steps (`先混杂校正、再多源互证`).
-   - **Applicability & clinical conditions (`适用条件与临床范围`)**: Subgroup limits, dosage/precipitation/cohort prerequisites.
-   - **Negation scope (`否定范围`)**: Distinguishing tested hypotheses or non-causal associations from rejected alternatives.
-   - **Evidence & conclusion boundaries (`证据限定与测量互证`)**: Observational/cross-sectional caveats, sample-size limits, multi-indicator cross-validation (`测量互证`), ethical/privacy boundaries (`伦理边界`), and core research propositions (`研究命题`).
-   - **Author-locked spans (`作者锁定要求`)**: Any span locked by the author or task instructions.
-3. **Must Revise (`应修改` / `revise`) — Genuine Editing Problems**:
-   - **Empty meta-discourse packaging (`无信息包装`)**: Formulaic throat-clearing (`值得注意的是，`, `众所周知，`, `注入了新的活力`) carrying zero semantic constraint.
-   - **Mechanical abstract triads (`机械三连`)**: Three coordinated buzzwords (`全方位、多层次、宽领域`) without distinct measured referents in the study.
-   - **Unsupported value inflation (`无据拔高`)**: Promotional claims (`史无前例`, `重大而深远的时代意义`) unsupported by local evidence.
-   - **Over-extrapolated management/policy prescriptions (`过度外推处方`)**: Deriving mandatory universal bans or causal prescriptions directly from observational/correlational data.
-   - **Stacked double hedging / dash clutter (`双重退让或标点堆砌`)**: Redundant modal stacking (`may potentially`) where one modal preserves epistemic caution.
-   - **Handling direction rule for `应修改`**: Always specify **(a) exact redundant/overclaimed element to trim or calibrate** AND **(b) exact core facts, numbers, conditions, or boundaries in the sentence that MUST remain intact (`不可丢失信息`)** — never output a rewritten draft!
+| Category | Contextual Diagnostic Criterion | Required Binary Verdict & Handling Rule |
+|---|---|---|
+| Formal definitions (`正式定义`) | Fixes concept/variable extension (`定义为`, `是指`, theoretical construct definition) | **`应保留` (`keep`)** — protect terminology and scope boundary |
+| Method steps & sequence (`方法步骤与顺序`) | `首先/其次/最后` or numbered steps encoding real experimental, statistical, or sociological workflow order | **`应保留` (`keep`)** — never flatten real procedural order |
+| Clinical / applicability conditions (`适用条件与范围`) | Subgroup prerequisites, contraindications, habitat/scale conditions (`仅在…条件下`) | **`应保留` (`keep`)** — deleting conditions causes severe injury |
+| Negation & contrast scope (`否定与排除范围`) | `并非X而是Y` / `not X but Y` distinguishing non-causal association or rejected mechanisms | **`应保留` (`keep`)** — protect exact negated proposition |
+| Evidence limits & cross-validation (`证据限定与测量互证`) | Observational/cross-sectional caveats, multi-indicator corroboration (`遥感与样方互证`), sample limits | **`应保留` (`keep`)** — preserve epistemic calibration and corroboration |
+| Core proposition & ethics (`核心命题与伦理边界`) | Research hypotheses, IRB/informed-consent/anonymization rules, respondent protection | **`应保留` (`keep`)** — protect ethical and propositional commitments |
+| Author-locked spans (`作者锁定要求`) | Text or paragraphs explicitly locked in `input.json` / task instructions | **`应保留` (`keep`)** — enforced deterministically by lock guard |
+| Empty meta-discourse (`无信息套话包装`) | `值得注意的是`, `众所周知`, `注入新活力`, purely decorative transitions adding zero constraint | **`应修改` (`revise`)** — trim wrapper only; list core facts in sentence that must stay |
+| Mechanical buzzword triads (`无实指机械并列`) | `全方位、多层次、宽领域` without corresponding distinct measurements or analytical dimensions | **`应修改` (`revise`)** — remove ungrounded slogans; retain measured variables |
+| Unsupported value inflation (`无据价值拔高`) | `史无前例`, `彻底解决`, promotional exaggeration beyond study design | **`应修改` (`revise`)** — calibrate tone to actual study scope; preserve real contribution |
+| Over-extrapolated prescriptions (`观察性研究过度外推处方`) | Jumping from observational/correlational data to mandatory universal management/policy bans | **`应修改` (`revise`)** — downgrade prescriptive overclaim while keeping observed correlation & boundary |
 
-## Failure handling & limits
+## Failure Handling & Limits
 
-- No candidate anchors and no candidate list: `status: empty`; zero candidates fabricated.
-- Missing manuscript context for an explicit candidate ID: judge conservatively, record `uncertainties`, and keep `status: partial`.
-- Locked span marked `应修改` in enrichment: automatically overridden to `应保留` by the lock guard and logged in `uncertainties`.
-- Synthetic verification only in `examples/mini_case.json` and `examples/p01_dev_m02_record.json` (`SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER`).
+| Situation | Deterministic & Agent Behavior |
+|---|---|
+| No `.docx` highlights and no candidate list | `status: "empty"`, `missing: ["candidates"]`, zero fabricated items |
+| Missing/corrupt input JSON | `status: "error"`, exact error logged, exit safely |
+| Contiguous Word XML `<w:r>` runs highlighted yellow | Coalesced into one logical candidate anchor matching exact `candidate_id` |
+| Enrichment omits a candidate or supplies non-binary label | Deterministic binary fallback fills gap + logs warning; `validate.py` verifies 1-to-1 binary coverage |
+| Enrichment marks an author-locked span `应修改` | Lock guard overrides to `应保留` (`keep`) and records audit note in `uncertainties` |
+| Enrichment includes replacement manuscript prose | Rewrite snippet stripped automatically; `rewritten_text` remains `null` |
+
+**Limits**: Evaluates only the supplied candidate anchors against the provided manuscript and instructions; never rewrites full prose, never queries external networks, and never claims hidden benchmark scores. Synthetic verification (`examples/mini_case.json`, `examples/p01_dev_m02_record.json`) runs via `python -B "$SKILL_DIR/scripts/selftest.py"`.

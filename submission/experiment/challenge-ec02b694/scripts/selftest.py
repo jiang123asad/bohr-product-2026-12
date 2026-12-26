@@ -37,6 +37,12 @@ def main() -> int:
         (inp / "case.json").write_text(json.dumps(case, indent=2), encoding="utf-8")
         (inp / "task.md").write_text("Recommend a bounded design and parameter settings; do not claim an optimum without data.", encoding="utf-8")
 
+        # Verify --stage intake writes briefing.md without prematurely creating result.json
+        p_in = run_cmd([sys.executable, "-B", str(HERE / "run.py"), "--input", str(inp / "case.json"),
+                        "--task", str(inp / "task.md"), "--out", str(out), "--work", str(tmp / "w1"), "--stage", "intake"])
+        expect("intake exit 0", p_in.returncode == 0, p_in.stdout + p_in.stderr)
+        expect("intake no premature result.json", not (out / "result.json").exists() and (tmp / "w1" / "briefing.md").exists())
+
         p = run_cmd([sys.executable, "-B", str(HERE / "run.py"), "--input", str(inp / "case.json"),
                      "--task", str(inp / "task.md"), "--out", str(out), "--work", str(tmp / "w1")])
         expect("exit 0", p.returncode == 0, p.stdout + p.stderr)
@@ -45,7 +51,7 @@ def main() -> int:
         model = res.get("response_model") or {}
         expect("status ok", res.get("status") == "ok", str(res.get("status")))
         expect("feasible grid", c.get("feasible_points", 0) > 0)
-        expect("three designs", c.get("plans") == 3)
+        expect("three designs", c.get("plans") == 3 and all(bool(x.get("points")) for x in res.get("plans") or []))
         expect("one recommended", sum(1 for x in res.get("plans") or [] if x.get("recommended")) == 1)
         expect("no optimum without data", res.get("optimum") is None)
         expect("no_data model", model.get("status") == "no_data")

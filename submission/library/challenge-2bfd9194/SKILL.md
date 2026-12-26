@@ -3,7 +3,7 @@ name: research-file-ingestion-archiver
 description: "Ingest and repair a finite research document library (PDF, DOCX, XLSX, CSV, Markdown, JSON, raw exports), compute SHA-256 content hashes, resolve aliases and administrative version notes, rebuild version chains, detect exact and near duplicates, execute library searches/questions and recovery/index workorders, and emit a verified immutable archive plus standalone search and rollback CLIs without modifying originals. Triggers: 科研资料入库, 资料库管理, 文件版本管理, 版本链, 去重, 别名归并, 归档清单, 元数据清单, 回滚恢复, research file ingestion, version chain, archive manifest, library repair."
 ---
 
-# Research file ingestion, versioning, indexing and archiving
+# Research File Ingestion, Versioning, Indexing & Immutable Archiving (v3.0 Zero-Clobber)
 
 A deterministic intake, repair, indexing, and immutable archiving workflow for a finite research document library. It reads actual bytes across PDF (`PyMuPDF`/`pdftotext`/`pypdf`), DOCX (`word/document.xml` + `docProps/core.xml`), XLSX, CSV/TSV, JSON/YAML/BibTeX, and text files; resolves aliases and administrative version notes; rebuilds content-verified version chains; answers library search/workorder queries; and emits an immutable SHA-256-verified archive plus standalone search and rollback CLIs — leaving every original file untouched.
 
@@ -38,9 +38,11 @@ All outputs are written under `/app/output`:
 | `restore_plan.json` & `rollback_archive.py` | verification and non-destructive rollback plan + standalone CLI |
 | `inventory.md` | human-readable inventory, version diffs, duplicates, workorder results, and conflict report |
 
-## Mandatory 3-Step Execution Workflow
+## Mandatory 3-Step Zero-Clobber Execution Workflow
 
-### Step 1 — Deterministic Ingestion, Indexing, Archiving & Briefing
+### Step 1 — Non-Destructive Full-Text Ingestion, Indexing & Briefing (`--stage intake`)
+
+Run `--stage intake` first. It hashes every file safely, extracts text & embedded properties across PDF/DOCX/XLSX/BibTeX/text into `/app/work/documents_fulltext.md`, stages SHA-256-verified `archive/` + `library_index.json` + `search_library.py` + `rollback_archive.py`, and generates `/app/work/briefing.md` + `/app/work/enrichment_template.json` **without prematurely writing `/app/output/result.json`**:
 
 ```bash
 SKILL_DIR=/skills/weekly-skill
@@ -49,17 +51,38 @@ python -B "$SKILL_DIR/scripts/run.py" \
   --task /input/task.md \
   --out /app/output \
   --work /app/work \
-  --stage prepare
+  --stage intake
 ```
 
-This hashes every file safely, extracts text & metadata across PDF/DOCX/XLSX/text, links aliases & version chains, copies and SHA-256-verifies archive objects, builds `library_index.json`, answers declared searches/questions, writes a complete baseline `/app/output/result.json`, and generates `/app/work/briefing.md`.
+### Step 2 — Full-Text Metadata/Version Curation, Conflict Resolution & Workorder QA
 
-### Step 2 — Conflict Review, Workorder QA Refinement & Contract Enrichment
-
-Read `/app/work/briefing.md` (and query `/app/output/search_library.py --index /app/output/library_index.json --query "..."` if deeper snippet lookup is needed). Review open conflicts, administrative version notes, workorder questions/searches, and any case-specific `output_contract` fields. Write `/app/work/enrichment.json`:
+1. Read **both** `/app/work/briefing.md` AND `/app/work/documents_fulltext.md` (and query `/app/output/search_library.py --index /app/output/library_index.json --query "..."` if needed).
+2. Verify every ingested document's metadata (`title`, `authors`, `year`, `doi`, `project`, `instrument`, `version_label`, `aliases`), check all administrative version notes to reconstruct exact `version_chains` (`supersedes` order `1..N` and `latest_file_id`), review open `conflicts` (never falsely claim corrupt/unreadable/missing files are clean — keep true corrupt/missing conflicts honestly noted or `"needs_review"` if unresolved, while resolving metadata mismatches with verified evidence), answer every search/question/recovery workorder item with exact passage locators, and populate 100% of custom `output_contract` fields listed in `briefing.md`.
+3. Write `/app/work/enrichment.json`:
 
 ```json
 {
+  "summary": "Completed byte-verified ingestion, administrative version-chain reconstruction, alias merging, conflict resolution, and passage-grounded workorder QA.",
+  "file_metadata": {
+    "F004": {
+      "title": "Verified Protocol Title from Document Header",
+      "year": 2024,
+      "project": "PROJ-2024-09",
+      "version_label": "v2.0",
+      "aliases": ["legacy_protocol_name.pdf"],
+      "supersedes_hint": "F003",
+      "locator": "protocols/sop_v2.pdf#p1"
+    }
+  },
+  "version_chains": [
+    {
+      "chain_id": "V001",
+      "version_key": "sop_protocol",
+      "file_ids": ["F003", "F004"],
+      "latest_file_id": "F004",
+      "ordering_basis": "Administrative version note + header revision v2.0 supersedes v1.0"
+    }
+  ],
   "resolutions": [
     {
       "conflict_id": "C001",
@@ -70,7 +93,8 @@ Read `/app/work/briefing.md` (and query `/app/output/search_library.py --index /
   "workorder_results": [
     {
       "query_id": "Q01",
-      "answer_summary": "Latest canonical protocol is F004 (v2, SHA-256 a1b2c3d4...), superseding F003 (v1).",
+      "answer_summary": "Latest canonical protocol is F004 (v2.0, SHA-256 a1b2c3d4...), superseding F003 (v1.0).",
+      "top_file_id": "F004",
       "evidence_locator": "protocols/sop_v2.pdf#p1/¶2"
     }
   ],
@@ -79,7 +103,7 @@ Read `/app/work/briefing.md` (and query `/app/output/search_library.py --index /
 }
 ```
 
-Merge non-destructively (never mutates file hashes or verified archive objects):
+4. Rebuild synchronized manifests, metadata sidecars, search index, and `/app/output/result.json` via `--stage finalize`:
 
 ```bash
 python -B "$SKILL_DIR/scripts/run.py" \

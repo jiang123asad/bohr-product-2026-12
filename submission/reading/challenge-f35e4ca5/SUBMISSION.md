@@ -10,7 +10,7 @@
 
 Skill 采用**“像素几何与可选 OCR 测量 + 全页原表提取 + 图注锚定与缺口登记 + Agent 视觉转录守卫合并 + 独立校验”**架构：
 
-1. **`SKILL.md`**：定义三步工作流（`prepare` 图像测量、全页原表抽取与未供图缺口盘点 -> 阅读 `/app/work/briefing.md` 完成带定位符的 `figure_notes.json` 与 `enrichment.json` -> `finalize` 守卫合并与 `validate.py` 独立校验）。
+1. **`SKILL.md`**：定义三步零覆盖（Zero-Clobber）工作流（`--stage intake` 非破坏性图像测量、子图裁剪、2x 放大与旋转 Y 轴 OCR、全页三线表与原表抽取及未供图缺口盘点 -> 阅读 `/app/work/briefing.md` 完成统一的 `enrichment.json` 子图轴/单位/图例/原表互证与契约填充 -> `--stage finalize` 守卫合并与 `validate.py` 独立校验）。
 2. **`scripts/run.py` 与 `scripts/reading_common.py`**：
    - **图像子图、轴框、颜色系列与可选 Tesseract TSV OCR**：通过轴脊投影与白边分割自动识别多子图（`panels`）、绘图区边界、HSV 饱和色聚类系列与图例候选框；当运行环境存在 `tesseract` 时自动提取带像素框的刻度、轴标题、单位与子图编号，并根据正刻度序列比值自动判别 `log10` 与 `linear` 坐标轴。
    - **全量原表提取（零页数截断）**：扫描 `/input` 下全部 CSV/TSV/XLSX/JSON/Markdown 表格及所供 PDF 的**全部页码**（通过 `PyMuPDF` `find_tables`），保留表头单位与逐行原值。

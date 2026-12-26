@@ -36,7 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import reading_common as rc  # noqa: E402
 
 CHALLENGE_ID = "challenge-f35e4ca5"
-VERSION = "2.0.0"
+VERSION = "3.0.0"
 
 CAPTION_RE = re.compile(
     r"^\s*(?P<label>Figure|Fig\.?|FIGURE|Scheme|Chart|Plate|图)\s*"
@@ -523,21 +523,77 @@ def _pdf_tables(pdf, pno):
             if len(rows) >= 2 and max((len(r) for r in rows), default=0) >= 2:
                 n = max(len(r) for r in rows)
                 out.append({"rows": [r + [""] * (n - len(r)) for r in rows], "method": "pymupdf_find_tables"})
+        # Fallback for three-line / booktabs academic tables lacking vertical rules
+        if not out:
+            ptxt = page.get_text("text") or ""
+            if re.search(r"(?:^|\n)\s*(?:Table|TABLE|表)\s*[SsAa]?\d+", ptxt):
+                try:
+                    for t in getattr(page.find_tables(strategy="text"), "tables", []) or []:
+                        rows = [[rc.norm_ws(str(c)) if c is not None else "" for c in row] for row in (t.extract() or [])]
+                        rows = [r for r in rows if sum(1 for c in r if c) >= 2]
+                        if len(rows) >= 2 and max((len(r) for r in rows), default=0) >= 2:
+                            n = max(len(r) for r in rows)
+                            out.append({"rows": [r + [""] * (n - len(r)) for r in rows], "method": "pymupdf_find_tables_text"})
+                except Exception:
+                    pass
         d.close()
         return out
     except Exception:
         return []
 
 
+def collect_paper_mentions(input_dir: Path, pdfs: list[Path]) -> list[dict]:
+    """Collect Results/Discussion paragraphs across PDFs and Markdown/text files citing Figure/Fig./Table."""
+    mentions = []
+    cite_re = re.compile(r"\b(?:Figures?|Figs?\.?|Tables?|图\s*\d+|表\s*\d+)\s*[SsAa]?\d*", re.I)
+    for pdf in pdfs:
+        doc = rc.extract_pdf(pdf)
+        for page in doc.pages:
+            for b in page.blocks:
+                if b.kind != "text":
+                    continue
+                txt = rc.norm_ws(b.text)
+                if len(txt) >= 35 and cite_re.search(txt):
+                    mentions.append({
+                        "source": str(pdf),
+                        "page": page.number,
+                        "bbox": rc.bbox_round(b.bbox),
+                        "text": txt[:700],
+                    })
+    for tf in rc.find_files(input_dir, {".md", ".markdown", ".txt"}):
+        if tf.name.lower() == "task.md":
+            continue
+        for para in re.split(r"\n\s*\n", rc.read_text(tf)):
+            txt = rc.norm_ws(para)
+            if len(txt) >= 25 and cite_re.search(txt):
+                mentions.append({"source": str(tf), "page": None, "bbox": None, "text": txt[:700]})
+    return mentions[:60]
+
+
 # --------------------------------------------------- optional OCR & label audit
-def run_tesseract_tsv(image_path: Path) -> list[dict]:
-    """Extract word-level OCR tokens with pixel bboxes if tesseract CLI is installed."""
+def run_tesseract_tsv(image_path: Path, work_dir: Path | None = None) -> list[dict]:
+    """Extract word-level OCR tokens with pixel bboxes (using 2x Lanczos upscaling for small ticks)."""
     tess = shutil.which("tesseract")
     if not tess:
         return []
+    Image = _pil()
+    ocr_target = image_path
+    up_factor = 1.0
+    tmp_up = None
     try:
+        if Image is not None:
+            im = Image.open(image_path).convert("RGB")
+            if max(im.size) < 1800:
+                up_factor = 2.0
+                resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS", 1)
+                im_up = im.resize((int(im.width * 2), int(im.height * 2)), resample)
+                base_tmp = Path(work_dir) if work_dir else image_path.parent
+                base_tmp.mkdir(parents=True, exist_ok=True)
+                tmp_up = base_tmp / f"_ocr_up_{image_path.stem}.png"
+                im_up.save(tmp_up)
+                ocr_target = tmp_up
         proc = subprocess.run(
-            [tess, str(image_path), "stdout", "--psm", "11", "tsv"],
+            [tess, str(ocr_target), "stdout", "--psm", "11", "tsv"],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=45,
         )
         if proc.returncode != 0 or not proc.stdout.strip():
@@ -548,21 +604,66 @@ def run_tesseract_tsv(image_path: Path) -> list[dict]:
             txt = (row.get("text") or "").strip()
             try:
                 conf = float(row.get("conf") or -1)
-                left = int(row.get("left") or 0)
-                top = int(row.get("top") or 0)
-                width = int(row.get("width") or 0)
-                height = int(row.get("height") or 0)
+                left = int(row.get("left") or 0) / up_factor
+                top = int(row.get("top") or 0) / up_factor
+                width = int(row.get("width") or 0) / up_factor
+                height = int(row.get("height") or 0) / up_factor
             except ValueError:
                 continue
-            if txt and conf >= 45 and width > 0 and height > 0:
+            if txt and conf >= 38 and width > 0 and height > 0:
                 tokens.append({
                     "text": txt,
                     "confidence": round(conf, 1),
-                    "bbox": [left, top, left + width, top + height],
+                    "bbox": [round(left, 1), round(top, 1), round(left + width, 1), round(top + height, 1)],
                 })
         return tokens
     except Exception:
         return []
+    finally:
+        if tmp_up and tmp_up.exists():
+            try:
+                tmp_up.unlink()
+            except OSError:
+                pass
+
+
+def ocr_rotated_y_axis(image_path: Path, y_band: list[float] | None, work_dir: Path | None = None) -> str | None:
+    """Read 90-degree rotated vertical Y-axis title by rotating the left axis margin strip clockwise."""
+    tess = shutil.which("tesseract")
+    Image = _pil()
+    if not tess or Image is None or not y_band or work_dir is None:
+        return None
+    tmp_y = None
+    try:
+        im = Image.open(image_path).convert("RGB")
+        x0, y0, x1, y1 = [int(round(v)) for v in y_band]
+        x0, y0 = max(0, x0), max(0, y0)
+        x1, y1 = min(im.width, x1), min(im.height, y1)
+        if x1 - x0 < 10 or y1 - y0 < 20:
+            return None
+        crop = im.crop((x0, y0, x1, y1)).rotate(-90, expand=True)
+        resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS", 1)
+        crop = crop.resize((crop.width * 2, crop.height * 2), resample)
+        Path(work_dir).mkdir(parents=True, exist_ok=True)
+        tmp_y = Path(work_dir) / f"_ocr_y_{x0}_{y0}.png"
+        crop.save(tmp_y)
+        proc = subprocess.run(
+            [tess, str(tmp_y), "stdout", "--psm", "6"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            lines = [rc.norm_ws(ln) for ln in proc.stdout.splitlines() if rc.norm_ws(ln)]
+            non_num = [ln for ln in lines if re.search(r"[A-Za-z\u4e00-\u9fff]", ln)]
+            return " ".join(non_num)[:120] if non_num else None
+    except Exception:
+        return None
+    finally:
+        if tmp_y and tmp_y.exists():
+            try:
+                tmp_y.unlink()
+            except OSError:
+                pass
+    return None
 
 
 def reconcile_domain_and_chart_type(case: dict, caption: dict | None, tables: list[dict], figures: list[dict]) -> dict:
@@ -626,7 +727,7 @@ def _pil():
         return None
 
 
-def analyze_image(path, page_no=None):
+def analyze_image(path, page_no=None, work_dir: Path | None = None):
     Image = _pil()
     base = {"source_file": str(path), "page": page_no, "readable": False, "error": None,
             "width": None, "height": None, "dpi": None, "mode": None}
@@ -656,14 +757,25 @@ def analyze_image(path, page_no=None):
     base["content_bbox"] = _scale_box(content, 1.0 / scale, im.width, im.height)
     base["ink_fraction"] = round(ink_fraction, 6)
 
-    ocr_tokens = run_tesseract_tsv(Path(path))
+    ocr_tokens = run_tesseract_tsv(Path(path), work_dir=work_dir)
     base["ocr_tokens"] = ocr_tokens
     base["ocr_available"] = bool(shutil.which("tesseract"))
 
     panels_small = _split_panels(px, w, h, content)
     panels = []
+    panel_dir = (Path(work_dir) / "panels") if work_dir else None
+    if panel_dir:
+        panel_dir.mkdir(parents=True, exist_ok=True)
+    full_rgb = im.convert("RGB")
     for i, box in enumerate(panels_small):
-        panels.append(_analyze_panel(px, w, h, box, i, scale, im.width, im.height, ocr_tokens))
+        p_obj = _analyze_panel(px, w, h, box, i, scale, im.width, im.height, ocr_tokens, img_path=Path(path), work_dir=work_dir)
+        if panel_dir and p_obj.get("bbox_pixels"):
+            bx = [int(round(v)) for v in p_obj["bbox_pixels"]]
+            if bx[2] > bx[0] + 4 and bx[3] > bx[1] + 4:
+                crop_p = panel_dir / f"{Path(path).stem}_panel_{i+1}.png"
+                full_rgb.crop((max(0, bx[0]), max(0, bx[1]), min(im.width, bx[2]), min(im.height, bx[3]))).save(crop_p)
+                p_obj["cropped_panel_png"] = str(crop_p)
+        panels.append(p_obj)
     base["panels"] = panels
     base["panel_count"] = len(panels)
     base["background_rgb"] = bg
@@ -843,7 +955,8 @@ def _tokens_in_bbox(tokens: list[dict], bbox: list[float] | None, pad: float = 1
     return hits
 
 
-def _analyze_panel(px, w, h, box, index, scale, W, H, ocr_tokens: list[dict]):
+def _analyze_panel(px, w, h, box, index, scale, W, H, ocr_tokens: list[dict],
+                   img_path: Path | None = None, work_dir: Path | None = None):
     x0, y0, x1, y1 = box
     pw, ph = max(1, x1 - x0), max(1, y1 - y0)
     bg = _corner_color(px, w, h)
@@ -932,6 +1045,10 @@ def _analyze_panel(px, w, h, box, index, scale, W, H, ocr_tokens: list[dict]):
     tick_status = "ocr_read" if (x_toks or y_toks) else "not_read"
     x_txt = " ".join(t["text"] for t in x_toks if not re.fullmatch(r"[-+]?\d+(?:\.\d+)?", t["text"]))
     y_txt = " ".join(t["text"] for t in y_toks if not re.fullmatch(r"[-+]?\d+(?:\.\d+)?", t["text"]))
+    if not y_txt and img_path is not None and y_band is not None:
+        rot_y = ocr_rotated_y_axis(img_path, y_band, work_dir=work_dir)
+        if rot_y:
+            y_txt = rot_y
     x_ticks = [t["text"] for t in x_toks if re.fullmatch(r"[-+]?\d+(?:\.\d+)?(?:e[-+]?\d+)?", t["text"], re.I)]
     y_ticks = [t["text"] for t in y_toks if re.fullmatch(r"[-+]?\d+(?:\.\d+)?(?:e[-+]?\d+)?", t["text"], re.I)]
 
@@ -1223,8 +1340,84 @@ def merge_notes(notes, source, has_calibration):
     return accepted, rejected
 
 
+def apply_enrichment_panels(figures: list[dict], eobj: dict) -> list[dict]:
+    """Apply rich per-panel visual/caption/table-grounded updates directly from enrichment.json."""
+    synth_notes = []
+    if not figures or not isinstance(eobj, dict):
+        return synth_notes
+    raw_panels = eobj.get("panels")
+    if not isinstance(raw_panels, list):
+        return synth_notes
+    fig = figures[0]
+    panels = fig.get("panels") or []
+    for item in raw_panels:
+        if not isinstance(item, dict):
+            continue
+        pidx = int(item.get("panel") or item.get("index") or 1) - 1
+        panel = panels[pidx] if 0 <= pidx < len(panels) else (panels[0] if panels else None)
+        if not panel:
+            continue
+        pbox = panel.get("bbox_pixels")
+        plbl = item.get("panel_label") or item.get("label")
+        if isinstance(plbl, str) and plbl.strip() and not rc.is_placeholder(plbl):
+            panel["panel_label"]["value"] = plbl.strip()
+            panel["panel_label"]["status"] = "agent_transcribed"
+        for ax, tk, uk, sk, tick_k in (
+            ("x", ("x_title", "x_axis", "xlabel"), ("x_unit",), ("scale_x", "xscale"), ("x_ticks",)),
+            ("y", ("y_title", "y_axis", "ylabel"), ("y_unit",), ("scale_y", "yscale"), ("y_ticks",)),
+        ):
+            tval = next((item.get(k) for k in tk if item.get(k) and not rc.is_placeholder(item.get(k))), None)
+            uval = next((item.get(k) for k in uk if item.get(k) and not rc.is_placeholder(item.get(k))), None)
+            sval = next((item.get(k) for k in sk if item.get(k) and not rc.is_placeholder(item.get(k))), None)
+            tkval = next((item.get(k) for k in tick_k if isinstance(item.get(k), list) and item.get(k)), None)
+            if tval:
+                panel["axis_titles"][ax] = str(tval)
+                panel["axis_titles"]["status"] = "agent_transcribed"
+            if uval:
+                panel["units"][ax] = str(uval)
+                panel["units"]["status"] = "agent_transcribed"
+            if sval:
+                panel[f"scale_{ax}"] = str(sval)
+            if tkval:
+                panel["tick_labels"][f"{ax}_ticks"] = list(tkval)
+                panel["tick_labels"]["status"] = "agent_transcribed"
+            if (tval or uval) and pbox:
+                synth_notes.append({
+                    "kind": "axes", "panel": panel["index"], "axis": ax,
+                    "label": str(tval or ""), "unit": str(uval or ""),
+                    "evidence_type": "visible", "bbox": pbox,
+                    "source": "enrichment.json:panels", "reviewed_by_agent": True,
+                })
+        legs = item.get("legend_entries") or item.get("legend")
+        if isinstance(legs, list) and legs:
+            clean_legs = [str(x.get("entry") if isinstance(x, dict) else x).strip() for x in legs if str(x).strip()]
+            if clean_legs:
+                panel["legend"]["detected"] = True
+                panel["legend"]["entries"] = list(dict.fromkeys([*(panel["legend"].get("entries") or []), *clean_legs]))
+                panel["legend"]["status"] = "agent_transcribed"
+        if item.get("chart_type") and not rc.is_placeholder(item.get("chart_type")):
+            panel["chart_type"] = str(item["chart_type"])
+        trends = item.get("visual_trends") or item.get("trends") or item.get("findings")
+        if isinstance(trends, list):
+            panel["visual_trends"] = [str(t) for t in trends if str(t).strip()]
+            for tr in panel["visual_trends"]:
+                if pbox:
+                    synth_notes.append({
+                        "kind": "observation", "panel": panel["index"],
+                        "statement": tr, "evidence_type": "visible",
+                        "bbox": pbox, "source": "enrichment.json:panels", "reviewed_by_agent": True,
+                    })
+    fig["legend"] = _legend_summary(panels)
+    # Drop unreadable entries that have now been resolved by agent panel transcription
+    fig["unreadable"] = [
+        u for u in (fig.get("unreadable") or [])
+        if not (
+            (u.get("region") == "panel_label" and panels[u["panel"] - 1]["panel_label"].get("value"))
+            or (u.get("region") in ("x_tick_labels", "y_tick_labels") and panels[u["panel"] - 1]["tick_labels"].get("status") == "agent_transcribed")
+        )
+    ]
+    return synth_notes
 def apply_notes_to_panels(figures: list[dict], accepted: list[dict]) -> None:
-    """Propagate agent-verified axis labels, units, scales, and legend entries onto panel records."""
     if not figures:
         return
     for note in accepted:
@@ -1334,36 +1527,81 @@ def write_artifacts(result, out_dir):
 
 def write_briefing(work_dir: Path, case_id: str, case: dict, task: str, result: dict) -> None:
     work_dir.mkdir(parents=True, exist_ok=True)
+    contract = case.get("output_contract")
+    custom_keys = rc.custom_contract_keys(contract, CONTRACT_ALIASES)
     lines = [
-        f"# Scientific Figure & Table Briefing — `{case_id}`", "",
+        f"# Scientific Figure & Original-Table Briefing — `{case_id}`", "",
         f"- Supplied figure images: **{len(result['figures'])}** | Panels: **{result['counts']['panels']}** | Original tables extracted: **{len(result['tables'])}** | Unprovided-pixel figure gaps: **{len(result.get('unprovided_figures') or [])}**",
         f"- Reconciled domain/type: `{json.dumps(result.get('label_reconciliation'), ensure_ascii=False)}`",
-        f"- `output_contract`: `{json.dumps(case.get('output_contract'), ensure_ascii=False)}`", "",
+        f"- `output_contract`: `{json.dumps(contract, ensure_ascii=False)}`", "",
     ]
+    if custom_keys:
+        lines.extend([
+            "## Custom `output_contract` Keys Required in `contract_fields`",
+            "You MUST populate every key below inside `/app/work/enrichment.json` under `\"contract_fields\"` (or directly in `/app/output/result.json`):",
+            *[f"- `{ck}`" for ck in custom_keys],
+            "",
+        ])
     if task:
-        lines.extend(["## Task Instructions", "```text", task[:3500], "```", ""])
+        lines.extend(["## Task Instructions (`/input/task.md`)", "```text", task[:6000], "```", ""])
     for fig in result["figures"]:
         lines.append(f"## Supplied Image `{fig['figure_id']}`: `{fig['source_file']}` ({fig.get('width')}x{fig.get('height')} px)")
         if fig.get("caption"):
-            lines.append(f"- **Bound Caption**: {fig['caption']['text']}")
+            lines.append(f"- **Bound Caption** (`{fig['caption'].get('source')}` p.`{fig['caption'].get('page')}`): {fig['caption']['text']}")
         for p in fig["panels"]:
-            lines.append(f"- Panel {p['index']} bbox={p['bbox_pixels']} frame={p['plot_frame_pixels']} series={[s['hex'] for s in p['series']]} ocr_x_ticks={p['tick_labels'].get('x_ticks')} ocr_y_ticks={p['tick_labels'].get('y_ticks')}")
+            lines.append(
+                f"- **Panel {p['index']}** (crop=`{p.get('cropped_panel_png')}`): label=`{p['panel_label'].get('value')}`, "
+                f"bbox=`{p['bbox_pixels']}`, frame=`{p['plot_frame_pixels']}`, series=`{[s['hex'] for s in p['series']]}`, "
+                f"ocr_x=`{p['axis_titles'].get('x')}` (`{p['tick_labels'].get('x_ticks')}`), "
+                f"ocr_y=`{p['axis_titles'].get('y')}` (`{p['tick_labels'].get('y_ticks')}`), legend_ocr=`{p['legend'].get('entries')}`"
+            )
         if fig.get("ocr_tokens"):
-            sample_toks = [f"{t['text']}@{t['bbox']}" for t in fig["ocr_tokens"][:50]]
-            lines.append(f"- **OCR Tokens (first 50)**: {', '.join(sample_toks)}")
+            sample_toks = [f"{t['text']}@{t['bbox']}" for t in fig["ocr_tokens"][:120]]
+            lines.append(f"- **All OCR Tokens (up to 120)**: {', '.join(sample_toks)}")
+        lines.append("")
+    if result.get("paper_mentions"):
+        lines.append("## Paper Results / Discussion Paragraphs Citing Figures or Tables")
+        for pm in result["paper_mentions"][:25]:
+            lines.append(f"- (`{Path(str(pm['source'])).name}` p.`{pm.get('page')}`): {pm['text']}")
         lines.append("")
     if result["tables"]:
-        lines.append("## All Extracted Original Tables")
-        for t in result["tables"][:15]:
+        lines.append("## All Extracted Original Tables Across Paper & Files")
+        for t in result["tables"][:20]:
             lines.append(f"### `{t['id']}` (`{t['source']}`, page={t.get('page')}, {t['n_rows']}x{t['n_cols']})")
-            for r in (t.get("rows") or [])[:12]:
-                lines.append("  | " + " | ".join(str(c)[:40] for c in r) + " |")
+            for r in (t.get("rows") or [])[:25]:
+                lines.append("  | " + " | ".join(str(c)[:60] for c in r) + " |")
         lines.append("")
     if result.get("unprovided_figures"):
-        lines.append("## Unprovided-Pixel Figure Mentions (MUST stay marked as gaps, NEVER construct data!)")
+        lines.append("## Unprovided-Pixel Figure Mentions (MUST stay marked as gaps in `unprovided_figures`, NEVER construct data!)")
         for uf in result["unprovided_figures"]:
-            lines.append(f"- `{uf['figure_label']}`: {uf['caption_excerpt']}")
+            lines.append(f"- `{uf['figure_label']}` (`{uf['source']}` p.`{uf.get('page')}`): {uf['caption_excerpt']}")
     rc.write_text("\n".join(lines), work_dir / "briefing.md")
+
+    template_panels = []
+    if result["figures"]:
+        for p in result["figures"][0].get("panels") or []:
+            template_panels.append({
+                "panel": p["index"],
+                "panel_label": p["panel_label"].get("value") or "",
+                "chart_type": "",
+                "x_title": p["axis_titles"].get("x") or "",
+                "x_unit": p["units"].get("x") or "",
+                "scale_x": p["scale_x"],
+                "y_title": p["axis_titles"].get("y") or "",
+                "y_unit": p["units"].get("y") or "",
+                "scale_y": p["scale_y"],
+                "legend_entries": p["legend"].get("entries") or [],
+                "visual_trends": [],
+            })
+    rc.dump_json({
+        "summary": "",
+        "panels": template_panels,
+        "observations": [],
+        "table_comparisons": [],
+        "scientific_interpretation": {},
+        "contract_fields": {ck: f"REQUIRED: populate '{ck}' per output_contract & task.md" for ck in custom_keys},
+        "uncertainties": [],
+    }, work_dir / "enrichment_template.json")
 
 
 # ------------------------------------------------------------------------ main
@@ -1375,7 +1613,7 @@ def main(argv=None):
     ap.add_argument("--task", default="")
     ap.add_argument("--notes", default="")
     ap.add_argument("--enrich", default="")
-    ap.add_argument("--stage", default="auto", choices=["auto", "prepare", "finalize"])
+    ap.add_argument("--stage", default="auto", choices=["auto", "intake", "prepare", "finalize"])
     args = ap.parse_args(argv)
 
     rc.ensure_utf8_stdout()
@@ -1421,7 +1659,21 @@ def main(argv=None):
     caption, unprovided_figures = collect_caption_and_gaps(case, input_dir, pdfs, images)
     facts = caption_facts(caption)
     tables = collect_tables(case, input_dir, pdfs)
+    paper_mentions = collect_paper_mentions(input_dir, pdfs)
     notes, notes_source = load_notes(case, work_dir, input_dir, args.notes)
+    enrich_p = Path(args.enrich) if args.enrich else (work_dir / "enrichment.json")
+    eobj = rc.load_json(enrich_p, {}) if (enrich_p.exists() and (args.enrich or args.stage == "finalize" or enrich_p.exists())) else {}
+    if isinstance(eobj, dict):
+        # Merge any axes/legend/observations/calibration placed in enrichment.json into notes pipeline too
+        for nk in ("observations", "axes", "legend", "statistics", "unreadable", "data_points"):
+            if isinstance(eobj.get(nk), list) and eobj.get(nk):
+                notes = dict(notes or {})
+                notes.setdefault(nk, []).extend(eobj[nk])
+                notes_source = notes_source or str(enrich_p)
+        if isinstance(eobj.get("calibration"), dict) and not (notes or {}).get("calibration"):
+            notes = dict(notes or {})
+            notes["calibration"] = eobj["calibration"]
+            notes_source = notes_source or str(enrich_p)
 
     figures = []
     any_ocr = False
@@ -1435,7 +1687,7 @@ def main(argv=None):
                 page_no = int(case["page"])
             except Exception:
                 page_no = None
-        info = analyze_image(img, page_no)
+        info = analyze_image(img, page_no, work_dir=work_dir)
         any_ocr = any_ocr or bool(info.get("ocr_available"))
         builder.add_source(img, "ok", "figure image")
         cal = find_calibration(case, info, notes) if info.get("readable") else None
@@ -1473,11 +1725,17 @@ def main(argv=None):
 
     accepted, rejected = merge_notes(notes, notes_source, any(f.get("calibration") for f in figures))
     apply_notes_to_panels(figures, accepted)
+    synth_panel_notes = apply_enrichment_panels(figures, eobj) if isinstance(eobj, dict) else []
+    accepted.extend(synth_panel_notes)
     for note in accepted:
         target = next((f for f in figures if f["figure_id"] == note.get("figure_id")), None) or figures[0]
         target.setdefault("agent_notes", []).append(note)
 
     label_rec = reconcile_domain_and_chart_type(case, caption, tables, figures)
+    if isinstance(eobj, dict) and isinstance(eobj.get("label_reconciliation"), dict):
+        for lk, lv in eobj["label_reconciliation"].items():
+            if lv is not None and not rc.is_placeholder(lv):
+                label_rec[lk] = lv
 
     observations = []
     for f in figures:
@@ -1580,6 +1838,8 @@ def main(argv=None):
         "rejected_notes": rejected,
         "tables": tables,
         "table_count": len(tables),
+        "paper_mentions": paper_mentions,
+        "table_comparisons": [],
         "counts": {
             "figures": len(figures),
             "readable_figures": len(readable),
@@ -1600,22 +1860,34 @@ def main(argv=None):
         "task_notes": task[:1500] if task else None,
     })
 
-    # Optional guarded --enrich merge for case-specific semantic answers & contract fields
-    enrich_p = Path(args.enrich) if args.enrich else (work_dir / "enrichment.json")
-    if enrich_p.exists() and (args.enrich or args.stage == "finalize"):
-        eobj = rc.load_json(enrich_p, {})
-        if isinstance(eobj, dict):
-            if isinstance(eobj.get("scientific_interpretation"), (dict, str, list)):
-                builder.result["scientific_interpretation"] = eobj["scientific_interpretation"]
-            if isinstance(eobj.get("contract_fields"), dict):
-                for k, v in eobj["contract_fields"].items():
-                    if k not in ("case_id", "challenge_id", "output_contract", "counts", "figures", "tables") and v is not None:
-                        builder.result[k] = v
-            if isinstance(eobj.get("uncertainties"), list):
-                for u in eobj["uncertainties"]:
-                    builder.add_uncertainty(str(u))
-            if isinstance(eobj.get("summary"), str) and eobj["summary"].strip():
-                builder.result["summary"] = eobj["summary"].strip()
+    # Zero-clobber preservation of direct /app/output/result.json fields + unified enrichment.json merge
+    existing_res = rc.load_json(out_dir / "result.json", None) if (out_dir / "result.json").exists() else None
+    if isinstance(existing_res, dict) and str(existing_res.get("case_id")) == str(builder.result.get("case_id")):
+        for ek, ev in existing_res.items():
+            if ek not in builder.result and ev is not None and not rc.is_placeholder(ev):
+                builder.result[ek] = ev
+
+    if isinstance(eobj, dict) and eobj:
+        if isinstance(eobj.get("scientific_interpretation"), (dict, str, list)):
+            builder.result["scientific_interpretation"] = eobj["scientific_interpretation"]
+        if isinstance(eobj.get("table_comparisons"), list):
+            builder.result["table_comparisons"] = eobj["table_comparisons"]
+        extra_cf = dict(eobj.get("contract_fields") or {}) if isinstance(eobj.get("contract_fields"), dict) else {}
+        for top_k, top_v in eobj.items():
+            if top_k not in (
+                "summary", "panels", "observations", "axes", "legend", "statistics",
+                "unreadable", "data_points", "calibration", "table_comparisons",
+                "scientific_interpretation", "label_reconciliation", "contract_fields", "uncertainties",
+            ) and top_k not in extra_cf:
+                extra_cf[top_k] = top_v
+        for k, v in extra_cf.items():
+            if k not in ("case_id", "challenge_id", "output_contract", "counts", "figures", "tables") and v is not None and not rc.is_placeholder(v):
+                builder.result[k] = v
+        if isinstance(eobj.get("uncertainties"), list):
+            for u in eobj["uncertainties"]:
+                builder.add_uncertainty(str(u))
+        if isinstance(eobj.get("summary"), str) and eobj["summary"].strip():
+            builder.result["summary"] = eobj["summary"].strip()
 
     for f in figures:
         builder.add_evidence(f"Figure image {f['figure_id']} decoded", f["source_file"], f"image {f['width']}x{f['height']}", quote=None)
@@ -1657,7 +1929,24 @@ def main(argv=None):
     }
 
     write_briefing(work_dir, builder.result["case_id"], case, task, builder.result)
-    rc.apply_contract(builder, case.get("output_contract"), CONTRACT_ALIASES)
+    if args.stage == "intake":
+        print(json.dumps({
+            "ok": True,
+            "stage": "intake",
+            "case_id": builder.result["case_id"],
+            "figures": len(figures),
+            "panels": builder.result["counts"]["panels"],
+            "tables": len(tables),
+            "unprovided_figures": len(unprovided_figures),
+            "paper_mentions": len(paper_mentions),
+            "required_custom_contract_keys": rc.custom_contract_keys(case.get("output_contract"), CONTRACT_ALIASES),
+            "briefing": str(work_dir / "briefing.md"),
+            "panels_dir": str(work_dir / "panels"),
+            "template": str(work_dir / "enrichment_template.json"),
+            "next_step": "Inspect /app/work/briefing.md and supplied figure image(s) / /app/work/panels/*.png, write /app/work/enrichment.json, then run --stage finalize",
+        }, ensure_ascii=False))
+        return 0
+    rc.apply_contract(builder, case.get("output_contract"), CONTRACT_ALIASES, strict_agent=(args.stage == "finalize"))
     builder.add_change("analysis_complete", f"{len(figures)} figures, {len(tables)} tables, {len(unprovided_figures)} gaps")
     rc.dump_json(builder.result, out_dir / "result.json")
     for name in write_artifacts(builder.result, out_dir):

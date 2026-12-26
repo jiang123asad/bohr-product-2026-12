@@ -62,11 +62,18 @@ def main(argv=None):
             errors.append(f"missing unified outer field: {outer}")
 
     if case and K.get_contract(case) is not None:
-        if result.get("output_contract") != K.get_contract(case):
+        contract = K.get_contract(case)
+        if result.get("output_contract") != contract:
             errors.append("output_contract was not preserved verbatim")
-        cc = result.get("contract_compliance") or {}
-        if cc.get("unmapped"):
-            errors.append(f"unmapped contract keys remain: {cc['unmapped']}")
+        missing_live = [
+            k for k in dict.fromkeys(K.contract_keys(contract))
+            if k not in result or result.get(k) is None or K.is_placeholder(result.get(k))
+        ]
+        if missing_live:
+            errors.append(
+                f"missing or placeholder output_contract keys: {missing_live} "
+                "(populate each in /app/work/enrichment.json under 'contract_fields' or directly in /app/output/result.json)"
+            )
 
     files = result.get("files") or []
     if not isinstance(files, list):

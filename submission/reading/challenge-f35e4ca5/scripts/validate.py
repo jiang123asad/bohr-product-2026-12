@@ -41,11 +41,18 @@ def main(argv=None):
         if outer not in result:
             errors.append(f"missing unified outer field: {outer}")
 
-    cc = result.get("contract_compliance") or {}
-    if cc.get("unmapped"):
-        errors.append(f"unmapped output_contract keys remain: {cc['unmapped']}")
-    if cc.get("null_keys"):
-        errors.append(f"aliased output_contract keys left null: {cc['null_keys']}")
+    contract = case.get("output_contract") if isinstance(case, dict) else None
+    if contract is not None:
+        req_keys = rc.extract_contract_keys(contract)
+        missing_live = [
+            k for k in req_keys
+            if k not in result or result.get(k) is None or rc.is_placeholder(result.get(k))
+        ]
+        if missing_live:
+            errors.append(
+                f"missing or placeholder output_contract keys: {missing_live} "
+                "(populate each in /app/work/enrichment.json under 'contract_fields' or directly in /app/output/result.json)"
+            )
 
     figures = result.get("figures") or []
     if not figures and result.get("status") not in ("empty", "error"):

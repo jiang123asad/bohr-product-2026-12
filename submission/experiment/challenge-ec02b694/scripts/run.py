@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common as C  # noqa: E402
 
 CHALLENGE_ID = "challenge-ec02b694"
-SKILL_VERSION = "2.0.0"
+SKILL_VERSION = "3.0.0"
 SEED = 20261212
 PROSPECTIVE_DISCLAIMER = (
     "Prospective planning scenario grounded in supplied scientific sources and organizer resource/price/booking "
@@ -200,14 +200,28 @@ def collect_scientific_sources(case: dict, input_dir: Path) -> list[dict]:
             continue
         ext = p.suffix.lower()
         rel = C.rel_to(p, input_dir)
-        excerpt = ""
+        full_text, excerpt = "", ""
         if ext == ".pdf":
             txt, pages = C.extract_pdf_text(p)
-            excerpt = re.sub(r"\s+", " ", txt).strip()[:800]
+            full_text = txt[:18000]
+            excerpt = re.sub(r"\s+", " ", txt).strip()[:1000]
         elif ext in (".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".tsv"):
             try:
                 txt = C.read_text(p)
-                excerpt = re.sub(r"\s+", " ", txt).strip()[:800]
+                full_text = txt[:18000]
+                excerpt = re.sub(r"\s+", " ", txt).strip()[:1000]
+            except Exception:
+                excerpt = ""
+        elif ext in (".xlsx", ".xls"):
+            try:
+                tbls = C.read_tables(p)
+                lines_t = []
+                for tb in tbls[:3]:
+                    lines_t.append(f"Sheet {tb.name}: columns={tb.columns} ({len(tb.rows)} rows)")
+                    for r_i in tb.rows[:25]:
+                        lines_t.append(json.dumps(r_i, ensure_ascii=False))
+                full_text = "\n".join(lines_t)[:18000]
+                excerpt = full_text[:1000]
             except Exception:
                 excerpt = ""
         sources.append({
@@ -215,6 +229,7 @@ def collect_scientific_sources(case: dict, input_dir: Path) -> list[dict]:
             "ext": ext,
             "sha256": C.sha256_file(p),
             "excerpt": excerpt,
+            "full_text": full_text,
         })
     return sources
 
@@ -1072,36 +1087,78 @@ def optimization_markdown(case: dict, factors, constraints, grid, plans, model, 
     return "\n".join(L) + "\n"
 
 
-def fill_all_contract_keys(rb: C.ResultBuilder) -> None:
+def _is_placeholder(val: Any) -> bool:
+    return isinstance(val, str) and (
+        val.strip().upper() in ("TODO", "TBD", "PLACEHOLDER")
+        or val.strip().startswith("REQUIRED:")
+    )
+
+
+KNOWN_OPT_CONTRACT_MAP = {
+    "plans": "plans",
+    "candidate_plans": "plans",
+    "versioned_plans": "plans",
+    "design_points": "design_points",
+    "next_runs": "design_points",
+    "response_model": "response_model",
+    "model": "response_model",
+    "counts": "counts",
+    "optimum": "optimum",
+    "factors": "factors",
+    "parameters": "factors",
+    "constraints": "constraints",
+    "recommended": "recommended",
+    "recommended_plan": "recommended",
+    "booking_contract": "booking_contract",
+    "resource_contract": "booking_contract",
+    "risks": "risk_and_anomaly_handling",
+    "risk_and_anomaly_handling": "risk_and_anomaly_handling",
+    "confirmations": "confirmations_required",
+    "confirmations_required": "confirmations_required",
+    "experiment_plan": "experiment_protocol",
+    "experiment_protocol": "experiment_protocol",
+    "prospective_disclaimer": "prospective_disclaimer",
+    "summary": "summary",
+    "result": "result",
+    "evidence": "evidence",
+    "uncertainties": "uncertainties",
+    "uncertainty": "uncertainties",
+    "status": "status",
+}
+
+
+def extract_contract_key_list(contract: Any) -> list[str]:
+    if contract is None:
+        return []
+    keys = []
+    if isinstance(contract, dict):
+        if isinstance(contract.get("properties"), dict):
+            keys.extend(str(k) for k in contract["properties"].keys())
+        elif isinstance(contract.get("required_fields"), list):
+            keys.extend(str(k) for k in contract["required_fields"])
+        elif isinstance(contract.get("fields"), list):
+            keys.extend(str(k) for k in contract["fields"])
+        else:
+            keys.extend(str(k) for k in contract.keys() if k not in ("required", "type", "$schema"))
+    elif isinstance(contract, list):
+        keys.extend(str(k) for k in contract)
+    return list(dict.fromkeys(keys))
+
+
+def custom_contract_keys(contract: Any) -> list[str]:
+    return [
+        k for k in extract_contract_key_list(contract)
+        if k.lower() not in KNOWN_OPT_CONTRACT_MAP and k not in ("case_id", "challenge_id", "output_contract")
+    ]
+
+
+def fill_all_contract_keys(rb: C.ResultBuilder, strict_agent: bool = False) -> None:
     contract = rb.case.get("output_contract")
     rb.data["output_contract"] = contract
-    known = {
-        "plans": "plans",
-        "candidate_plans": "plans",
-        "versioned_plans": "plans",
-        "design_points": "design_points",
-        "next_runs": "design_points",
-        "response_model": "response_model",
-        "model": "response_model",
-        "counts": "counts",
-        "optimum": "optimum",
-        "factors": "factors",
-        "parameters": "factors",
-        "constraints": "constraints",
-        "recommended": "recommended",
-        "recommended_plan": "recommended",
-        "booking_contract": "booking_contract",
-        "resource_contract": "booking_contract",
-        "risks": "risk_and_anomaly_handling",
-        "confirmations": "confirmations_required",
-        "experiment_plan": "experiment_protocol",
-        "result": "result",
-        "evidence": "evidence",
-        "uncertainties": "uncertainties",
-        "status": "status",
-    }
-    rb.apply_contract(known)
-    # Eliminate any remaining unmapped null keys (EXCEPT `optimum` which MUST stay None when model != fitted!)
+    for k in list(rb.data.keys()):
+        if _is_placeholder(rb.data.get(k)):
+            rb.data.pop(k, None)
+    rb.apply_contract(KNOWN_OPT_CONTRACT_MAP)
     unmapped = list((rb.data.get("contract_compliance") or {}).get("unmapped") or [])
     still_unmapped = []
     for key in unmapped:
@@ -1109,7 +1166,10 @@ def fill_all_contract_keys(rb: C.ResultBuilder) -> None:
         if "optim" in low and (rb.data.get("response_model") or {}).get("status") != "fitted":
             rb.data[key] = None
             continue
-        if rb.data.get(key) is not None:
+        if key in rb.data and rb.data.get(key) is not None and not _is_placeholder(rb.data.get(key)):
+            continue
+        if strict_agent:
+            still_unmapped.append(key)
             continue
         if any(w in low for w in ("plan", "version", "candidate", "design")):
             rb.data[key] = rb.data.get("plans")
@@ -1160,7 +1220,77 @@ def run(args) -> int:
     for ss in sci_sources:
         rb.add_source(input_dir / ss["path"], "ok", "scientific_source")
 
-    factors, notes = build_factors(case, input_dir)
+    # Zero-clobber pre-load of Agent enrichment or direct result.json overrides BEFORE factor checks
+    existing_res = C.read_json(out_dir / "result.json") if (out_dir / "result.json").exists() else None
+    enrich_p = Path(args.enrich) if args.enrich else (work_dir / "enrichment.json")
+    eobj = C.read_json(enrich_p) if (enrich_p.exists() and (args.enrich or args.stage == "finalize" or enrich_p.exists())) else None
+    effective_case = dict(case)
+    if isinstance(existing_res, dict) and str(existing_res.get("case_id")) == str(rb.data["case_id"]):
+        for k_ov in ("factors", "constraints", "booking_contract", "objectives"):
+            if existing_res.get(k_ov) and not effective_case.get(k_ov):
+                effective_case[k_ov] = existing_res[k_ov]
+    if isinstance(eobj, dict):
+        for k_ov in ("factors", "parameters", "constraints", "booking_contract", "resource_contract", "objectives", "candidate_plans", "plans"):
+            if eobj.get(k_ov) is not None:
+                effective_case[k_ov] = eobj[k_ov]
+
+    factors, notes = build_factors(effective_case, input_dir)
+
+    # Always write full scientific source briefing during intake (even when factors must be extracted from PDF/MD sources!)
+    if args.stage == "intake":
+        contract_preview = parse_booking_contract(effective_case)
+        data_preview = find_data(effective_case, input_dir)
+        custom_keys = custom_contract_keys(case.get("output_contract"))
+        brief_in = [
+            f"# Bounded Experiment Optimization Intake Briefing — `{rb.data['case_id']}`", "",
+            f"- Auto-detected JSON factors: **{len(factors)}** (`{[f['name'] for f in factors]}`)",
+            f"- Auto-detected booking contract: `{json.dumps(contract_preview, ensure_ascii=False)}`",
+            f"- Historical/measured data file: `{str(data_preview) if data_preview else 'NONE (prospective planning only -> optimum MUST stay null!)'}`",
+            f"- `output_contract`: `{json.dumps(case.get('output_contract'), ensure_ascii=False)}`", "",
+        ]
+        if custom_keys:
+            brief_in.extend([
+                "## Custom `output_contract` Keys Required in `contract_fields`",
+                "You MUST populate every key below inside `/app/work/enrichment.json` under `\"contract_fields\"`:",
+                *[f"- `{ck}`" for ck in custom_keys],
+                "",
+            ])
+        brief_in.extend([
+            "## `case.json` Raw Content",
+            "```json",
+            json.dumps(case, ensure_ascii=False, indent=2)[:8000],
+            "```", "",
+        ])
+        if task:
+            brief_in.extend(["## Task Instructions (`/input/task.md`)", "```text", task[:6000], "```", ""])
+        if sci_sources:
+            brief_in.append("## Full Scientific Sources & Prospective Contracts in `/input`")
+            for ss in sci_sources[:15]:
+                full_txt = (ss.get("full_text") or ss.get("excerpt") or "")[:12000]
+                brief_in.append(f"### `{ss['path']}` (`{ss['sha256'][:12]}`)\n```text\n{full_txt}\n```\n")
+        C.write_text(work_dir / "briefing.md", "\n".join(brief_in))
+        C.write_json(work_dir / "enrichment_template.json", {
+            "summary": "",
+            "tradeoff_rationale": "",
+            "risk_and_anomaly_handling": [],
+            "confirmations_required": [],
+            "contract_fields": {ck: f"REQUIRED: populate '{ck}' per output_contract & task.md" for ck in custom_keys},
+            "uncertainties": [],
+        })
+        print(json.dumps({
+            "ok": True,
+            "stage": "intake",
+            "case_id": rb.data["case_id"],
+            "auto_factors": len(factors),
+            "scientific_sources": len(sci_sources),
+            "data_file": str(data_preview) if data_preview else None,
+            "required_custom_contract_keys": custom_keys,
+            "briefing": str(work_dir / "briefing.md"),
+            "template": str(work_dir / "enrichment_template.json"),
+            "next_step": "Read /app/work/briefing.md, encode verified factors/constraints/booking_contract/plans/risks/contract_fields in /app/work/enrichment.json, and run --stage finalize",
+        }, ensure_ascii=False))
+        return 0
+
     if not factors:
         rb.data["uncertainty"].append("No finite factors/parameters were supplied in case.json or companion files.")
         rb.data["uncertainties"] = list(rb.data["uncertainty"])
@@ -1170,16 +1300,16 @@ def run(args) -> int:
         rb.write()
         return 0
 
-    constraints, constraint_errors = normalise_constraints(case, factors)
+    constraints, constraint_errors = normalise_constraints(effective_case, factors)
     grid, grid_notes = feasible_grid(factors, constraints)
     notes += grid_notes
-    contract = parse_booking_contract(case)
+    contract = parse_booking_contract(effective_case)
 
-    plans = plan_designs(case, factors, constraints, grid, contract) if grid else []
+    plans = plan_designs(effective_case, factors, constraints, grid, contract) if grid else []
     rec = next((p["version"] for p in plans if p["recommended"]), None)
 
-    data_path = find_data(case, input_dir)
-    objectives = as_list(deep(case, "objectives", "responses", default=[]))
+    data_path = find_data(effective_case, input_dir)
+    objectives = as_list(deep(effective_case, "objectives", "responses", default=[]))
     if not objectives:
         objectives = [{
             "name": deep(case, "response_column", "response", default="response") or "response",
@@ -1239,31 +1369,40 @@ def run(args) -> int:
         "Confirm actual instrument booking slot availability and current reagent lot pricing (organizer contract numbers are prospective planning figures only).",
     ]
 
-    # Optional guarded Agent --enrich merge
-    enrich_p = Path(args.enrich) if args.enrich else (work_dir / "enrichment.json")
-    if enrich_p.exists() and (args.enrich or args.stage == "finalize"):
-        try:
-            eobj = C.read_json(enrich_p)
-            if isinstance(eobj, dict):
-                if isinstance(eobj.get("risk_and_anomaly_handling"), list) and eobj["risk_and_anomaly_handling"]:
-                    risks = eobj["risk_and_anomaly_handling"]
-                if isinstance(eobj.get("confirmations_required"), list) and eobj["confirmations_required"]:
-                    confirmations = [str(x) for x in eobj["confirmations_required"] if str(x).strip()]
-                if isinstance(eobj.get("tradeoff_rationale"), str) and eobj["tradeoff_rationale"].strip():
-                    rb.data["tradeoff_rationale"] = eobj["tradeoff_rationale"].strip()
-                if isinstance(eobj.get("contract_fields"), dict):
-                    for k, v in eobj["contract_fields"].items():
-                        # Never allow enrichment to fabricate an optimum when model != fitted!
-                        if "optim" in k.lower() and model.get("status") != "fitted":
-                            continue
-                        if k not in ("case_id", "challenge_id", "output_contract", "counts") and v is not None:
-                            rb.data[k] = v
-                if isinstance(eobj.get("uncertainties"), list):
-                    for u in eobj["uncertainties"]:
-                        if isinstance(u, str) and u.strip():
-                            notes.append(u.strip())
-        except Exception as exc:
-            notes.append(f"Enrichment parse warning: {exc}")
+    # Zero-clobber preservation of direct /app/output/result.json fields + guarded --enrich merge
+    if isinstance(existing_res, dict) and str(existing_res.get("case_id")) == str(rb.data["case_id"]):
+        for ek, ev in existing_res.items():
+            if ek not in ("case_id", "challenge_id", "output_contract", "counts", "optimum", "artifacts", "validation") and ev is not None:
+                if "optim" in ek.lower() and model.get("status") != "fitted":
+                    continue
+                rb.data.setdefault(ek, ev)
+
+    if isinstance(eobj, dict):
+        if isinstance(eobj.get("risk_and_anomaly_handling"), list) and eobj["risk_and_anomaly_handling"]:
+            risks = eobj["risk_and_anomaly_handling"]
+        if isinstance(eobj.get("confirmations_required"), list) and eobj["confirmations_required"]:
+            confirmations = [str(x) for x in eobj["confirmations_required"] if str(x).strip()]
+        if isinstance(eobj.get("tradeoff_rationale"), str) and eobj["tradeoff_rationale"].strip():
+            rb.data["tradeoff_rationale"] = eobj["tradeoff_rationale"].strip()
+        if isinstance(eobj.get("summary"), str) and eobj["summary"].strip():
+            rb.data["agent_summary"] = eobj["summary"].strip()
+        extra_cf = dict(eobj.get("contract_fields") or {}) if isinstance(eobj.get("contract_fields"), dict) else {}
+        for top_k, top_v in eobj.items():
+            if top_k not in (
+                "summary", "tradeoff_rationale", "risk_and_anomaly_handling", "confirmations_required",
+                "contract_fields", "uncertainties", "factors", "parameters", "constraints",
+                "booking_contract", "resource_contract", "objectives", "candidate_plans", "plans",
+            ) and top_k not in extra_cf:
+                extra_cf[top_k] = top_v
+        for k, v in extra_cf.items():
+            if "optim" in k.lower() and model.get("status") != "fitted":
+                continue
+            if k not in ("case_id", "challenge_id", "output_contract", "counts") and v is not None and not _is_placeholder(v):
+                rb.data[k] = v
+        if isinstance(eobj.get("uncertainties"), list):
+            for u in eobj["uncertainties"]:
+                if isinstance(u, str) and u.strip():
+                    notes.append(u.strip())
 
     C.write_json(out_dir / "design.json", {
         "prospective_disclaimer": PROSPECTIVE_DISCLAIMER,
@@ -1316,7 +1455,7 @@ def run(args) -> int:
             brief.append(f"### `{ss['path']}` (`{ss['sha256'][:12]}`)\n{ss['excerpt']}\n")
     C.write_text(work_dir / "briefing.md", "\n".join(brief))
 
-    clean_plans = [{k: v for k, v in p.items() if k != "points"} for p in plans]
+    clean_plans = [dict(p) for p in plans]
     counts = {
         "factors": len(factors),
         "constraints": len(constraints),
@@ -1395,8 +1534,10 @@ def run(args) -> int:
         status = "partial"
     rb.finish(
         status,
-        f"{len(factors)} factor(s), {len(grid)} feasible point(s), {len(plans)} versioned designs; "
-        f"model={model.get('status')}; optimum={model.get('optimum_status')}; recommended {rec}.",
+        rb.data.pop("agent_summary", None) or (
+            f"{len(factors)} factor(s), {len(grid)} feasible point(s), {len(plans)} versioned designs; "
+            f"model={model.get('status')}; optimum={model.get('optimum_status')}; recommended {rec}."
+        ),
     )
     for p, kind in [
         (out_dir / "optimization.md", "report"),
@@ -1409,7 +1550,7 @@ def run(args) -> int:
     ]:
         if p.exists():
             rb.add_artifact(p, kind)
-    fill_all_contract_keys(rb)
+    fill_all_contract_keys(rb, strict_agent=(args.stage == "finalize"))
     rb.write()
     return 0
 
@@ -1422,7 +1563,7 @@ def parse_args(argv=None):
     ap.add_argument("--work", default="/app/work")
     ap.add_argument("--input-dir", default=None)
     ap.add_argument("--enrich", default=None)
-    ap.add_argument("--stage", default="auto", choices=["auto", "prepare", "finalize"])
+    ap.add_argument("--stage", default="auto", choices=["auto", "intake", "prepare", "finalize"])
     return ap.parse_args(argv)
 
 

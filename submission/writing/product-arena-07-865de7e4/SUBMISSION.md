@@ -11,7 +11,7 @@
 
 Skill 采用**“静态语法与项目暂存 + CJK 感知多遍编译闭环 + 事实保真审计 + 独立校验”**架构：
 
-1. **`SKILL.md`**：提供三步闭环工作流（`prepare` 工程盘点与初编译诊断 -> 基于 `/app/work/briefing.md` 完成任务要求的 LaTeX 写作/模板适配/报错修复并生成 `candidate_main.tex` 与 `enrichment.json` -> `finalize` 多遍重编译、PDF 预览渲染与 `validate.py` 独立核验）。
+1. **`SKILL.md`**：提供三步零覆盖（Zero-Clobber）闭环工作流（`--stage intake` 非破坏性工程暂存、支持文件拷贝与初编译诊断 -> 基于 `/app/work/briefing.md` 直接编辑 `/app/output/main.tex` 完成全部 LaTeX 写作/模板适配/公式与 `booktabs` 三线表构建/报错修复并生成 `enrichment.json` -> `--stage finalize` 原地多遍收敛重编译、PDF 预览渲染与 `validate.py` 独立核验）。
 2. **`scripts/run.py`（核心 LaTeX 分析、修复与多遍构建引擎）**：
    - **静态结构分析与自动修复**：检查花括号配对、`\begin`/`\end` 环境栈、行内/行间数学定界符与 `\left`/`\right` 配对、表格外未转义 `&`、重复 `\label`、未定义 `\ref`/`\cite` 及插图路径，并按需补齐 `amsmath`、`amssymb`、`mathtools`、`booktabs`、`multirow`、`tabularx`、`siunitx`、`graphicx`、`hyperref`、`ctex` 等宏包。
    - **智能引擎选择与多遍收敛编译**：自动识别中文字符、`ctex`/`xeCJK`/`fontspec` 切换到 `xelatex`/`lualatex`（或 `latexmk -xelatex`）；在检测到 `.bcf` 或 `.aux` 引用请求时自动串联 `engine -> biber/bibtex -> engine -> engine` 多轮构建直至交叉引用与文献编号完全收敛；失败时从 `.log` 解析精确文件名、行号与错误上下文。

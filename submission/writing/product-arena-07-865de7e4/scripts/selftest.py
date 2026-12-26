@@ -97,11 +97,21 @@ def main():
             "output_contract": ["case_id", "main_tex", "custom_deliverable", "fact_mapping"],
         }), encoding="utf-8")
         out_rev = tmp / "out_rev"
+        # Verify --stage intake stages project and writes briefing.md WITHOUT prematurely writing result.json
+        rc_in, o_in, e_in = call([
+            sys.executable, "-B", str(RUN),
+            "--input", str(case_rev), "--task", str(TASK),
+            "--out", str(out_rev), "--work", str(work_rev), "--stage", "intake",
+        ])
+        if rc_in != 0 or (out_rev / "result.json").exists() or not (work_rev / "briefing.md").exists():
+            failures.append(f"intake stage failed or prematurely wrote result.json: rc={rc_in}")
+        # Also verify editing out_rev/main.tex in place without --tex flag is preserved by --stage finalize!
+        (out_rev / "main.tex").write_text(rev_tex.read_text(encoding="utf-8"), encoding="utf-8")
         rc_r, o_r, e_r = call([
             sys.executable, "-B", str(RUN),
             "--input", str(case_rev), "--task", str(TASK),
             "--out", str(out_rev), "--work", str(work_rev),
-            "--tex", str(rev_tex), "--enrich", str(enrich_p), "--stage", "finalize",
+            "--enrich", str(enrich_p), "--stage", "finalize",
         ])
         if rc_r != 0:
             failures.append(f"agent revision mode failed: {e_r or o_r}")

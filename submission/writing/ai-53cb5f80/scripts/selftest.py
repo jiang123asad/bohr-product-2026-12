@@ -136,6 +136,13 @@ def main() -> int:
         }
         (inp2 / "case.json").write_text(json.dumps(case2, ensure_ascii=False), encoding="utf-8")
         out2, work2 = tmp / "out2", tmp / "work2"
+        # Verify --stage intake writes full_manuscript.md & briefing.md WITHOUT prematurely writing result.json
+        rc2_in, o2_in, e2_in = _run([
+            sys.executable, "-B", str(RUN),
+            "--input", str(inp2 / "case.json"), "--out", str(out2), "--work", str(work2), "--stage", "intake",
+        ])
+        if rc2_in != 0 or (out2 / "result.json").exists() or not (work2 / "full_manuscript.md").exists():
+            failures.append(f"intake stage failed or prematurely created result.json: rc={rc2_in}")
         rc2, o2, e2 = _run([
             sys.executable, "-B", str(RUN),
             "--input", str(inp2 / "case.json"), "--out", str(out2), "--work", str(work2),

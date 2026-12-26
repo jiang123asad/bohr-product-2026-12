@@ -1082,6 +1082,131 @@ def restore_record(items, quarantined: list[dict], input_dir: Path, out_dir: Pat
     }
 
 
+def apply_record_and_chain_curation(records: list[dict], chains: list[dict], enrich_obj: dict | None, result: dict) -> list[dict]:
+    """Apply Agent-verified metadata, aliases, supersedes links, and explicit version_chains BEFORE archiving/indexing."""
+    if not isinstance(enrich_obj, dict):
+        return chains
+    by_ref: dict[str, dict] = {}
+    for r in records:
+        for k in (r["file_id"], r["path"], r["name"], Path(r["name"]).stem):
+            if k:
+                by_ref.setdefault(str(k).strip().lower(), r)
+
+    fm_raw = enrich_obj.get("file_metadata") or enrich_obj.get("metadata_overrides") or enrich_obj.get("curated_files")
+    fm_items: list[tuple[str, dict]] = []
+    if isinstance(fm_raw, dict):
+        fm_items = [(str(k), v) for k, v in fm_raw.items() if isinstance(v, dict)]
+    elif isinstance(fm_raw, list):
+        for it in fm_raw:
+            if isinstance(it, dict):
+                rk = it.get("file_id") or it.get("path") or it.get("name")
+                if rk:
+                    fm_items.append((str(rk), it))
+
+    for ref_k, patch in fm_items:
+        rec = by_ref.get(ref_k.strip().lower())
+        if not rec:
+            continue
+        src_meta = patch.get("metadata") if isinstance(patch.get("metadata"), dict) else patch
+        for field in META_FIELDS:
+            if field in src_meta and src_meta[field] not in (None, "", []) and not K.is_placeholder(src_meta[field]):
+                val = src_meta[field]
+                if field == "year":
+                    val = clean_year(val)
+                elif field == "authors":
+                    val = as_authors(val)
+                elif field == "doi":
+                    val = norm_doi(val)
+                elif field == "tags" and isinstance(val, str):
+                    val = [t.strip() for t in re.split(r"[;,，；]", val) if t.strip()]
+                if val not in (None, "", []):
+                    rec["metadata"][field] = val
+                    rec["metadata_provenance"][field] = {
+                        "source": "agent_curated",
+                        "locator": str(patch.get("locator") or f"content:{rec['path']}"),
+                    }
+                    if field == "version_label":
+                        rec["version_label"] = val
+        if isinstance(patch.get("kind"), str) and patch["kind"].strip():
+            rec["kind"] = patch["kind"].strip()
+        if isinstance(patch.get("aliases"), list):
+            merged_al = list(dict.fromkeys([*(rec.get("aliases") or []), *(str(a).strip() for a in patch["aliases"] if str(a).strip())]))
+            rec["aliases"] = [a for a in merged_al if a not in (rec["path"], rec["name"])]
+        if isinstance(patch.get("supersedes_hint") or patch.get("supersedes"), str):
+            sh = str(patch.get("supersedes_hint") or patch.get("supersedes")).strip()
+            if sh:
+                rec["supersedes_hint"] = sh
+        if isinstance(patch.get("administrative_note"), str) and patch["administrative_note"].strip():
+            rec["administrative_note"] = patch["administrative_note"].strip()
+
+    # Explicit curated version chains override
+    vc_raw = enrich_obj.get("version_chains")
+    if isinstance(vc_raw, list) and vc_raw:
+        by_fid = {r["file_id"]: r for r in records}
+        new_chains = []
+        assigned_fids: set[str] = set()
+        for idx, ch in enumerate(vc_raw, 1):
+            if not isinstance(ch, dict):
+                continue
+            raw_members = ch.get("file_ids") or ch.get("members") or []
+            ordered_recs = []
+            for m in raw_members:
+                r = by_fid.get(str(m).strip()) or by_ref.get(str(m).strip().lower())
+                if r and r["file_id"] not in assigned_fids and r not in ordered_recs:
+                    ordered_recs.append(r)
+            if len(ordered_recs) < 2:
+                continue
+            cid = str(ch.get("chain_id") or f"V{len(new_chains) + 1:03d}")
+            diffs = []
+            for prev, cur in zip(ordered_recs, ordered_recs[1:]):
+                ratio = similarity(prev["_text"], cur["_text"]) if prev["_text"] and cur["_text"] else None
+                prev_lines = prev["_text"].split("\n") if prev["_text"] else []
+                cur_lines = cur["_text"].split("\n") if cur["_text"] else []
+                added = removed = 0
+                first_change = None
+                for line in difflib.unified_diff(prev_lines, cur_lines, lineterm="", n=0):
+                    if line.startswith("+") and not line.startswith("+++"):
+                        added += 1
+                        first_change = first_change or line[1:]
+                    elif line.startswith("-") and not line.startswith("---"):
+                        removed += 1
+                        first_change = first_change or line[1:]
+                diffs.append({
+                    "from": prev["file_id"],
+                    "to": cur["file_id"],
+                    "similarity": round(ratio, 4) if ratio is not None else None,
+                    "lines_added": added,
+                    "lines_removed": removed,
+                    "words_delta": cur["profile"]["words"] - prev["profile"]["words"],
+                    "first_changed_line": (first_change or "")[:160] or None,
+                    "locator": f"{cur['path']}#whole-file",
+                })
+            new_chains.append({
+                "chain_id": cid,
+                "version_key": str(ch.get("version_key") or ordered_recs[0]["version_key"] or ordered_recs[0]["file_id"].lower()),
+                "file_ids": [r["file_id"] for r in ordered_recs],
+                "latest_file_id": ordered_recs[-1]["file_id"],
+                "ordering_basis": str(ch.get("ordering_basis") or "agent-curated from administrative version notes, content diffs, and timestamps"),
+                "differences": diffs,
+            })
+            assigned_fids.update(r["file_id"] for r in ordered_recs)
+        if new_chains:
+            for r in records:
+                for k_clr in ("version_chain", "version_rank", "is_latest", "supersedes", "superseded_by"):
+                    r.pop(k_clr, None)
+            for ch_obj in new_chains:
+                ord_r = [by_fid[fid] for fid in ch_obj["file_ids"]]
+                for pos, rec in enumerate(ord_r):
+                    rec["version_chain"] = ch_obj["chain_id"]
+                    rec["version_rank"] = pos + 1
+                    rec["is_latest"] = pos == len(ord_r) - 1
+                    rec["supersedes"] = ord_r[pos - 1]["file_id"] if pos > 0 else None
+                    rec["superseded_by"] = ord_r[pos + 1]["file_id"] if pos + 1 < len(ord_r) else None
+            K.add_change(result, "curate_version_chains", detail=f"{len(new_chains)} chain(s)")
+            return new_chains
+    return chains
+
+
 def apply_decisions_and_enrichment(conflicts, workorder_results, decisions_obj, enrich_obj, result):
     for obj in (decisions_obj, enrich_obj):
         if not isinstance(obj, dict):
@@ -1097,6 +1222,8 @@ def apply_decisions_and_enrichment(conflicts, workorder_results, decisions_obj, 
                 result["uncertainty"].append(f"decision references unknown conflict {cid}")
                 continue
             dec_val = entry.get("decision") or entry.get("resolution")
+            if K.is_placeholder(dec_val):
+                continue
             conflict["status"] = "resolved" if dec_val not in (None, "", "needs_review") else "needs_review"
             conflict["resolution"] = dec_val
             conflict["note"] = entry.get("note")
@@ -1104,25 +1231,44 @@ def apply_decisions_and_enrichment(conflicts, workorder_results, decisions_obj, 
             K.add_change(result, f"resolve:{cid}", detail=str(dec_val))
 
     if isinstance(enrich_obj, dict):
-        # Merge agent-refined workorder/question answers
         wo_over = enrich_obj.get("workorder_results") or enrich_obj.get("question_answers")
         if isinstance(wo_over, list) and wo_over:
             by_qid = {w["query_id"]: w for w in workorder_results}
             for item in wo_over:
                 if isinstance(item, dict):
-                    qid = str(item.get("query_id") or item.get("id") or "")
+                    ans_val = item.get("answer_summary") or item.get("answer")
+                    if K.is_placeholder(ans_val):
+                        continue
+                    qid = str(item.get("query_id") or item.get("id") or f"WO-{len(workorder_results)+1:02d}")
                     if qid in by_qid:
-                        if item.get("answer_summary") or item.get("answer"):
-                            by_qid[qid]["answer_summary"] = str(item.get("answer_summary") or item.get("answer"))
-                        if item.get("evidence_locator"):
-                            by_qid[qid]["top_locator"] = str(item["evidence_locator"])
+                        if ans_val:
+                            by_qid[qid]["answer_summary"] = str(ans_val)
+                        if item.get("evidence_locator") or item.get("top_locator"):
+                            by_qid[qid]["top_locator"] = str(item.get("evidence_locator") or item.get("top_locator"))
+                        if item.get("top_file_id"):
+                            by_qid[qid]["top_file_id"] = str(item["top_file_id"])
                     else:
-                        workorder_results.append(item)
-        extra_cf = enrich_obj.get("contract_fields")
-        if isinstance(extra_cf, dict):
-            for k, v in extra_cf.items():
-                if k not in ("case_id", "challenge_id", "output_contract", "files", "archive", "counts") and v is not None:
-                    result[k] = v
+                        workorder_results.append({
+                            "query_id": qid,
+                            "kind": str(item.get("kind") or "workorder"),
+                            "query": str(item.get("query") or item.get("question") or qid),
+                            "matched_count": int(item.get("matched_count", 1)),
+                            "top_file_id": item.get("top_file_id"),
+                            "top_locator": item.get("evidence_locator") or item.get("top_locator"),
+                            "answer_summary": str(ans_val or ""),
+                            "hits": item.get("hits") or [],
+                        })
+        extra_cf = dict(enrich_obj.get("contract_fields") or {}) if isinstance(enrich_obj.get("contract_fields"), dict) else {}
+        for top_k, top_v in enrich_obj.items():
+            if top_k not in (
+                "summary", "resolutions", "decisions", "workorder_results", "question_answers",
+                "file_metadata", "metadata_overrides", "curated_files", "version_chains",
+                "contract_fields", "uncertainties",
+            ) and top_k not in extra_cf:
+                extra_cf[top_k] = top_v
+        for k, v in extra_cf.items():
+            if k not in ("case_id", "challenge_id", "output_contract", "files", "archive", "counts") and v is not None and not K.is_placeholder(v):
+                result[k] = v
         if isinstance(enrich_obj.get("summary"), str) and enrich_obj["summary"].strip():
             result["agent_summary"] = enrich_obj["summary"].strip()
         if isinstance(enrich_obj.get("uncertainties"), list):
@@ -1131,22 +1277,68 @@ def apply_decisions_and_enrichment(conflicts, workorder_results, decisions_obj, 
                     result["uncertainty"].append(u.strip())
 
 
+LIBRARY_ALIAS_MAP = {
+    "inventory": "files",
+    "documents": "files",
+    "archive_manifest": "archive",
+    "restore_plan": "restore",
+    "conflict_log": "conflicts",
+    "search_results": "workorder_results",
+    "question_answers": "workorder_results",
+    "answers": "workorder_results",
+}
+
+
 def write_briefing(work_dir: Path, case_id: str, case: dict, task_text: str,
                    records: list[dict], chains: list[dict], duplicates: list[dict],
-                   conflicts: list[dict], workorder_results: list[dict]) -> None:
+                   conflicts: list[dict], workorder_results: list[dict],
+                   ctx_admin: dict | None = None) -> None:
     work_dir.mkdir(parents=True, exist_ok=True)
     contract = K.get_contract(case)
+    custom_keys = K.custom_contract_keys(contract, LIBRARY_ALIAS_MAP)
+
+    # Write complete extracted full-text cache across all ingested library files for deep agent reading
+    ft_lines = [f"# Full Extracted Texts & Headers of All Library Files — `{case_id}`", ""]
+    for r in records:
+        ft_lines.extend([
+            f"## `{r['file_id']}` — `{r['path']}` (`{r['kind']}`, status=`{r['status']}`, bytes={r['size_bytes']}, perms=`{r['permissions_octal']}`)",
+            f"- SHA-256: `{r['sha256']}` | Text SHA-256: `{r['text_sha256']}` | Method: `{r['text_method']}`",
+            f"- Auto Metadata: `{json.dumps(r['metadata'], ensure_ascii=False)}`",
+            f"- Aliases: `{r.get('aliases')}` | Supersedes Hint: `{r.get('supersedes_hint')}` | Admin Note: `{r.get('administrative_note')}`",
+        ])
+        if r.get("text_error"):
+            ft_lines.append(f"- Extraction Error: `{r['text_error']}`")
+        if r.get("_text"):
+            ft_lines.extend(["```text", r["_text"][:5000], "```"])
+        ft_lines.append("")
+    K.write_text(work_dir / "documents_fulltext.md", "\n".join(ft_lines))
+
     lines = [
         f"# Research File Library Briefing — `{case_id}`",
         "",
         f"- Ingested files: **{len(records)}** | Version chains: **{len(chains)}** | Duplicate groups: **{len(duplicates)}** | Open conflicts: **{sum(1 for c in conflicts if c['status'] == 'open')}**",
+        f"- Full extracted texts of all {len(records)} files saved at: `/app/work/documents_fulltext.md` (**MUST READ to verify titles, DOIs, project codes, version notes, and workorder answers!**)",
         f"- `output_contract`: `{json.dumps(contract, ensure_ascii=False) if contract is not None else 'standard library manifest + outer fields'}`",
         "",
     ]
-    if task_text:
-        lines.extend(["## Task Instructions", "```text", task_text[:3000], "```", ""])
+    if custom_keys:
+        lines.extend([
+            "## Custom `output_contract` Keys Required in `contract_fields`",
+            "You MUST populate every key below inside `/app/work/enrichment.json` under `\"contract_fields\"` (or directly in `/app/output/result.json`):",
+            *[f"- `{ck}`" for ck in custom_keys],
+            "",
+        ])
     lines.extend([
-        "## Ingested Documents & Metadata",
+        "## Raw `case.json` Specification (Aliases, Version Notes, Workorders, Contract)",
+        "```json",
+        json.dumps(case, ensure_ascii=False, indent=2)[:8000],
+        "```",
+        "",
+    ])
+    if task_text:
+        lines.extend(["## Task Instructions (`/input/task.md`)", "```text", task_text[:6000], "```", ""])
+    lines.extend([
+        "## Ingested Documents & Auto-Detected Metadata",
         "| ID | Path | Kind | Status | SHA256[:12] | Title | Year | DOI | Aliases | Chain/Rank | DupOf |",
         "|---|---|---|---|---|---|---:|---|---|---|---|",
     ])
@@ -1155,18 +1347,43 @@ def write_briefing(work_dir: Path, case_id: str, case: dict, task_text: str,
         ch = f"{r.get('version_chain') or '-'}/{r.get('version_rank') or '-'}{'*' if r.get('is_latest') else ''}"
         lines.append(
             f"| `{r['file_id']}` | `{r['path']}` | {r['kind']} | `{r['status']}` | `{(r['sha256'] or 'UNREADABLE')[:12]}` | "
-            f"{str(m.get('title') or '')[:42]} | {m.get('year') or ''} | {m.get('doi') or ''} | "
-            f"{', '.join(r.get('aliases') or [])[:30]} | {ch} | {r.get('duplicate_of') or '-'} |"
+            f"{str(m.get('title') or '')[:48]} | {m.get('year') or ''} | {m.get('doi') or ''} | "
+            f"{', '.join(r.get('aliases') or [])[:32]} | {ch} | {r.get('duplicate_of') or '-'} |"
         )
+    if chains:
+        lines.extend(["", "## Auto-Detected Version Chains (override via `version_chains` in `enrichment.json` if administrative notes specify additional links)"])
+        for ch_i in chains:
+            lines.append(f"- `{ch_i['chain_id']}` (`{ch_i['version_key']}`): `{' -> '.join(ch_i['file_ids'])}` (latest=`{ch_i['latest_file_id']}`)")
     if conflicts:
-        lines.extend(["", "## Conflict Queue (resolvable via `--decisions` or `--enrich`)"])
+        lines.extend(["", "## Conflict Queue (review & resolve via `resolutions` in `enrichment.json`)"])
         for c in conflicts:
             lines.append(f"- `{c['conflict_id']}` [{c['severity']}] `{c['type']}` on {c['file_ids']} ({c['locator']}): {c['message']}")
     if workorder_results:
-        lines.extend(["", "## Workorder Searches / Questions"])
+        lines.extend(["", "## Workorder Searches / Questions (refine with exact passage answers in `workorder_results`)"])
         for w in workorder_results:
             lines.append(f"- `{w['query_id']}` ({w['kind']}): **{w['query']}** -> `{w['answer_summary']}`")
     K.write_text(work_dir / "briefing.md", "\n".join(lines))
+
+    K.write_json(work_dir / "enrichment_template.json", {
+        "summary": "",
+        "file_metadata": {},
+        "version_chains": [],
+        "resolutions": [
+            {"conflict_id": c["conflict_id"], "decision": "needs_review", "note": c["message"]}
+            for c in conflicts
+        ],
+        "workorder_results": [
+            {
+                "query_id": w["query_id"],
+                "answer_summary": w["answer_summary"],
+                "top_file_id": w["top_file_id"],
+                "evidence_locator": w["top_locator"],
+            }
+            for w in workorder_results
+        ],
+        "contract_fields": {ck: f"REQUIRED: populate '{ck}' per output_contract & task.md" for ck in custom_keys},
+        "uncertainties": [],
+    })
 
 
 def main(argv=None):
@@ -1175,7 +1392,7 @@ def main(argv=None):
     parser.add_argument("--task", default="/input/task.md")
     parser.add_argument("--out", default="/app/output")
     parser.add_argument("--work", default="/app/work")
-    parser.add_argument("--stage", default="prepare", choices=("auto", "prepare", "finalize"))
+    parser.add_argument("--stage", default="auto", choices=("auto", "intake", "prepare", "finalize"))
     parser.add_argument("--decisions", default="")
     parser.add_argument("--enrich", default="")
     args = parser.parse_args(argv)
@@ -1219,7 +1436,34 @@ def main(argv=None):
         K.finalize(result, out_dir, case, input_dir, summary=result["summary"])
         return 0
 
+    # Zero-clobber pre-load of existing /app/output/result.json + Agent enrichment BEFORE version chains, archiving & indexing
+    existing_out = None
+    if (out_dir / "result.json").exists():
+        existing_out, _ = K.read_json_arg(str(out_dir / "result.json"))
+    if isinstance(existing_out, dict) and str(existing_out.get("case_id")) == str(case_id):
+        for ek, ev in existing_out.items():
+            if ek not in result and ev is not None and not K.is_placeholder(ev):
+                result[ek] = ev
+
+    decisions_obj, enrich_obj = None, None
+    if args.decisions and Path(args.decisions).exists():
+        decisions_obj, derr = K.read_json_arg(args.decisions)
+        if derr:
+            result["uncertainty"].append(derr)
+    enrich_p = Path(args.enrich) if args.enrich else (work_dir / "enrichment.json")
+    if (args.enrich or args.stage == "finalize" or enrich_p.exists()) and enrich_p.exists():
+        enrich_obj, eerr = K.read_json_arg(str(enrich_p))
+        if eerr:
+            result["uncertainty"].append(eerr)
+
+    # Apply metadata/alias/supersedes overrides first so find_version_groups & archive_plan use curated values!
+    if isinstance(enrich_obj, dict):
+        apply_record_and_chain_curation(records, [], {k: v for k, v in enrich_obj.items() if k != "version_chains"}, result)
+
     chains = find_version_groups(canonical_by_hash(records), ctx_admin["admin_notes"])
+    if isinstance(enrich_obj, dict) and enrich_obj.get("version_chains"):
+        chains = apply_record_and_chain_curation(records, chains, {"version_chains": enrich_obj["version_chains"]}, result)
+
     duplicates, dup_lookup = find_duplicates(records)
     for rec in records:
         rec["duplicate_of"] = dup_lookup.get(rec["file_id"])
@@ -1234,20 +1478,28 @@ def main(argv=None):
 
     lib_index = build_library_index(records, plan_by_fid, out_dir)
     workorder_results = run_workorder_queries(case, task_text, lib_index)
-
-    decisions_obj, enrich_obj = None, None
-    if args.decisions and Path(args.decisions).exists():
-        decisions_obj, derr = K.read_json_arg(args.decisions)
-        if derr:
-            result["uncertainty"].append(derr)
-    enrich_p = Path(args.enrich) if args.enrich else (work_dir / "enrichment.json")
-    if (args.enrich or args.stage == "finalize") and enrich_p.exists():
-        enrich_obj, eerr = K.read_json_arg(str(enrich_p))
-        if eerr:
-            result["uncertainty"].append(eerr)
     apply_decisions_and_enrichment(conflicts, workorder_results, decisions_obj, enrich_obj, result)
 
-    write_briefing(work_dir, case_id, case, task_text, records, chains, duplicates, conflicts, workorder_results)
+    write_briefing(work_dir, case_id, case, task_text, records, chains, duplicates, conflicts, workorder_results, ctx_admin)
+
+    if args.stage == "intake":
+        print(json.dumps({
+            "ok": True,
+            "stage": "intake",
+            "case_id": case_id,
+            "files": len(records),
+            "auto_version_chains": len(chains),
+            "duplicates": len(duplicates),
+            "conflicts": len(conflicts),
+            "workorder_queries": len(workorder_results),
+            "required_custom_contract_keys": K.custom_contract_keys(K.get_contract(case), LIBRARY_ALIAS_MAP),
+            "briefing": str(work_dir / "briefing.md"),
+            "documents_fulltext": str(work_dir / "documents_fulltext.md"),
+            "template": str(work_dir / "enrichment_template.json"),
+            "search_cli": str(out_dir / "search_library.py"),
+            "next_step": "Read /app/work/briefing.md and /app/work/documents_fulltext.md, author /app/work/enrichment.json (file_metadata, version_chains, resolutions, workorder_results, contract_fields), then run --stage finalize",
+        }, ensure_ascii=False))
+        return 0
 
     # Metadata sidecars
     sidecar_dir = out_dir / "metadata"
@@ -1480,16 +1732,8 @@ def main(argv=None):
             (out_dir / "archive/SHA256SUMS", "checksums"),
         ],
         summary=result["summary"],
-        alias_map={
-            "inventory": "files",
-            "documents": "files",
-            "archive_manifest": "archive",
-            "restore_plan": "restore",
-            "conflict_log": "conflicts",
-            "search_results": "workorder_results",
-            "question_answers": "workorder_results",
-            "answers": "workorder_results",
-        },
+        alias_map=LIBRARY_ALIAS_MAP,
+        strict_agent=(args.stage == "finalize"),
     )
     print(json.dumps({
         "status": status,

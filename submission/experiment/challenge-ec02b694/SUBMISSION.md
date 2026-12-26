@@ -11,7 +11,7 @@
 
 Skill 采用**“有限可行域枚举与 AST 安全约束求解 + 机时预约与成本精确算术 + 三版本方案对照 + 条件响应面拟合与独立校验”**架构：
 
-1. **`SKILL.md`**：定义三步闭环工作流（`prepare` 可行域枚举、预约算术核算与三版本基线生成 -> 阅读 `/app/work/briefing.md` 融合文献依据、风险异常预案与专家确认项写入 `enrichment.json` -> `finalize` 守卫合并与 `validate.py` 独立核验）。
+1. **`SKILL.md`**：定义三步零覆盖（Zero-Clobber）闭环工作流（`--stage intake` 非破坏性提取完整文献/规程与前瞻预约契约到 `/app/work/briefing.md` -> 融合源文献参数域、耦合约束、三版本权衡、风险异常预案与专家确认项写入 `enrichment.json` -> `--stage finalize` AST 约束与预约块成本精确核算及 `validate.py` 独立核验）。
 2. **`scripts/run.py`（约束优化与预约成本核算主引擎）**：
    - **多形态有限域与安全约束解析**：兼容 `min/max`、`low/high`、`range`、`bounds`、`levels/choices` 等连续与离散因子定义；通过受限 AST 求值器精确判定单变量上下限、线性组合与多变量耦合不等式，过滤越界点并保留基线中心对照点。
    - **前瞻资源/价格/预约块精确核算**：同时纳入固定开机/标定费、单次试剂耗材费、并行批次通量（`ceil(n_runs / batch_size)`）与仪器预约最小时间块取整（`ceil(hours / booking_block_hours)`），精确核对运行次数、总成本、预约机时与周期上限；若输入已给定 3 套版本化候选方案则逐点审计可行性与成本，否则自动构建 `V1/V2/V3` 三套可比方案并附带明确停止判据。

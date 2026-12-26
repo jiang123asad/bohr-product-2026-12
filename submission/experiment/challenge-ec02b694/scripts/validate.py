@@ -55,8 +55,15 @@ def main(argv=None) -> int:
 
     if "output_contract" in case:
         check("contract-echo", res.get("output_contract") == case.get("output_contract"), "contract changed")
-        unmapped = (res.get("contract_compliance") or {}).get("unmapped") or []
-        check("contract-zero-unmapped", len(unmapped) == 0, f"unmapped={unmapped}")
+        req_keys = R.extract_contract_key_list(case.get("output_contract"))
+        model_st = (res.get("response_model") or {}).get("status")
+        missing_live = [
+            k for k in req_keys
+            if not ("optim" in k.lower() and model_st != "fitted" and k in res)
+            and (k not in res or res.get(k) is None or R._is_placeholder(res.get(k)))
+        ]
+        check("contract-zero-unmapped", len(missing_live) == 0,
+              f"missing_or_placeholder={missing_live} (populate in enrichment.json contract_fields or result.json)")
 
     for art in res.get("artifacts") or []:
         p = out / art["path"]

@@ -113,6 +113,11 @@ def main():
             encoding="utf-8",
         )
 
+        # Verify --stage intake writes briefing.md & cropped panels WITHOUT prematurely creating result.json
+        in_rc, in_out, in_err = run_cmd([sys.executable, "-B", str(RUN), "--input", str(inp), "--out", str(out), "--work", str(work), "--stage", "intake"])
+        if in_rc != 0 or (out / "result.json").exists() or not (work / "briefing.md").exists():
+            failures.append(f"intake stage failed or prematurely created result.json: rc={in_rc}")
+
         code, stdout, stderr = run_cmd([sys.executable, "-B", str(RUN), "--input", str(inp), "--out", str(out), "--work", str(work)])
         if code != 0:
             failures.append(f"run.py failed: {stderr or stdout}")
@@ -141,6 +146,12 @@ def main():
             "axes": [{"axis": "x", "label": "Time", "unit": "s", "scale": "linear", "evidence_type": "visible", "bbox": [200, 520, 600, 560], "panel": 1}],
         }
         (work / "figure_notes.json").write_text(json.dumps(notes, ensure_ascii=False, indent=2), encoding="utf-8")
+        (work / "enrichment.json").write_text(json.dumps({
+            "panels": [
+                {"panel": 1, "panel_label": "a", "y_title": "Signal", "y_unit": "mV", "legend_entries": ["series A", "series B"]},
+            ],
+            "table_comparisons": [{"table_id": "table-01", "comparison": "matches bar height"}],
+        }, ensure_ascii=False, indent=2), encoding="utf-8")
         code, stdout, stderr = run_cmd([sys.executable, "-B", str(RUN), "--input", str(inp), "--out", str(out), "--work", str(work), "--stage", "finalize"])
         if code != 0:
             failures.append(f"notes run failed: {stderr or stdout}")
@@ -148,6 +159,9 @@ def main():
             r2 = load(out / "result.json")
             if (r2.get("counts") or {}).get("accepted_notes", 0) < 2 or (r2.get("counts") or {}).get("rejected_notes", 0) < 1:
                 failures.append("agent note locator gate malfunctioned")
+            p1 = ((r2.get("figures") or [{}])[0].get("panels") or [{}])[0]
+            if p1.get("units", {}).get("y") != "mV" or (p1.get("panel_label") or {}).get("value") != "a":
+                failures.append("unified enrichment.json panel axes/units/label did not update figures[0].panels[0]")
 
         code, stdout, stderr = run_cmd([sys.executable, "-B", str(VALIDATE), "--input", str(inp), "--result", str(out / "result.json")])
         if code != 0:

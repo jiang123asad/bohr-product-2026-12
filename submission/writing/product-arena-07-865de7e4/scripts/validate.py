@@ -40,9 +40,15 @@ def main(argv: list[str] | None = None) -> int:
         if key not in result:
             errors.append(f"missing top-level field: {key}")
 
-    cc = result.get("contract_compliance") or {}
-    if cc.get("unmapped"):
-        errors.append(f"unmapped output_contract keys remain: {cc['unmapped']}")
+    contract = case.get("output_contract") if isinstance(case, dict) else None
+    if contract is not None:
+        req_names = list(dict.fromkeys(core._contract_field_names(contract)))
+        missing_live = [k for k in req_names if k not in result or result[k] is None or engine._is_placeholder(result[k])]
+        if missing_live:
+            errors.append(
+                f"missing or placeholder output_contract fields: {missing_live} "
+                "(populate each in /app/work/enrichment.json under 'contract_fields' or directly in /app/output/result.json)"
+            )
 
     if result.get("status") in ("empty", "error"):
         checks["status"] = result.get("status")

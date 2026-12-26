@@ -34,7 +34,7 @@ import docx_forensics as df  # noqa: E402
 import features  # noqa: E402
 
 CHALLENGE_ID = "ai-53cb5f80"
-SKILL_VERSION = "2.0.0"
+SKILL_VERSION = "3.0.0"
 
 PROTECTED_FUNCTIONS = {
     "formal_definition": "正式定义与概念界定",
@@ -710,6 +710,31 @@ def _normalize_binary_verdict(raw_v: Any) -> tuple[str, str] | None:
     return None
 
 
+def _is_placeholder(val: Any) -> bool:
+    return isinstance(val, str) and (
+        val.strip().upper() in ("TODO", "TBD", "PLACEHOLDER")
+        or val.strip().startswith("REQUIRED:")
+        or val.strip() in ("应保留 或 应修改", "keep or revise")
+    )
+
+
+BUILTIN_CONTRACT_ALIASES = {
+    "case_id", "challenge_id", "output_contract", "result", "main_result",
+    "judgments", "candidate_judgments", "per_candidate_verdicts", "verdicts",
+    "decisions", "decision_table", "items", "candidates", "evidence",
+    "evidence_log", "uncertainties", "uncertainty", "status", "summary",
+    "counts", "scope", "reproducibility", "reproducibility_record", "run_record",
+    "artifacts", "sources",
+}
+
+
+def custom_contract_keys(contract: Any) -> list[str]:
+    if contract is None:
+        return []
+    names = list(dict.fromkeys(core._contract_field_names(contract)))
+    return [n for n in names if n.lower() not in BUILTIN_CONTRACT_ALIASES]
+
+
 def apply_agent_enrichment(decisions: list[dict], candidates: list[dict], meta: dict,
                            enrich_obj: dict, result: dict) -> list[str]:
     """Non-destructively merge validated LLM contextual judgments and contract fields."""
@@ -798,12 +823,14 @@ def apply_agent_enrichment(decisions: list[dict], candidates: list[dict], meta: 
                     target["reason_codes"] = ["P5_conclusion_boundary"]
                     target["reason"] = REASON_CODES["P5_conclusion_boundary"]
 
-    # Merge any explicit contract_fields or summary/uncertainties supplied by the agent
-    extra_fields = enrich_obj.get("contract_fields")
-    if isinstance(extra_fields, dict):
-        for k, v in extra_fields.items():
-            if k not in ("case_id", "challenge_id", "output_contract") and v is not None:
-                result[k] = v
+    # Merge any explicit contract_fields or top-level custom contract keys supplied by the agent
+    extra_fields = dict(enrich_obj.get("contract_fields") or {}) if isinstance(enrich_obj.get("contract_fields"), dict) else {}
+    for top_k, top_v in enrich_obj.items():
+        if top_k not in ("summary", "decisions", "candidates", "judgments", "items", "contract_fields", "uncertainties") and top_k not in extra_fields:
+            extra_fields[top_k] = top_v
+    for k, v in extra_fields.items():
+        if k not in ("case_id", "challenge_id", "output_contract") and v is not None and not _is_placeholder(v):
+            result[k] = v
     if isinstance(enrich_obj.get("summary"), str) and enrich_obj["summary"].strip():
         result["agent_summary"] = enrich_obj["summary"].strip()
     if isinstance(enrich_obj.get("uncertainties"), list):
@@ -817,78 +844,104 @@ def write_briefing(work_dir: Path, case_id: str, case: dict, meta: dict,
                    instructions_text: str, paragraphs: list[dict],
                    candidates: list[dict], decisions: list[dict],
                    cand_source: str) -> None:
-    """Write a complete 1-turn forensic briefing + enrichment template for the Agent."""
+    """Write full marked manuscript + forensic briefing + neutral template for the Agent."""
     contract = case.get("output_contract")
+    # Write complete manuscript with inline candidate anchors for global context (critical for C02/C03)
+    by_pid: dict[str, list[dict]] = {}
+    for c in candidates:
+        by_pid.setdefault(str(c.get("paragraph_id") or ""), []).append(c)
+    ms_lines = [f"# Full Manuscript with Candidate Anchors — `{case_id}`", ""]
+    for p in paragraphs:
+        pid = str(p.get("pid") or "")
+        txt = p.get("text") or ""
+        for c in by_pid.get(pid, []):
+            ct = c.get("text") or ""
+            if ct and ct in txt:
+                txt = txt.replace(ct, f"<<<CANDIDATE {c['id']}: {ct}>>>", 1)
+        prefix = f"## [{pid}] " if p.get("style") == "heading" else f"[{pid} | {p.get('section', '正文')}] "
+        ms_lines.append(prefix + txt)
+        ms_lines.append("")
+    core.write_text(work_dir / "full_manuscript.md", "\n".join(ms_lines))
+
     lines = [
         f"# Contextual AI-Feature Triage Briefing — `{case_id}`",
         "",
         f"- Genre profile: `{meta['genre']}` | Candidate source: `{cand_source}` | Total candidates: **{len(candidates)}**",
+        f"- Full marked manuscript saved at: `/app/work/full_manuscript.md` (**MUST READ for cross-section global context!**)",
         f"- Author locks: `{meta['locks']}` | Author scope: `{meta['author_scope'] or 'per task instructions'}`",
         f"- `output_contract`: `{json.dumps(contract, ensure_ascii=False) if contract is not None else 'unified outer fields (case_id, result, evidence, status, uncertainties)'}`",
         "",
         "## Mandatory Rubric Rules (Do NOT Violate!)",
-        "1. **Strict Binary Verdict ONLY**: Every candidate MUST be either `应修改` (`revise`) or `应保留` (`keep`). NEVER output `optional` or `author_choice`.",
-        "2. **Exact Candidate Set**: Judge ONLY the listed `candidate_id`s (1-to-1). Never add unflagged sentences, never drop or duplicate an ID, and NEVER rewrite manuscript text.",
-        "3. **Severe-Injury Protection**: Protect candidates carrying formal definitions, method steps/order, clinical/applicability conditions, negation scope, quantitative/measurement cross-validation, ethical/proposition boundaries, or evidence limitations -> mark `应保留` (`keep`). For `应修改` (`revise`), state what redundant/over-extrapolated part to trim AND what core facts/boundaries must be kept.",
+        "1. **Strict Binary Verdict ONLY**: Every candidate MUST be judged in full manuscript context as either `应修改` (`revise`) or `应保留` (`keep`). NEVER output `optional` or `author_choice`.",
+        "2. **Exact Candidate Set (1-to-1)**: Judge ONLY the listed `candidate_id`s. Never add unflagged sentences, never drop or duplicate an ID, and NEVER rewrite manuscript prose.",
+        "3. **Severe-Injury Protection**: Mark `应保留` (`keep`) whenever the expression carries a formal definition, method step/sequence, clinical/applicability condition, negation/exclusion scope, quantitative/measurement cross-validation (`测量互证`), core research proposition, ethical/privacy boundary, or evidence/design limitation. Mark `应修改` (`revise`) for empty meta-discourse packaging, mechanical buzzword triads lacking distinct referents, unsupported value inflation, or management/policy prescriptions over-extrapolated from observational findings — and explicitly state BOTH what to trim AND what core facts/conditions must remain intact.",
         "",
     ]
     if instructions_text:
         lines.extend([
-            "## Task & Output Instructions Excerpt",
+            "## Task & Output Instructions (`/input` & `common/*`)",
             "```text",
-            instructions_text[:3500],
+            instructions_text[:6000],
             "```",
             "",
         ])
 
-    # Document outline (headings + key abstract/method/limitation paragraphs)
-    headings = [f"- `{p['pid']}` [{p['section']}]: {p['text'][:140]}" for p in paragraphs if p.get("style") == "heading"]
+    headings = [f"- `{p['pid']}` [{p['section']}]: {p['text'][:160]}" for p in paragraphs if p.get("style") == "heading"]
     if headings:
-        lines.extend(["## Manuscript Outline", *headings[:30], ""])
+        lines.extend(["## Manuscript Outline", *headings[:40], ""])
 
-    lines.append("## Candidates in Manuscript Context")
+    lines.append("## Assigned Candidates & Local Context")
     by_cid = {d["candidate_id"]: d for d in decisions}
     for idx, c in enumerate(candidates, 1):
         d = by_cid.get(c["id"], {})
         lines.extend([
             f"### {idx}. `{c['id']}` — Locator: `{c['locator']}` | Section: `{c['section']}`",
             f"- **Highlighted Candidate**: `{c['text']}`",
-            f"- **Observed Surface Features**: {d.get('observed_feature', '')}",
-            f"- **Baseline Verdict**: `{d.get('verdict')}` (`{d.get('binary_verdict')}`) — `{d.get('context_function')}`",
+            f"- **Surface Form Detected by Script**: {d.get('observed_feature', '')}",
         ])
         if c.get("comment_text"):
             lines.append(f"- **Word Comment / Note**: {c['comment_text']}")
         if c.get("prev_context"):
-            lines.append(f"- **Preceding Context**: {core.truncate(c['prev_context'], 360)}")
+            lines.append(f"- **Preceding Paragraphs**: {core.truncate(c['prev_context'], 500)}")
         lines.append(f"- **Host Paragraph (marked)**: {c['host_paragraph_marked']}")
         if c.get("next_context"):
-            lines.append(f"- **Following Context**: {core.truncate(c['next_context'], 360)}")
+            lines.append(f"- **Following Paragraphs**: {core.truncate(c['next_context'], 500)}")
         lines.append("")
+
+    custom_keys = custom_contract_keys(contract)
+    if custom_keys:
+        lines.extend([
+            "## Custom `output_contract` Keys Required in `contract_fields`",
+            "You MUST populate every key below inside `/app/work/enrichment.json` under `\"contract_fields\"` (or directly in `/app/output/result.json`):",
+            *[f"- `{ck}`" for ck in custom_keys],
+            "",
+        ])
 
     core.write_text(work_dir / "briefing.md", "\n".join(lines))
 
     template = {
+        "summary": "",
         "decisions": [
             {
                 "candidate_id": d["candidate_id"],
-                "verdict": d["verdict"],
-                "binary_verdict": d["binary_verdict"],
+                "verdict": "应保留 或 应修改",
+                "binary_verdict": "keep or revise",
                 "observed_features": d["observed_features"],
-                "context_function": d["context_function"],
-                "evidence": d["evidence"],
-                "protected_elements": d["protected_elements"],
-                "handling_direction": d["handling_direction"],
+                "context_function": "",
+                "evidence": f"定位 {c['locator']}（{c['section']}）：结合所在句与上下文原句说明依据",
+                "protected_elements": [],
+                "handling_direction": "",
             }
-            for d in decisions
+            for c, d in zip(candidates, decisions)
         ],
-        "contract_fields": {},
+        "contract_fields": {ck: f"REQUIRED: populate '{ck}' per output_contract & task.md" for ck in custom_keys},
         "uncertainties": [],
     }
     core.jdump(work_dir / "enrichment_template.json", template)
 
 
-def fill_all_contract_keys(result: dict, contract: Any) -> None:
-    """Populate 100% of output_contract keys with rich structured values (ZERO unmapped nulls)."""
+def fill_all_contract_keys(result: dict, contract: Any, strict_agent: bool = False) -> None:
+    """Populate built-in output_contract aliases cleanly without clobbering or fake-stuffing custom agent keys."""
     result["output_contract"] = contract
     if contract is None:
         result["contract_compliance"] = {"has_contract": False, "filled": [], "unmapped": [], "null_keys": []}
@@ -899,6 +952,8 @@ def fill_all_contract_keys(result: dict, contract: Any) -> None:
         "main_result": result.get("result"),
         "judgments": result.get("decisions"),
         "candidate_judgments": result.get("decisions"),
+        "per_candidate_verdicts": result.get("decisions"),
+        "verdicts": result.get("decisions"),
         "decisions": result.get("decisions"),
         "decision_table": result.get("decisions"),
         "items": result.get("decisions"),
@@ -912,17 +967,22 @@ def fill_all_contract_keys(result: dict, contract: Any) -> None:
         "counts": result.get("counts"),
         "scope": result.get("scope"),
         "reproducibility": result.get("reproducibility_record"),
+        "reproducibility_record": result.get("reproducibility_record"),
         "run_record": result.get("reproducibility_record"),
     }
-    filled, null_keys = [], []
+    filled, unmapped, null_keys = [], [], []
     for name in names:
-        if name in result and result[name] is not None:
+        if name in result and result[name] is not None and not _is_placeholder(result[name]):
             filled.append(name)
             continue
+        if name in result and _is_placeholder(result[name]):
+            result.pop(name, None)
         low = name.lower()
         if low in fallback_map and fallback_map[low] is not None:
             result[name] = fallback_map[low]
             filled.append(name)
+        elif strict_agent:
+            unmapped.append(name)
         elif any(tok in low for tok in ("decision", "judgment", "verdict", "candidate", "item", "triage")):
             result[name] = result.get("decisions")
             filled.append(name)
@@ -944,7 +1004,7 @@ def fill_all_contract_keys(result: dict, contract: Any) -> None:
     result["contract_compliance"] = {
         "has_contract": True,
         "filled": filled,
-        "unmapped": [],
+        "unmapped": unmapped,
         "null_keys": null_keys,
     }
 
@@ -957,7 +1017,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--work", default="/app/work")
     ap.add_argument("--materials", default=None)
     ap.add_argument("--enrich", default=None, help="Path to Agent contextual enrichment JSON")
-    ap.add_argument("--stage", default="auto", choices=["auto", "prepare", "finalize"])
+    ap.add_argument("--stage", default="auto", choices=["auto", "intake", "prepare", "finalize"])
     args = ap.parse_args(argv)
 
     out_dir = Path(args.out)
@@ -1049,18 +1109,44 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     decisions = [evaluate_candidate_deterministic(c, meta) for c in candidates]
+    write_briefing(work_dir, case_id, case, meta, disc["instructions_text"],
+                   paragraphs, candidates, decisions, cand_source)
 
+    if args.stage == "intake":
+        print(json.dumps({
+            "ok": True,
+            "stage": "intake",
+            "case_id": case_id,
+            "genre": meta["genre"],
+            "candidate_source": cand_source,
+            "candidate_count": len(candidates),
+            "candidate_ids": [c["id"] for c in candidates],
+            "required_custom_contract_keys": custom_contract_keys(case.get("output_contract")),
+            "briefing": str(work_dir / "briefing.md"),
+            "full_manuscript": str(work_dir / "full_manuscript.md"),
+            "template": str(work_dir / "enrichment_template.json"),
+            "next_step": "Read /app/work/briefing.md and /app/work/full_manuscript.md, write /app/work/enrichment.json (including all required_custom_contract_keys in contract_fields), then run --stage finalize",
+        }, ensure_ascii=False))
+        return 0
+
+    # Zero-clobber preservation: if /app/output/result.json already exists with agent judgments/fields, preserve them first
+    existing_out = core.jload(out_dir / "result.json") if (out_dir / "result.json").exists() else None
     enrich_warnings: list[str] = []
-    enrich_path = Path(args.enrich) if args.enrich else (work_dir / "enrichment.json")
     used_enrichment = False
-    if (args.enrich or args.stage == "finalize") and enrich_path.exists():
+    if isinstance(existing_out, dict) and str(existing_out.get("case_id")) == str(case_id):
+        if existing_out.get("decisions") or existing_out.get("judgments"):
+            apply_agent_enrichment(decisions, candidates, meta, existing_out, result)
+            used_enrichment = True
+        for ek, ev in existing_out.items():
+            if ek not in result and ev is not None:
+                result[ek] = ev
+
+    enrich_path = Path(args.enrich) if args.enrich else (work_dir / "enrichment.json")
+    if (args.enrich or args.stage == "finalize" or enrich_path.exists()) and enrich_path.exists():
         enrich_obj = core.jload(enrich_path)
         if isinstance(enrich_obj, dict):
             enrich_warnings = apply_agent_enrichment(decisions, candidates, meta, enrich_obj, result)
             used_enrichment = True
-
-    write_briefing(work_dir, case_id, case, meta, disc["instructions_text"],
-                   paragraphs, candidates, decisions, cand_source)
 
     rev_cnt = sum(1 for d in decisions if d["binary_verdict"] == "revise")
     keep_cnt = sum(1 for d in decisions if d["binary_verdict"] == "keep")
@@ -1210,7 +1296,7 @@ def main(argv: list[str] | None = None) -> int:
     book.add(jp, "decisions_json", "machine-readable per-candidate decisions")
 
     result["artifacts"] = book.rows
-    fill_all_contract_keys(result, case.get("output_contract"))
+    fill_all_contract_keys(result, case.get("output_contract"), strict_agent=(args.stage == "finalize"))
     core.jdump(out_dir / "result.json", result)
     print(json.dumps({
         "ok": True,

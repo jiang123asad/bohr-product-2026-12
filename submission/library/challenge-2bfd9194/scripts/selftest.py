@@ -53,6 +53,14 @@ def main():
         before = {p.relative_to(input_dir).as_posix(): p.read_bytes()
                   for p in input_dir.rglob("*") if p.is_file()}
 
+        # Verify --stage intake writes documents_fulltext.md & briefing.md WITHOUT prematurely writing result.json
+        in_rc, in_out, in_err = run_cmd([
+            sys.executable, "-B", str(RUN),
+            "--input", str(input_dir / "case.json"), "--out", str(out1), "--work", str(tmp / "work1"), "--stage", "intake",
+        ])
+        if in_rc != 0 or (out1 / "result.json").exists() or not (tmp / "work1" / "documents_fulltext.md").exists():
+            failures.append(f"intake stage failed or prematurely created result.json: rc={in_rc}")
+
         code, stdout, stderr = run_cmd([
             sys.executable, "-B", str(RUN),
             "--input", str(input_dir / "case.json"), "--out", str(out1), "--work", str(tmp / "work1"),
@@ -134,11 +142,14 @@ def main():
             if [f["path"] for f in result["files"]] != [f["path"] for f in result2["files"]]:
                 failures.append("file order is not deterministic")
 
-        # Decision + enrichment finalize path
+        # Decision + file_metadata + enrichment finalize path
         conflict = next((c for c in result["conflicts"] if c["status"] == "open"), None)
         if conflict:
             enrich = tmp / "enrichment.json"
             enrich.write_text(json.dumps({
+                "file_metadata": {
+                    "papers/chen2023.md": {"instrument": "BioLogic-VMP3", "year": 2023},
+                },
                 "resolutions": [{
                     "conflict_id": conflict["conflict_id"],
                     "decision": "keep_declared_metadata",
@@ -157,8 +168,11 @@ def main():
             else:
                 result3 = load(out3 / "result.json")
                 resolved = next(c for c in result3["conflicts"] if c["conflict_id"] == conflict["conflict_id"])
+                chen_f = next((f for f in result3["files"] if f["path"] == "papers/chen2023.md"), {})
                 if resolved["status"] != "resolved" or result3.get("reviewer_notes") != "All 7 synthetic files audited.":
                     failures.append("enrichment resolution or contract_fields not applied")
+                if (chen_f.get("metadata") or {}).get("instrument") != "BioLogic-VMP3":
+                    failures.append("file_metadata curation was not propagated to result.json/manifest")
 
         # Empty input directory
         empty = tmp / "empty"

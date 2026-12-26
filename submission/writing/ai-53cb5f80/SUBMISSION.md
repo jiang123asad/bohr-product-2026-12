@@ -13,7 +13,7 @@
 
 Skill 采用**“Word XML 锚点取证解析 + 语境功能优先二元判别 + 严重误伤与锁定守卫 + 独立校验”**的分工架构：
 
-1. **入口 `SKILL.md`**：定义三步闭环调用流程（`prepare` 锚点与上下文提取 -> 结合全文语境复核并写入 `enrichment.json` -> `finalize` 守卫合并与 `validate.py` 独立核验），明确二元输出、候选边界与严重误伤保护准则。
+1. **入口 `SKILL.md`**：定义三步零覆盖（Zero-Clobber）闭环调用流程（`--stage intake` 非破坏性提取 `.docx` 高亮锚点与完整标记全文 `/app/work/full_manuscript.md` -> 结合局部与跨章节全局语境复核并写入 `enrichment.json` -> `--stage finalize` 守卫合并与 `validate.py` 独立核验），明确二元输出、候选边界与严重误伤保护准则。
 2. **`scripts/docx_forensics.py`（Word XML 锚点与语境解析器）**：仅依赖 Python 标准库直接解析 `.docx` 内 `word/document.xml`、`word/comments.xml` 与 `word/styles.xml`，精确提取 `<w:highlight w:val="yellow"/>` 黄色高亮片段、底纹高亮、批注区间、书签与章节层级树，自动拼接相邻高亮 run 并绑定前后相邻段落（`-2..+2` 段）与章节路径，记录源文件 SHA-256。
 3. **`scripts/features.py` 与 `scripts/run.py`（核心判别与守卫合并引擎）**：
    - **候选一对一对齐**：优先对齐显式脚本候选清单与 `.docx` 黄色高亮锚点，严格保证“一候选一结论”，杜绝候选 ID 重复、遗漏或越界扩展。
