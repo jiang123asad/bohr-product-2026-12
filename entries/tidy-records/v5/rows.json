@@ -1,0 +1,9 @@
+[
+ {"id":"a","source":"mock","locator":"T1 A1","field":"temp","unit":"°C","raw":"10 ± 2","run":"1"},
+ {"id":"b","source":"mock","locator":"T1 A2","field":"v","unit":"cm/s","raw":"1.50e2","run":"1"},
+ {"id":"c","source":"mock","locator":"T1 A3","field":"speed","unit":"m/s","raw":"1.5","run":"2"},
+ {"id":"d","source":"mock","locator":"T1 A4","field":"v","unit":"cm/s","raw":"<2","run":"3"},
+ {"id":"e","source":"mock","locator":"T1 A5","field":"temp","unit":"°C","raw":"NA","run":"2"},
+ {"id":"f","source":"mock","locator":"T1 A6","field":"temp","unit":"C","raw":"0","run":"3"},
+ {"id":"g","source":"mock","locator":"T1 A7","field":"speed","unit":"cm/s","raw":"0–25","run":"4"}
+]
