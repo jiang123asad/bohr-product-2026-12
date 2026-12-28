@@ -1,0 +1,12 @@
+{
+ "documents":[
+ {"source_document_id":"mockA","paragraphs":{"p1":"Design A used a 20 minute allowance.","p2":"Zero failures were recorded."}},
+ {"source_document_id":"mockB","paragraphs":{"p1":"The test had a budget of 15 minutes."}}
+ ],
+ "fields":["time_min","failures"],
+ "cells":[
+ {"source_document_id":"mockA","field":"time_min","paragraph_id":"p1","quote":"20 minute allowance","value":20,"status":"reported"},
+ {"source_document_id":"mockA","field":"failures","paragraph_id":"p2","quote":"Zero failures","value":0,"status":"reported"},
+ {"source_document_id":"mockB","field":"time_min","paragraph_id":"p1","quote":"budget of 15 minutes","value":15,"status":"reported"},
+ {"source_document_id":"mockB","field":"failures","value":null,"status":"not_reported","reason":"Only p1 available. No count reported in the supplied text."}
+ ]}
