@@ -1,0 +1,10 @@
+{
+ "previous":{"through":"2026-03-01T00:00:00Z","events":[],"works":[]},
+ "until":"2026-03-02T00:00:00Z","lookback_hours":24,"expected":["A","B"],"complete":["A","B"],
+ "items":[
+ {"row":"1","source":"A","locator":"a1","ingest":"2026-03-01T07:30:00+08:00","doi":"10.0000/Synthetic","revision":"1","event":"record","decision":"include","decision_note":"synthetic optical survey"},
+ {"row":"2","source":"B","locator":"b1","ingest":"2026-03-01T00:00:00Z","doi":"https://doi.org/10.0000/synthetic","revision":"1","event":"record","decision":"include","decision_note":"same fictional record"},
+ {"row":"3","source":"B","locator":"b2","ingest":"2026-03-01T03:00:00Z","doi":"10.0000/synthetic","revision":"2","event":"correction","decision":"include","decision_note":"synthetic correction log"},
+ {"row":"4","source":"A","locator":"a2","ingest":"2026-03-02T00:00:00Z","accession":"42","revision":"1","event":"record","decision":"include","decision_note":"next window"}
+ ]
+}
