@@ -1,0 +1,7 @@
+{
+"records":[
+{"id":"A","access":"allowed","source":"Synthetic A","numbers":[{"value":"ZZ 10.35 A1","role":"publication","location":"front 11"},{"value":"ZZ-P-9","role":"priority","location":"front 30"}],"segments":[{"field":"claim","location":"A.1","text":"Optical monitoring with a prism"}]},
+{"id":"B","access":"allowed","source":"Synthetic B","numbers":[{"value":"ZZ-1035-A1","role":"application","location":"B header"},{"value":"ZZ-P-9","role":"priority","location":"B priority"}],"segments":[{"field":"abstract","location":"B abstract","text":"A prism holder"}]},
+{"id":"C","access":"allowed","source":"Synthetic paper","segments":[{"field":"abstract","location":"C abstract","text":"Light sensing by a prism"}]},
+{"id":"D","access":"unknown"}],
+"queries":[{"mode":"number","role":"publication","value":"ZZ1035A1"},{"mode":"topic","groups":[["optical","light"],["prism"]]}]}
