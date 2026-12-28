@@ -1,0 +1,6 @@
+{
+ "panel":"synthetic B","locator":"synthetic figure, local pixel origin at upper left",
+ "axes":{"time":{"scale":"linear","unit":"s","ticks":[[20,0],[70,5],[120,10]],"tolerance_px":1},
+ "response":{"scale":"log10","unit":"a.u.","ticks":[[220,1],[120,10],[20,100]],"tolerance_px":1}},
+ "points":[{"id":"B-1","series":"open circle","xaxis":"time","yaxis":"response","center":[70,120],"radius_px":[1,2],"caps_y":[110,130]}]
+}
