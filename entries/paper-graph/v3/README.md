@@ -1,0 +1,10 @@
+# 有原文依据的可查询知识图谱
+
+Python 3.10+ 标准库，离线运行。把此目录作为 Skill 加载，脚本可在本目录单独调用。每个 test_ 文件中含完整的合成输入与预期条件，可复制并改为自己的合法输入。命令行以 UTF-8 JSON 文件为参数，结果输出到标准输出。原始资料和正式数据不随包提供。更换来源或规则需保留版本并重新测试。
+
+## anchors.py
+
+text 按来源和段落设键，schema 每种关系给允许的类型对数组，nodes 与 edges 各含原文短引。示例 r 单向通过。相同类型间的方向仍需人工判读。
+
+    python -B anchors.py input.json
+    python -B test_anchors.py
