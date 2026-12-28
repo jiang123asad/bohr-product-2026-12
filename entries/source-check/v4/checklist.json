@@ -1,0 +1,7 @@
+{
+ "required":["support","version"],
+ "checks":[
+  {"facet_id":"support","status":"checked","sections":["Discussion","R Results"],"ids":["f1"],"reason":"Compared causal strength with supplied text"},
+  {"facet_id":"version","status":"unavailable","ids":[],"reason":"No publication identifier in synthetic sample","next_step":"Obtain identifier and publisher version log"}
+ ]
+}
