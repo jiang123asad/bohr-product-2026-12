@@ -1,0 +1,8 @@
+{
+ "version":"synthetic-1","missing":["","NA","未报告"],
+ "rules":[
+ {"id":"T1","fields":["temp","temperature"],"metric":"temperature","from":"°C","to":"K","scale":"1","offset":"273.15"},
+ {"id":"V1","fields":["speed","v"],"metric":"speed","from":"cm/s","to":"m/s","scale":"0.01"},
+ {"id":"V2","fields":["speed","v"],"metric":"speed","from":"m/s","to":"m/s","scale":"1"}
+ ]
+}
