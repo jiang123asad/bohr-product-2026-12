@@ -1,0 +1,7 @@
+{
+  "comparability_evidence":"Synthetic exercise. Two methods use the same 2000 examples and fixed scoring rule. Both results rounded to nearest 0.1 percentage point.",
+  "bounds_source":"Synthetic exercise, proportion of correct decisions.",
+  "bounded_proportion":true,
+  "baseline":{"source":"synthetic A","metric":"accuracy","unit":"%","population":"demo","split":"test","aggregation":"micro","value":"80.0","quantum":"0.1","rounding":"nearest","precision_basis":"exercise statement"},
+  "comparison":{"source":"synthetic B","metric":"accuracy","unit":"%","population":"demo","split":"test","aggregation":"micro","value":"80.1","quantum":"0.1","rounding":"nearest","precision_basis":"exercise statement"}
+}
