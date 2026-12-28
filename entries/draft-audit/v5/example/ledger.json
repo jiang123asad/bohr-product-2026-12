@@ -1,0 +1,8 @@
+{
+  "draft":"draft.md",
+  "sections":["## Results","## Limitations"],
+  "claims":[
+    {"id":"r1","line":2,"fragment":"At follow-up, 9 of 24 respondents reported weekly use.","preserve":["9 of 24","At follow-up","reported weekly use"],"sources":[{"file":"source.txt","line":2,"quote":"At follow-up, 9 of 24 respondents reported weekly use."}],"action":"retain","reason":"Preserve population, time and denominator."},
+    {"id":"l1","line":4,"fragment":"The convenience sample and absence of a comparison group limit generalization and causal interpretation.","preserve":["convenience sample"],"sources":[{"file":"source.txt","line":1,"quote":"convenience sample"},{"file":"source.txt","line":2,"quote":"No comparison group was observed."}],"action":"qualify","reason":"Separate design limitations from observations."}
+  ]
+}
