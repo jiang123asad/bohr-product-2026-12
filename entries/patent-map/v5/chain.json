@@ -1,0 +1,5 @@
+{"document":"ZZ demo","version":"illustration A","source":"synthetic",
+"claims":[{"id":1,"locator":"line 1","limits":["transparent prism"]},
+{"id":2,"locator":"line 2","limits":["frame"],"parents":[1]},
+{"id":3,"locator":"line 3","limits":["mirror"]},
+{"id":4,"locator":"line 4","limits":["blue coating"],"parents":[2,3],"join":"alternative"}]}

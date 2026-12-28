@@ -1,0 +1,10 @@
+{
+ "records":[{"id":"ZZ09A","kind":"draft","date":"2023-07","source":"synthetic A"},{"id":"ZZ09B","kind":"update","date":"2024-01","source":"synthetic B"}],
+ "link_evidence":"Fictional revision log row 2 maps ZZ09A to ZZ09B",
+ "alignment":[
+ {"feature":"gap","left":{"locator":"A 1","quote":"gap ≤ 1.5 mm"},"right":{"locator":"B 3","quote":"gap < 1.2 mm"}},
+ {"feature":"cover","left":{"locator":"A 3","quote":"有盖"},"right":{"locator":"B 7","quote":"无盖"}},
+ {"feature":"light","left":{"locator":"A 4","quote":"白光"}},
+ {"feature":"frame","left":{"locator":"A 2","quote":"框架"},"right":{"locator":"B 4","quote":"框架"}}
+ ]
+}
