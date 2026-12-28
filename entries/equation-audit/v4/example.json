@@ -1,0 +1,4 @@
+{"steps":[
+{"id":"L","op":"given","value":"15","dim":[1,0,0,0,0,0,0],"source":"example.xml#s1"},
+{"id":"t","op":"given","value":"4","dim":[0,0,1,0,0,0,0],"source":"example.xml#s1"},
+{"id":"v","op":"/","args":["L","t"],"expected_dim":[1,0,-1,0,0,0,0],"source":"example.xml#e1, report #s1","reported":"3.8","abs_tolerance":"0.05"}]}
