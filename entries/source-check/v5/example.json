@@ -1,0 +1,8 @@
+{
+ "snapshots":{"paper":"paper.txt","R":"R.txt"},
+ "findings":[{"id":"f1","facet":"引用支持","severity":"high","decision":"partial",
+ "claim":{"doc":"paper","start":2,"end":2,"locator":"Discussion ¶1","quote":"The pilot proved that reminders caused fewer delays [R]."},
+ "evidence":[{"doc":"R","start":2,"end":3,"locator":"Results ¶1","quote":"Reminder use was associated with fewer delays.\nSelf-selection could explain this association."}],
+ "reason":"Direction agrees. Association in a self-selected sample cannot establish causality.",
+ "action":"Replace with: Reminder use was associated with fewer delays in this sample [R]."}]
+}
