@@ -1,0 +1,10 @@
+# 逐项研究质量评价
+
+Python 3.10+ 标准库，离线运行。把此目录作为 Skill 加载，脚本可在本目录单独调用。每个 test_ 文件中含完整的合成输入与预期条件，可复制并改为自己的合法输入。命令行以 UTF-8 JSON 文件为参数，结果输出到标准输出。原始资料和正式数据不随包提供。更换来源或规则需保留版本并重新测试。
+
+## ratings.py
+
+sources 为文档到位置和原文的映射，rubric 给检查项及合法等级。ratings 每项给 reason、impact 和证据，unknown 给 next。示例中一条未知不构成漏项。
+
+    python -B ratings.py input.json
+    python -B test_ratings.py
