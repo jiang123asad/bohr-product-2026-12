@@ -1,0 +1,101 @@
+{
+  "kind": "自建模拟材料，非 P01",
+  "input": [
+    "问卷只覆盖报名志愿者。仅限本样本的描述统计。",
+    "流程顺序为：第一，登记。第二，按登记号复核。",
+    "非常重要的是，收回十份。",
+    "非常重要的是"
+  ],
+  "config": {
+    "genre": "调查工作记录",
+    "scope": "仅处理高亮",
+    "candidates": [
+      {
+        "id": "D-1",
+        "quote": "仅限本样本",
+        "paragraph": 1,
+        "locks": [
+          "本样本"
+        ]
+      },
+      {
+        "id": "D-2",
+        "quote": "第一，",
+        "paragraph": 2
+      },
+      {
+        "id": "D-3",
+        "quote": "非常重要的是",
+        "paragraph": 3
+      }
+    ]
+  },
+  "groups": {
+    "candidate_groups": [
+      {
+        "id": "D-2",
+        "members": [
+          "第一，",
+          "第二，"
+        ],
+        "paragraph_anchor": "流程顺序"
+      }
+    ]
+  },
+  "result": [
+    {
+      "id": "D-1",
+      "verdict": "应保留",
+      "feature": "仅限",
+      "function": "限定外推",
+      "reason": "志愿者不能代表总体",
+      "direction": "保留范围",
+      "protect": "本样本",
+      "evidence": [
+        {
+          "paragraph": 1,
+          "quote": "问卷只覆盖报名志愿者。仅限本样本的描述统计。"
+        }
+      ]
+    },
+    {
+      "id": "D-2",
+      "verdict": "应保留",
+      "feature": "成组序数",
+      "function": "标示依赖",
+      "reason": "复核依赖先取得登记号",
+      "direction": "两处作为一组保留",
+      "protect": "先登记后复核",
+      "evidence": [
+        {
+          "paragraph": 2,
+          "quote": "流程顺序为：第一，登记。第二，按登记号复核。"
+        }
+      ]
+    },
+    {
+      "id": "D-3",
+      "verdict": "应修改",
+      "feature": "泛化强调",
+      "function": "提高语势",
+      "reason": "表内只报告回收数量，未解释重要性依据",
+      "direction": "仅收束强调成分",
+      "protect": "十份",
+      "evidence": [
+        {
+          "paragraph": 3,
+          "quote": "非常重要的是，收回十份。"
+        }
+      ]
+    }
+  ],
+  "negative_checks": [
+    "ID sequence or coverage differs",
+    "D-1 unacknowledged lock 本样本",
+    "D-2 rewrite field forbidden",
+    "D-3 unverified quote",
+    "D-3 no candidate occurrence in evidence",
+    "D-1 unacknowledged lock 本样本"
+  ],
+  "method": "synthetic hand-authored fixtures, deterministic structural tests, no model or seed"
+}
