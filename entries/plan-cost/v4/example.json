@@ -1,0 +1,15 @@
+{
+ "source":"Synthetic display evaluation contract §1",
+ "caps":{"credits":"15.00","minutes":60},
+ "allowed":{"display":["small","large"],"mode":["mono","color"]},
+ "exclude":{"R1":{"display":"small","mode":"color"}},
+ "tariff":{
+   "setup":{"source":"§2a","block":1,"rates":{"credits":3,"minutes":10}},
+   "views":{"source":"§2b","block":4,"rates":{"credits":"6.00","minutes":20}}
+ },
+ "plans":[
+  {"version":"A.1","choices":{"display":"small","mode":"mono"},"items":{"setup":1,"views":8}},
+  {"version":"B.1","choices":{"display":"small","mode":"color"},"items":{"setup":1,"views":4}},
+  {"version":"C.2","choices":{"display":"large","mode":"mono"},"items":{"setup":1,"views":9}}
+ ]
+}
