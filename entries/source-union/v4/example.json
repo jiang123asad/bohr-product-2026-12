@@ -1,0 +1,8 @@
+{
+ "databases":["A","B","C"],"fields":["doi","title","author","online_date","volume"],
+ "records":[
+ {"id":"a1","db":"A","query":"QA","locator":"results[0]","fields":{"doi":"10.0000/DEMO","title":"Lamp test","author":"Demo A","volume":"03"}},
+ {"id":"b1","db":"B","query":"QB","locator":"item 7","fields":{"doi":"https://doi.org/10.0000/demo","title":"Lamp test","author":"Demo B","online_date":"2024-03"}},
+ {"id":"b2","db":"B","query":"QB","locator":"item 8","fields":{"title":"Lamp TEST","author":"Demo A"}},
+ {"id":"c1","db":"C","query":"QC","locator":"p1","fields":{"title":"Lamp test","doi":"10.0000/revision"}}
+ ]}
