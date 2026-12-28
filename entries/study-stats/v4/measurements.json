@@ -1,0 +1,8 @@
+{"units":{"length":"mm","width":"mm"},"missing":{"length":["NA"]},"rows":[
+{"id":"1","group":"A","length":0,"width":3},
+{"id":"2","group":"A","length":1,"width":"text"},
+{"id":"3","group":"A","length":2,"width":3},
+{"id":"4","group":"A","length":3,"width":null},
+{"id":"5","group":"A","length":44,"width":4},
+{"id":"6","group":"B","length":"NA","width":7}
+]}
