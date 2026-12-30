@@ -1,0 +1,13 @@
+{
+  "case_id": "SYNTH-STEP-AUTO",
+  "challenge_id": "agent-6aefb2fd",
+  "title": "Synthetic fixture without analysis_plan: integer-coded class column and outcome-like name (engineering test)",
+  "data_files": ["mini_auto.csv"],
+  "output_contract": {
+    "pipeline": "object",
+    "claim_ledger": "object",
+    "counts": "object",
+    "analysis": "object",
+    "figure": "object"
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "case_id": "SYNTHETIC-G04-002",
+  "challenge_id": "challenge-f2630d48",
+  "note": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER",
+  "figure": "symbols.xml",
+  "language": "bilingual",
+  "font": {"font_family": "Arial", "cjk_font": "Microsoft YaHei", "min_font_pt": 6},
+  "corrections": [
+    {
+      "id": "t1",
+      "old": "ΔT = -20 °C, a/b, 10 um",
+      "zh": "ΔT = −20 °C, α/β, 10 μm",
+      "en": "ΔT = −20 °C, α/β, 10 μm"
+    },
+    {
+      "id": "t2",
+      "old": "Sample A",
+      "zh": "10 mM NaCl 处理样品（pH 7.4，25 °C）",
+      "en": "Treated sample with 10 mM NaCl at pH 7.4 and 25 °C"
+    },
+    {
+      "id": "t3",
+      "old": "CO2 flux",
+      "zh": "CO_{2} 通量（10^{−3} m^{2} s^{−1}）",
+      "en": "CO_{2} flux (10^{−3} m^{2} s^{−1})"
+    },
+    {
+      "id": "t4",
+      "old": "Rate (s-1)",
+      "zh": "反应速率（s^{−1}）",
+      "en": "Reaction rate (s^{−1})"
+    },
+    {
+      "id": "t6",
+      "old": "Yield",
+      "zh": "产率（%）",
+      "en": "Yield (%)"
+    },
+    {
+      "id": "t5",
+      "old": "Bottom note",
+      "zh": "图底部的长注释文字",
+      "en": "Long annotation near the bottom canvas edge"
+    }
+  ],
+  "output_contract": {
+    "case_id": "string",
+    "status": "string",
+    "figure_svg": "corrected bilingual figure with symbols",
+    "figure_png": "preview rendered from final SVG",
+    "labels": "per-label audit including symbol inventory",
+    "font_report": "font stack and glyph coverage",
+    "required_files": ["figure.svg", "figure.png", "labels.json", "font_report.json"]
+  }
+}

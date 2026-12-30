@@ -1,0 +1,15 @@
+{
+  "case_id": "SYNTHETIC-OFFICIAL-001",
+  "challenge_id": "challenge-c855eb23",
+  "note": "SYNTHETIC EXAMPLE - NOT A FORMAL CASE ANSWER",
+  "data": "synthetic_official.csv",
+  "config": "config_official.json",
+  "output_contract": {
+    "case_id": "string",
+    "status": "string",
+    "figure_svg": "editable vector",
+    "figure_png": "bitmap",
+    "figure_info": "units and metrics",
+    "anomalies": "csv with separately listed anomalies"
+  }
+}

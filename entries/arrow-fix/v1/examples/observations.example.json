@@ -1,0 +1,12 @@
+{
+  "_note": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER; format for observations.json written by the agent after inspecting an image input",
+  "observed_edges": [
+    {"edge_id": "k1", "from": "s1", "to": "s2", "arrow_at": "to", "note": "arrow present; only the marker style differs"},
+    {"edge_id": "k2", "from": "s3", "to": "s2", "arrow_at": "to", "note": "arrowhead points up into s2 (reversed vs the required s2 to s3)"},
+    {"edge_id": "k3", "from": "s3", "to": "s4", "arrow_at": "from", "note": "arrowhead sits at the s3 end"},
+    {"edge_id": "k4", "from": "s1", "to": "s3", "arrow_at": "to", "note": "line passes through the s2 box"}
+  ],
+  "observed_defects": [
+    {"type": "observed_edge_overlaps_node", "element": "k4", "note": "straight line crosses the s2 box"}
+  ]
+}

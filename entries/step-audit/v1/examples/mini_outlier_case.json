@@ -1,0 +1,20 @@
+{
+  "case_id": "SYNTH-STEP-UNIT-OUTLIER",
+  "challenge_id": "agent-6aefb2fd",
+  "title": "Synthetic fixture with a header unit, one missing value and one extreme value (engineering test)",
+  "data_files": ["mini_outlier.csv"],
+  "analysis_plan": {
+    "outcome": "response",
+    "group": "group",
+    "design": "independent"
+  },
+  "output_contract": {
+    "pipeline": "object",
+    "claim_ledger": "object",
+    "counts": "object",
+    "analysis": "object",
+    "figure": "object",
+    "cleaned_data": "string",
+    "report": "string"
+  }
+}

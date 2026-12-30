@@ -1,0 +1,13 @@
+{
+  "case_id": "SYNTH-STEP-ASSOC",
+  "challenge_id": "agent-6aefb2fd",
+  "title": "Synthetic no-group fixture with numeric predictors for the association screen (engineering test)",
+  "data_files": ["mini_assoc.csv"],
+  "output_contract": {
+    "pipeline": "object",
+    "claim_ledger": "object",
+    "counts": "object",
+    "analysis": "object",
+    "figure": "object"
+  }
+}

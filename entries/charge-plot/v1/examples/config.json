@@ -1,0 +1,17 @@
+{
+ "active_mass_mg": 2.0,
+ "capacity_type": "discharge",
+ "retention_base_cycle": 1,
+ "target_cycles": [
+  1,
+  20,
+  40
+ ],
+ "plot_cycles": [
+  1,
+  20,
+  40
+ ],
+ "figure_width_mm": 170,
+ "coulombic_efficiency": "discharge/charge"
+}

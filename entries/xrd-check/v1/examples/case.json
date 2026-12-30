@@ -1,0 +1,15 @@
+{
+  "case_id": "SYNTHETIC-S01-001",
+  "challenge_id": "xrd-60bd1981",
+  "note": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER",
+  "figure_package": ".",
+  "data": "data.json",
+  "figure": "figure.svg",
+  "output_contract": {
+    "case_id": "string",
+    "status": "string",
+    "figure_svg": "repaired editable vector figure",
+    "figure_png": "re-exported bitmap at declared dpi",
+    "issues": "per-element issue and repair records"
+  }
+}

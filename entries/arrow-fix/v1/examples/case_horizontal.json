@@ -1,0 +1,32 @@
+{
+  "case_id": "SYNTHETIC-G02-002",
+  "challenge_id": "challenge-1233bebf",
+  "note": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER; the input diagram is SVG text stored with an .xml suffix",
+  "figure": "diagram_vertical.xml",
+  "layout": "horizontal",
+  "canvas": {"width": 360, "height": 420},
+  "relations": {
+    "nodes": [
+      {"id": "s1", "label": "样本采集"},
+      {"id": "s2", "label": "核酸提取与质控"},
+      {"id": "s3", "label": "文库构建"},
+      {"id": "s4", "label": "上机测序"}
+    ],
+    "edges": [
+      {"id": "k1", "from": "s1", "to": "s2", "label": "qPCR"},
+      {"id": "k2", "from": "s2", "to": "s3", "label": "质检合格"},
+      {"id": "k3", "from": "s3", "to": "s4", "label": "pooling"},
+      {"id": "k4", "from": "s1", "to": "s3", "label": "记录"}
+    ]
+  },
+  "output_contract": {
+    "case_id": "string",
+    "status": "string",
+    "figure_svg": "corrected horizontal relationship diagram",
+    "figure_png": "preview rendered from figure.svg",
+    "change_list": "per-arrow corrections and before/after node positions",
+    "relations_check": "per-edge arrow ledger and per-node text checks",
+    "layout_check": "text overflow and occlusion audit",
+    "required_fields": ["case_id", "status", "figure_svg", "figure_png"]
+  }
+}

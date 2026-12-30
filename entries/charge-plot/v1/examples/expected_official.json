@@ -1,0 +1,35 @@
+{
+  "note": "Expected values for examples/synthetic_official.csv + config_official.json; synthetic, not a formal answer.",
+  "cycles_present": 5,
+  "missing_cycles": [4],
+  "missing_half_cycles": [5],
+  "complete_cycles": 4,
+  "figure_width_mm": 83.0,
+  "capacity_unit": "mAh g⁻¹",
+  "retention_base_cycle": 1,
+  "retention_base_capacity": 600.0,
+  "retention_targets": {
+    "1": 100.0,
+    "2": 96.6666666667,
+    "3": 93.3333333333,
+    "4": null,
+    "5": null,
+    "6": 83.3333333333
+  },
+  "coulombic_efficiency": {
+    "definition": "discharge/charge*100",
+    "n": 4,
+    "mean": 90.2313443423,
+    "min": 86.9565217391,
+    "max": 92.3076923077
+  },
+  "required_gids": [
+    "chg-1", "dchg-1", "cyclabel-1",
+    "chg-2", "dchg-2", "cyclabel-2",
+    "chg-3", "dchg-3", "cyclabel-3",
+    "chg-5", "cyclabel-5",
+    "chg-6", "dchg-6", "cyclabel-6",
+    "retention", "ce"
+  ],
+  "forbidden_gids": ["chg-4", "dchg-4", "cyclabel-4", "dchg-5"]
+}

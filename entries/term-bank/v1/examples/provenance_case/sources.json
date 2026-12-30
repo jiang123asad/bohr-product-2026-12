@@ -1,0 +1,29 @@
+{
+  "_label": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER",
+  "sources": [
+    {
+      "source_id": "S01",
+      "title": "Synthetic source card A",
+      "authors": "Example Author",
+      "year": "2026",
+      "venue": "Synthetic Journal",
+      "doi": "10.0000/synthetic.0001",
+      "type": "journal_article",
+      "status": "ok",
+      "read_scope": "source_card",
+      "card": "source-cards/S01.md"
+    },
+    {
+      "source_id": "S02",
+      "title": "Synthetic source card B",
+      "authors": "Example Author",
+      "year": "2026",
+      "venue": "Synthetic Journal",
+      "doi": "10.0000/synthetic.0002",
+      "type": "journal_article",
+      "status": "ok",
+      "read_scope": "source_card",
+      "card": "source-cards/S02.md"
+    }
+  ]
+}

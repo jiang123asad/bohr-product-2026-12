@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="190mm" height="115mm" viewBox="0 0 760 460">
+  <rect id="bg" x="0" y="0" width="760" height="460" fill="#ffffff"/>
+  <rect x="40" y="35" width="680" height="345" fill="none" stroke="#222222" stroke-width="1"/>
+  <rect x="70" y="95" width="250" height="85" fill="#f7f7f7" stroke="#888888" stroke-width="0.8"/>
+  <polyline points="60,320 180,260 300,280 420,190 540,210 680,120" fill="none" stroke="#1f77b4" stroke-width="1.4"/>
+  <text id="t1" x="80" y="75" font-family="Arial" font-size="15" fill="#222222">ΔT = -20 °C, a/b, 10 um</text>
+  <text id="t2" x="84" y="130" font-family="Arial" font-size="14" fill="#222222">Sample A</text>
+  <text id="t3" x="80" y="220" font-family="Arial" font-size="14" fill="#222222">CO2 flux</text>
+  <text id="t4" x="80" y="270" font-family="Arial" font-size="14" fill="#222222">Rate (s-1)</text>
+  <text id="t6" x="80" y="310" font-family="Arial" font-size="14" fill="#222222">Yield</text>
+  <text id="t5" x="380" y="448" font-family="Arial" font-size="12" text-anchor="middle" fill="#222222">Bottom note</text>
+</svg>

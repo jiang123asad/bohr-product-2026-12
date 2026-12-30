@@ -1,0 +1,40 @@
+{
+ "plot_box_px": [
+  80,
+  40,
+  560,
+  340
+ ],
+ "xlim": [
+  0,
+  10
+ ],
+ "ylim": [
+  0,
+  100
+ ],
+ "xlabel": "Time (s)",
+ "ylabel": "Response (a.u.)",
+ "figure_width_mm": 120,
+ "series": [
+  {
+   "name": "Trace",
+   "color": "#1f77b4",
+   "kind": "line",
+   "tolerance": 50
+  },
+  {
+   "name": "Bars",
+   "color": "#ff7f0e",
+   "kind": "bar",
+   "tolerance": 40
+  },
+  {
+   "name": "Points",
+   "color": "#2ca02c",
+   "kind": "scatter",
+   "tolerance": 40
+  }
+ ],
+ "ground_truth": "line_truth.csv"
+}

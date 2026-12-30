@@ -1,0 +1,102 @@
+{
+  "case_id": "SYNTH-FEASIBILITY-QTY-001",
+  "challenge_id": "challenge-2e2c5820",
+  "title": "SYNTHETIC EXAMPLE - NOT A FORMAL CASE ANSWER. Engineering fixture for unit-aware quantities, throughput, risk completeness, negation-aware controls/ethics, finite parameter domains and output_contract aliases.",
+  "objective": "Compare three synthetic plans that isolate quantity, throughput, risk and contract-field behaviour.",
+  "deadline_days": 40,
+  "budget": 5000,
+  "candidate_plans": [
+    {
+      "id": "P1",
+      "label": "over-capacity",
+      "text": "Over-capacity plan: shaker, buffer and samples; n = 5 per group, 4 groups, 3 replicates; 2 days; budget 5000 USD. Randomised. Vehicle control and positive control. Temperature 25 C (range 20-80 C). Three failure modes with detection, mitigation and stop rules. No human or animal samples; non-hazardous reagents.",
+      "objective": "Test buffer stability on a shaker.",
+      "variables": [
+        {"name": "buffer pH", "unit": "pH", "measurement": "meter readout"}
+      ],
+      "controls": ["vehicle control", "positive control", "randomised"],
+      "equipment": [{"name": "Shaker", "spec": "50-300 rpm", "qty": 60, "unit": "run", "days": 2}],
+      "materials": [{"name": "Buffer", "qty": "2 L"}],
+      "n_per_group": 5,
+      "groups": 4,
+      "replicates": 3,
+      "duration_days": 2,
+      "budget": 5000,
+      "parameters": [{"name": "temperature", "value": 25, "unit": "C", "range": {"min": 20, "max": 80}}],
+      "risks": [
+        {"name": "contamination", "severity": "major", "detection": "blank control", "mitigation": "repeat the affected run", "stop_rule": "stop if two blanks are positive"},
+        {"name": "shaker failure", "severity": "major", "detection": "daily speed log", "mitigation": "switch to the backup shaker", "stop_rule": "halt if speed deviates by more than 10%"},
+        {"name": "buffer batch variation", "severity": "minor", "detection": "pH check", "mitigation": "re-prepare from the same lot", "stop_rule": "stop if pH is outside 6.8-7.6"}
+      ]
+    },
+    {
+      "id": "P2",
+      "label": "within-capacity",
+      "text": "Within-capacity plan: shaker, buffer and samples; n = 5 per group, 4 groups, 2 replicates; 2 days; budget 5000 USD. Randomised. Vehicle control. Positive control is not included. Dose 10 uM (allowed 5, 10, 20 uM). pH 7.4 (range 6.8-7.6). Three failure modes with detection, mitigation and stop rules. IRB approval: approved; no hazardous reagents.",
+      "objective": "Test buffer stability on a shaker within capacity.",
+      "variables": [
+        {"name": "dose", "unit": "uM", "measurement": "absorbance"},
+        {"name": "pH", "unit": "pH", "definition": "meter reading"}
+      ],
+      "controls": ["vehicle control", "randomised"],
+      "equipment": [{"name": "Shaker", "spec": "50-300 rpm", "qty": 30, "unit": "run", "days": 2}],
+      "materials": [{"name": "Buffer", "qty": 0.4, "unit": "L"}],
+      "n_per_group": 5,
+      "groups": 4,
+      "replicates": 2,
+      "duration_days": 2,
+      "budget": 5000,
+      "parameters": [
+        {"name": "dose", "value": 10, "unit": "uM", "domain": [5, 10, 20]},
+        {"name": "pH", "value": 7.4, "unit": "pH", "range": "6.8-7.6"}
+      ],
+      "risks": [
+        {"name": "contamination", "severity": "major", "detection": "blank control", "mitigation": "repeat the affected run", "stop_rule": "stop if two blanks are positive"},
+        {"name": "shaker failure", "severity": "major", "detection": "daily speed log", "mitigation": "switch to the backup shaker", "stop_rule": "halt if speed deviates by more than 10%"},
+        {"name": "buffer batch variation", "severity": "minor", "detection": "pH check", "mitigation": "re-prepare from the same lot", "stop_rule": "stop if pH is outside 6.8-7.6"}
+      ],
+      "ethics": {"approval_status": "approved", "approval_lead_days": 0}
+    },
+    {
+      "id": "P3",
+      "label": "risk-incomplete",
+      "text": "Risk-incomplete plan: shaker, buffer and human serum samples; n = 5 per group, 4 groups, 2 replicates; 2 days; budget 5000 USD. Randomised. Vehicle control and positive control. Dose 10 uM (allowed 5, 10, 20 uM). Three failure modes: contamination, drift, missing sample. Human serum samples; ethics approval pending, lead time 10 days.",
+      "objective": "Test human serum buffer stability.",
+      "variables": [
+        {"name": "dose", "unit": "uM", "measurement": "absorbance"}
+      ],
+      "controls": ["vehicle control", "positive control", "randomised"],
+      "equipment": [{"name": "Shaker", "spec": "50-300 rpm", "qty": 30, "unit": "run", "days": 2}],
+      "materials": [{"name": "Buffer", "qty": 0.4, "unit": "L"}],
+      "n_per_group": 5,
+      "groups": 4,
+      "replicates": 2,
+      "duration_days": 2,
+      "budget": 5000,
+      "parameters": [{"name": "dose", "value": 10, "unit": "uM", "allowed_values": [5, 10, 20]}],
+      "risks": [{"name": "contamination"}, {"name": "drift"}, {"name": "missing sample"}],
+      "ethics": {"approval_status": "pending", "approval_lead_days": 10}
+    }
+  ],
+  "resource_contract": {
+    "contract_version": "SYNTH-QTY-v1",
+    "currency": "USD",
+    "resources": [
+      {"name": "Shaker", "type": "equipment", "status": "available", "spec": "50-300 rpm", "qty": 100, "unit": "run", "capacity_per_day": 20, "day_rate": 10, "currency": "USD"},
+      {"name": "Buffer", "type": "material", "status": "available", "spec": ">=99%", "qty": 500, "unit": "mL", "unit_price": 1, "currency": "USD"},
+      {"name": "Samples", "type": "sample", "status": "available", "qty": 50, "unit": "aliquots"},
+      {"name": "Ethics committee", "type": "approval", "status": "approved", "approval_lead_days": 0}
+    ]
+  },
+  "output_contract": {
+    "feasibility_review": "object",
+    "plan_scores": "array",
+    "blocking_items": "array",
+    "risk_assessment": "array",
+    "missing_information": "array",
+    "cost_breakdown": "array",
+    "resource_statuses": "array",
+    "verdict": "object",
+    "summary_counts": "object"
+  }
+}

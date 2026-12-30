@@ -1,0 +1,61 @@
+{
+  "_label": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER",
+  "_note": "All records are invented; no real experiment or result is described.",
+  "case_id": "synthetic-defensive-draft-001",
+  "language": "en",
+  "word_range": {"min": 70, "max": 260},
+  "materials": [
+    {
+      "id": "M01",
+      "type": "finding",
+      "status": "reported",
+      "text": "Flux declined by 38% within 6 h when 10 mg/L alginate was added to the feed."
+    },
+    {
+      "id": "M02",
+      "type": "finding",
+      "status": "reported",
+      "text": "Backwashing every 30 min recovered 82% of the initial flux."
+    },
+    {
+      "id": "M03",
+      "type": "limitation",
+      "status": "reported",
+      "text": "The experiment used a single synthetic feed and did not test natural surface water."
+    },
+    {
+      "id": "M04",
+      "type": "interpretation",
+      "status": "reported",
+      "text": "These results suggest that backwashing frequency controls short-term fouling reversibility under the tested conditions."
+    },
+    {
+      "id": "M05",
+      "type": "future",
+      "status": "future",
+      "text": "Future work should test natural surface water and longer filtration cycles."
+    },
+    {
+      "id": "M06",
+      "type": "unverified",
+      "status": "unverified",
+      "text": "Whether the same mechanism operates at full scale remains to be verified."
+    },
+    {
+      "id": "M07",
+      "type": "reported",
+      "status": "reported",
+      "text": "Several unmeasured factors may have contributed to the observed decline."
+    }
+  ],
+  "outline": [
+    {"id": "O01", "text": "State the principal flux results.", "status": "reported"},
+    {"id": "O02", "text": "Discuss the single-feed limitation.", "status": "reported"},
+    {"id": "O03", "text": "Note that the full-scale mechanism is unverified.", "status": "unverified"},
+    {"id": "O04", "text": "Recommend testing natural water.", "status": "future"}
+  ],
+  "output_contract": {
+    "fields": ["case_id", "manuscript", "claim_map", "checklist", "status", "uncertainty"],
+    "language": "en"
+  }
+}

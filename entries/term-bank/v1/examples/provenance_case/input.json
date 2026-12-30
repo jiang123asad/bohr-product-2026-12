@@ -1,0 +1,50 @@
+{
+  "_label": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER",
+  "_note": "Invented records used only to exercise input.json discovery, source cards, evidence verification and abbreviation pairing.",
+  "case_id": "synthetic-terminology-provenance-001",
+  "language": "zh-en",
+  "domain": "membrane water treatment",
+  "terms": [
+    {
+      "term_id": "OLD-01",
+      "en": "hydraulic retention time",
+      "zh": "水力停留时间",
+      "definition": "Mean time a liquid stream remains in a treatment tank.",
+      "usage_boundary": "Used for continuous-flow tanks; not a batch holding time.",
+      "evidence_ids": ["EV-001"],
+      "confidence": "high"
+    },
+    {
+      "term_id": "OLD-02",
+      "en": "membrane fouling",
+      "zh": "膜污染",
+      "definition": "Deposition of material on a membrane surface.",
+      "usage_boundary": "Umbrella term; scaling and biofouling are narrower mechanisms.",
+      "evidence_ids": ["EV-002"],
+      "confidence": "high"
+    },
+    {
+      "term_id": "OLD-03",
+      "en": "transmembrane pressure",
+      "zh": "跨膜压差",
+      "definition": "Pressure difference between the feed and permeate sides.",
+      "usage_boundary": "Report the measurement point and units.",
+      "evidence_ids": ["EV-003"],
+      "confidence": "high"
+    },
+    {
+      "term_id": "OLD-04",
+      "en": "alginate",
+      "zh": "",
+      "definition": "A polysaccharide used as a model foulant in this synthetic example.",
+      "usage_boundary": "",
+      "evidence_ids": ["EV-004"],
+      "confidence": "low"
+    }
+  ],
+  "output_contract": {
+    "fields": ["case_id", "terms", "pending", "evidence", "stats", "coverage"],
+    "required_fields": ["terms", "pending", "evidence", "stats", "coverage"],
+    "language": "zh-en"
+  }
+}

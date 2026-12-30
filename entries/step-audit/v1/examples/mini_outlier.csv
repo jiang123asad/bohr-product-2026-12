@@ -1,0 +1,17 @@
+subject,group,response_mg_L,time_h
+U01,Control,10.1,0
+U02,Control,10.3,0
+U03,Control,9.9,1
+U04,Control,10.2,1
+U05,Control,NA,2
+U06,Control,10.4,2
+U07,Control,9.8,3
+U08,Control,10.2,3
+U09,Treated,15.1,0
+U10,Treated,15.3,0
+U11,Treated,14.9,1
+U12,Treated,15.2,1
+U13,Treated,15.0,2
+U14,Treated,15.4,2
+U15,Treated,14.8,3
+U16,Treated,99.0,3

@@ -1,0 +1,15 @@
+{
+  "_note": "SYNTHETIC CONTROL EXAMPLE — NOT A FORMAL CASE ANSWER. The manuscript is invented and intentionally clean.",
+  "case_id": "SYN-CONSISTENCY-CLEAN-001",
+  "manuscript": {
+    "title": "Walking program and HbA1c: a synthetic clean control manuscript",
+    "path": "fixtures/clean_manuscript.md"
+  },
+  "output_contract": {
+    "report": "consistency report",
+    "issues": "located issues",
+    "sections": "section map",
+    "claims": "claim inventory",
+    "reviewer_notes": "unknown key kept verbatim"
+  }
+}

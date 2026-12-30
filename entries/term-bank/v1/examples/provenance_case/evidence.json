@@ -1,0 +1,45 @@
+{
+  "_label": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER",
+  "evidence": [
+    {
+      "evidence_id": "EV-001",
+      "term_id": "OLD-01",
+      "source_id": "S01",
+      "quote": "hydraulic retention time (HRT) was fixed at 6 h",
+      "locator": "S01:line 12",
+      "read_scope": "source_card",
+      "relation": "source term and abbreviation",
+      "status": "provided"
+    },
+    {
+      "evidence_id": "EV-002",
+      "term_id": "OLD-02",
+      "source_id": "S01",
+      "quote": "Membrane fouling was assessed daily",
+      "locator": "S01:line 14",
+      "read_scope": "source_card",
+      "relation": "bilingual pair",
+      "status": "provided"
+    },
+    {
+      "evidence_id": "EV-003",
+      "term_id": "OLD-03",
+      "source_id": "S01",
+      "quote": "transmembrane pressure (TMP) was logged every minute",
+      "locator": "S01:line 13",
+      "read_scope": "source_card",
+      "relation": "source term and abbreviation",
+      "status": "provided"
+    },
+    {
+      "evidence_id": "EV-004",
+      "term_id": "OLD-04",
+      "source_id": "S02",
+      "quote": "Alginate was used as a model foulant",
+      "locator": "S02:line 5",
+      "read_scope": "source_card",
+      "relation": "source term only; no target attested",
+      "status": "provided"
+    }
+  ]
+}
