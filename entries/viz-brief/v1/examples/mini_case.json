@@ -1,0 +1,40 @@
+{
+  "case_id": "SYNTH-VIZ-001",
+  "challenge_id": "challenge-9562cc8d",
+  "title": "Synthetic treatment response figure (engineering fixture, not a formal case)",
+  "data_files": ["mini_viz.csv"],
+  "chart_plan": {
+    "figure_title": "Synthetic response by treatment",
+    "panels": [
+      {
+        "panel": "A",
+        "chart": "bar",
+        "x": "treatment",
+        "y": "response",
+        "group": "treatment",
+        "error": "ci",
+        "unit": "mg/L",
+        "title": "Response by treatment",
+        "width_mm": 85,
+        "height_mm": 65
+      },
+      {
+        "panel": "B",
+        "chart": "line",
+        "x": "time_h",
+        "y": "response",
+        "group": "treatment",
+        "error": "ci",
+        "unit": "mg/L",
+        "title": "Time course"
+      }
+    ]
+  },
+  "output_contract": {
+    "figures": "array",
+    "chart_spec": "object",
+    "caption": "string",
+    "palette_check": "object",
+    "counts": "object"
+  }
+}

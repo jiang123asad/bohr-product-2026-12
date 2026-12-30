@@ -1,0 +1,19 @@
+{
+  "_label": "SYNTHETIC EXAMPLE — NOT A FORMAL CASE ANSWER",
+  "_note": "All sentences and numbers are invented to exercise the editor; no real study is described.",
+  "case_id": "synthetic-ai-edit-001",
+  "language": "en",
+  "manuscript": "# Introduction\n\nMembrane fouling is a major operational constraint in ultrafiltration. Moreover, it plays a crucial role in increasing energy demand. In recent years, membrane technology has attracted considerable attention. The efficiency, accuracy, and robustness of fouling prediction remain uneven across studies.\n\n# Results\n\nThe flux declined by 38% within 6 h. Moreover, the decline was not caused by pressure drift but by cake formation. It is important to note that backwashing may potentially recover 82% of the initial flux. Overall, this study provides valuable insights into membrane fouling — a persistent challenge — and opens new avenues for future research.",
+  "targets": [
+    {"id": "E01", "text": "Moreover, it plays a crucial role in increasing energy demand."},
+    {"id": "E02", "text": "In recent years, membrane technology has attracted considerable attention."},
+    {"id": "E03", "text": "The efficiency, accuracy, and robustness of fouling prediction remain uneven across studies."},
+    {"id": "E04", "text": "Moreover, the decline was not caused by pressure drift but by cake formation."},
+    {"id": "E05", "text": "It is important to note that backwashing may potentially recover 82% of the initial flux."},
+    {"id": "E06", "text": "Overall, this study provides valuable insights into membrane fouling — a persistent challenge — and opens new avenues for future research."}
+  ],
+  "output_contract": {
+    "fields": ["case_id", "manuscript", "feature_ledger", "diff", "status", "uncertainty"],
+    "language": "en"
+  }
+}
