@@ -1,0 +1,12 @@
+{
+  "case_id": "SYNTH-VIZ-PIE",
+  "challenge_id": "challenge-9562cc8d",
+  "title": "Synthetic pie-chart rejection test (engineering fixture)",
+  "data_files": ["mini_viz.csv"],
+  "chart": "pie",
+  "x": "treatment",
+  "y": "response",
+  "group": "treatment",
+  "unit": "mg/L",
+  "output_contract": {"figures": "array", "chart_spec": "object", "caption": "string"}
+}
