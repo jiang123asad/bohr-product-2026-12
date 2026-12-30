@@ -1,0 +1,31 @@
+{
+  "case_id": "SYNTH-CLEAN-001",
+  "challenge_id": "challenge-a0e888fa",
+  "title": "Synthetic water-chemistry table with injected storage and unit faults (engineering fixture, not a formal case)",
+  "data_files": ["mini_data.csv"],
+  "data_dictionary": {
+    "sample_id": {"type": "text", "description": "sample identifier"},
+    "site": {"type": "categorical", "description": "sampling site"},
+    "collection_date": {"type": "date", "description": "sampling date; mixed formats were injected"},
+    "pH": {"type": "number", "unit": "pH", "min": 0, "max": 14},
+    "nitrate_mg_L": {"type": "number", "unit": "mg/L", "min": 0, "max": 1000, "missing_codes": ["-999"]},
+    "lead_ug_L": {"type": "number", "unit": "µg/L", "min": 0, "max": 1000, "missing_codes": ["-9999"]},
+    "doc": {"type": "number", "unit": "mg/L", "min": 0, "max": 100},
+    "note": {"type": "text"}
+  },
+  "cleaning_workorder": [
+    {"field": "lead_ug_L", "action": "convert_unit", "to": "µg/L"},
+    {"field": "collection_date", "action": "set_type", "to": "date"},
+    {"action": "dedup", "key": ["sample_id"]},
+    {"action": "outlier", "policy": "flag"},
+    {"action": "impute", "method": null}
+  ],
+  "output_contract": {
+    "profile": "object",
+    "cleaning_log": "array",
+    "counts": "object",
+    "schema_before": "object",
+    "schema_after": "object",
+    "cleaned_data": "array"
+  }
+}
